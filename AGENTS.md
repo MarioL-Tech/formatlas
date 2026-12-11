@@ -8,6 +8,8 @@
   request for Mario to review and merge.
 - Use **Actuarius** as the Git author and committer name for your commits.
   Sign pull request descriptions as **Actuarius**.
+- Use short-lived PR branches. After confirming your branch is merged,
+  delete it locally and on the remote. Leave other people's branches alone.
 - Record new standing work-style instructions here when Mario gives them.
 - Use the simplest solution that meets the need. Add complexity only when
   a concrete requirement calls for it.
