@@ -7,6 +7,9 @@
       eachLinux = f: nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ]
         (system: f nixpkgs.legacyPackages.${system});
       graphics = p: with p; [ libGL libxkbcommon wayland libx11 libxcursor libxi libxrandr ];
+      mediaDev = p: with p.gst_all_1; [ gstreamer gst-plugins-base ];
+      mediaPath = p: with p.gst_all_1; p.lib.makeSearchPath "lib/gstreamer-1.0"
+        [ gstreamer.out gst-plugins-base gst-plugins-good gst-libav ];
       dxf = p:
         let python = p.python3.withPackages (ps: [ ps.ezdxf ps.pillow ]);
         in p.writeShellScriptBin "formatlas-dxf-svg" ''
@@ -30,13 +33,15 @@
           src = p.lib.cleanSource ./.;
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ p.pkg-config p.makeWrapper ];
-          buildInputs = graphics p;
+          buildInputs = graphics p ++ mediaDev p;
+          env.GST_PLUGIN_SYSTEM_PATH_1_0 = mediaPath p;
           # Exercise the external readers as well as dependency-free tests.
           nativeCheckInputs = [ p.poppler-utils (dxf p) ];
           cargoTestFlags = [ "--all-targets" "--" "--include-ignored" ];
           postInstall = ''
             wrapProgram "$out/bin/formatlas" \
               --prefix PATH : ${p.lib.makeBinPath [ (step p) (dxf p) p.poppler-utils ]} \
+              --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${mediaPath p} \
               --prefix LD_LIBRARY_PATH : ${p.lib.makeLibraryPath (graphics p)}
           '';
           meta.mainProgram = "formatlas";
@@ -45,8 +50,9 @@
 
       devShells = eachLinux (p: {
         default = p.mkShell {
-          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) (dxf p) ];
-          buildInputs = graphics p;
+          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) (dxf p) p.gst_all_1.gstreamer ];
+          buildInputs = graphics p ++ mediaDev p;
+          GST_PLUGIN_SYSTEM_PATH_1_0 = mediaPath p;
           LD_LIBRARY_PATH = p.lib.makeLibraryPath (graphics p);
         };
       });

@@ -3,6 +3,7 @@ mod controls;
 mod documents;
 mod export;
 mod loaders;
+mod media;
 mod mesh_files;
 mod model;
 mod orientation_cube;
@@ -23,6 +24,7 @@ use controls::Controls;
 use documents::{Document, DocumentKind};
 use export::{Export, ExportTarget};
 use loaders::Job;
+use media::Media;
 use model::Model;
 use orientation_cube::OrientationCube;
 use picture::Picture;
@@ -36,6 +38,7 @@ enum Kind {
     Dxf,
     Svg,
     Raster,
+    Media,
     Document(DocumentKind),
 }
 
@@ -49,6 +52,8 @@ fn kind(path: &Path) -> Option<Kind> {
         "dxf" => Kind::Dxf,
         "svg" => Kind::Svg,
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico" => Kind::Raster,
+        "mp3" | "flac" | "wav" | "ogg" | "oga" | "opus" | "m4a" | "mp4" | "m4v" | "webm"
+        | "mkv" | "mov" | "avi" => Kind::Media,
         other => Kind::Document(DocumentKind::from_extension(other)?),
     })
 }
@@ -64,6 +69,7 @@ enum Loaded {
     Pdf(usize, egui::ColorImage),
     Model(loaders::Mesh, &'static str),
     Picture(egui::ColorImage, String),
+    Media(Box<Media>),
     Document(Box<Document>),
 }
 
@@ -72,6 +78,7 @@ enum View {
     Pdf(Pdf),
     Model(Model),
     Picture(Picture),
+    Media(Box<Media>),
     Document(Box<Document>),
     Error(String),
 }
@@ -523,6 +530,7 @@ impl Formatlas {
             return;
         };
         let source = path.clone();
+        let media_ctx = ctx.clone();
         let view = View::Loading(Job::spawn(ctx, move || match kind {
             Kind::Pdf => Ok(Loaded::Pdf(
                 loaders::pdf_page_count(&source)?,
@@ -539,6 +547,9 @@ impl Formatlas {
             Kind::Svg => loaders::svg(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Raster => {
                 loaders::image(&source).map(|(image, label)| Loaded::Picture(image, label))
+            }
+            Kind::Media => {
+                Media::open(&source, &media_ctx).map(|media| Loaded::Media(Box::new(media)))
             }
             Kind::Document(kind) => {
                 Document::open(&source, kind).map(|doc| Loaded::Document(Box::new(doc)))
@@ -683,6 +694,7 @@ impl Formatlas {
                             Ok(Loaded::Picture(image, description)) => {
                                 View::Picture(Picture::new(ctx, image, description))
                             }
+                            Ok(Loaded::Media(media)) => View::Media(media),
                             Ok(Loaded::Document(doc)) => View::Document(doc),
                             Err(error) => View::Error(error),
                         };
@@ -863,6 +875,13 @@ impl eframe::App for Formatlas {
             if let Some(notice) = &self.notice {
                 ui.colored_label(ui.visuals().error_fg_color, notice);
             }
+            for (index, tab) in self.tabs.iter_mut().enumerate() {
+                if index != self.active
+                    && let View::Media(media) = &mut tab.view
+                {
+                    media.pause();
+                }
+            }
             let Some(tab) = self.tabs.get_mut(self.active) else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(60.0);
@@ -877,6 +896,9 @@ impl eframe::App for Formatlas {
                     View::Document(doc) => doc.toolbar(ui, &mut tab.path),
                     View::Picture(picture) => document_bar(ui, &tab.path, |ui| {
                         picture.toolbar(ui, &tab.path, kind(&tab.path) == Some(Kind::Dxf))
+                    }),
+                    View::Media(_) => document_bar(ui, &tab.path, |ui| {
+                        ui.weak("Media playback · Read-only");
                     }),
                     _ => {
                         ui.horizontal_wrapped(|ui| {
@@ -899,6 +921,7 @@ impl eframe::App for Formatlas {
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.show(ui),
                     View::Picture(picture) => picture.show(ui),
+                    View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
                     View::Model(model) => match &self.cad_renderer {
                         Ok(renderer) => model.show(ui, renderer, &self.cube, self.controls),
