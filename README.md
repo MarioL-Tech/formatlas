@@ -4,14 +4,6 @@ Formatlas is a local desktop app for opening many kinds of files in
 one place. Browse a project folder, inspect a CAD model, read its drawings,
 and edit the accompanying notes or data without switching apps.
 
-**Prototype:** Open multiple PDFs and STEP models (`.step`, `.stp`) in
-separate read-only tabs. Browse folders, page through and zoom PDFs, and
-orbit, pan, or zoom STEP geometry in an anti-aliased 3D viewport. Use
-**Ctrl+wheel** over a PDF to zoom. Click a labeled face on the orientation
-cube to rotate smoothly to that view. STEP currently
-shows triangulated surfaces, not editable CAD or an assembly tree. DXF,
-file previews, and editing are not implemented yet.
-
 Formatlas is designed to work offline on Linux, including NixOS and
 distributions that don't use Nix. Windows is also a target. The first
 release is intended to be fully open-source, without paid readers,
@@ -19,37 +11,36 @@ proprietary SDKs, or cloud conversion.
 
 ## File-specific tools
 
-The table describes the intended product, not the current prototype's
-format support.
+The prototype changes tools with the active file:
 
-The tools change with the active file and what Formatlas actually reads from
-it. For example, a 3D model gets an orientation cube, a PDF gets page
-controls, and a thumbnail alone does not get model navigation or measurement.
-
-| File type | What you can do | Access |
+| Supported formats | What you can do | Access |
 | --- | --- | --- |
-| 3D CAD and meshes, such as STEP, STL, or SolidCraft | Click the orientation cube for standard views; orbit, pan, zoom, and fit the model. Measure, show section cuts, or isolate assembly parts where the file data allows it. | Read-only |
-| 2D CAD, such as DXF and DWG | Pan and zoom, toggle layers, switch layouts, and measure distances where available. | Read-only |
-| PDF | Browse page thumbnails, jump to a page, zoom, and search selectable text. | Read-only |
-| Office documents, including word processing files, spreadsheets, and presentations | Browse pages, sheets, or slides without an office editor. | Read-only |
-| Images, such as PNG, JPEG, and SVG | Zoom, fit to window, view at 100%, and rotate the view without changing the image. | Read-only |
-| Audio and video, such as FLAC, WAV, MP4, and MKV | Play, scrub, change speed or volume, view an audio waveform, and select tracks or subtitles when available. | Read-only |
-| Plain text (`.txt`) | Edit with undo/redo, search, word wrap, and optional line numbers. | Read-write |
-| Markdown (`.md`, `.markdown`) | Edit the source and switch to a rendered preview with headings, tables, and code blocks. | Read-write |
-| CSV and similar list formats | Search, sort, filter, edit cells, and add or remove rows. Sorting and filtering the view don't rewrite the file. | Read-write |
-| JSON | Browse an expandable tree, edit the source, and check its syntax before saving. | Read-write |
+| STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows triangulated surfaces, not an assembly tree; OBJ shows geometry without materials. | Read-only |
+| DXF | Pan and zoom model space, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
+| PDF | Navigate pages, use **Ctrl+wheel** to zoom, or export the current page as PNG. | Read-only |
+| PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, SVG | Pan, zoom, and fit a still preview. Animation and multi-image navigation aren't supported. | Read-only |
+| Plain text (`.txt`) | Edit UTF-8 text with undo/redo and optional word wrap. | Read-write |
+| Markdown (`.md`, `.markdown`) | Edit UTF-8 source or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
+| CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
+| JSON | Edit UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 
-Viewing a file doesn't change it. Editable files get **Save** and **Save As**,
-with a warning before closing unsaved changes. Previews don't run scripts or
-macros; Markdown previews don't automatically load remote images.
+Use **Controls** in a 3D tab to choose a preset or set your orbit and pan
+buttons and wheel direction. The default **Fusion 360** preset uses middle
+drag to pan, **Shift+middle drag** to orbit, and the wheel to zoom.
+
+Viewing and exporting never modify the source. Editable files get **Save**
+and **Save As**, and Formatlas warns before discarding unsaved changes.
+Exports create new files rather than overwriting existing ones.
+
+Office documents, audio/video, and proprietary CAD such as Inventor and
+SolidWorks aren't supported yet. They are read-only targets; see the
+[format catalog](docs/formats.md) for other candidates.
 
 ## Folder browser
 
-Use the location bar or bookmarks to browse to a folder. Select a file for a
-quick preview, or open it in a tab for the full set of tools. Each open file
-has its own tab. Switch tabs to move between files without losing your place;
-the toolbar follows the active file. Unsupported files stay visible and can
-be opened in an external app.
+Use the location bar to browse a folder. Double-click a file to open it.
+Each open file has its own tab; the toolbar follows the active tab. The
+sidebar doesn't yet show single-click previews.
 
 Formatlas complements your existing file manager rather than replacing it.
 Use **Open With** to launch Formatlas directly from your file manager. File
@@ -85,12 +76,16 @@ cargo run -- tests/fixtures/two-pages.pdf
 
 Install a current Rust toolchain, a C++17 compiler, CMake, Open Cascade
 development libraries (7.9), Poppler utilities (`pdfinfo` and `pdftoppm`),
-and the OpenGL and Wayland or X11 libraries for your desktop. Then run:
+Python 3 with venv support, and the OpenGL and Wayland or X11 libraries for
+your desktop. Then run:
 
 ```sh
 cmake -S native -B build/native
 cmake --build build/native
-PATH="$PWD/build/native:$PATH" cargo run -- tests/fixtures/two-pages.pdf
+python3 -m venv build/dxf-venv
+build/dxf-venv/bin/python -m pip install 'ezdxf==1.4.3' Pillow
+PATH="$PWD/build/native:$PWD/tools:$PWD/build/dxf-venv/bin:$PATH" \
+  cargo run -- tests/fixtures/two-pages.pdf tests/fixtures/drawing.dxf
 ```
 
 Open another file from the sidebar, pass multiple paths at launch, or drop
@@ -101,3 +96,4 @@ files onto the window. Use **Ctrl+Page Up / Page Down** to switch tabs.
 - [Development roadmap](docs/roadmap.md)
 - [Format catalog](docs/formats.md)
 - [Folder browser design](docs/file-browser.md)
+- [Export and conversion](docs/export.md)

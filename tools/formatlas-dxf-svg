@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Render DXF model space to SVG on stdout. Never modify the DXF."""
+import os
+import pathlib
+import sys
+
+import ezdxf
+from ezdxf.addons.drawing import Frontend, RenderContext, layout, svg
+from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration, ImagePolicy
+from ezdxf.fonts.fonts import font_manager
+
+
+def main(path: pathlib.Path) -> None:
+    if path.stat().st_size > 32 * 1024 * 1024:
+        raise ValueError("This DXF exceeds the viewer's 32 MiB limit.")
+    if font_dir := os.environ.get("FORMATLAS_DXF_FONTS"):
+        font_manager.build([font_dir], support_dirs=False)
+    drawing = ezdxf.readfile(path)
+    model = drawing.modelspace()
+    if not len(model):
+        raise ValueError("This DXF has no entities in model space.")
+    backend = svg.SVGBackend()
+    Frontend(
+        RenderContext(drawing), backend, config=Configuration(
+            image_policy=ImagePolicy.IGNORE, background_policy=BackgroundPolicy.BLACK
+        )
+    ).draw_layout(model)
+    if not backend.player().bbox().has_data:
+        raise ValueError("The DXF has no drawable model-space geometry.")
+    page = layout.Page(0, 0, layout.Units.mm, margins=layout.Margins.all(2))
+    result = backend.get_string(page).encode("utf-8")
+    if len(result) > 24 * 1024 * 1024:
+        raise ValueError("The DXF preview exceeds the viewer's size limit.")
+    sys.stdout.buffer.write(result)
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) != 2:
+            raise ValueError("Usage: formatlas-dxf-svg FILE.dxf")
+        main(pathlib.Path(sys.argv[1]))
+    except Exception as error:
+        sys.exit(str(error))

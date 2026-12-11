@@ -7,6 +7,12 @@
       eachLinux = f: nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ]
         (system: f nixpkgs.legacyPackages.${system});
       graphics = p: with p; [ libGL libxkbcommon wayland libx11 libxcursor libxi libxrandr ];
+      dxf = p:
+        let python = p.python3.withPackages (ps: [ ps.ezdxf ps.pillow ]);
+        in p.writeShellScriptBin "formatlas-dxf-svg" ''
+          export FORMATLAS_DXF_FONTS=${p.dejavu_fonts}/share/fonts
+          exec ${python}/bin/python3 ${./tools/formatlas-dxf-svg} "$@"
+        '';
       step = p: p.stdenv.mkDerivation {
         pname = "formatlas-step-mesh";
         version = "0.1.0";
@@ -25,12 +31,12 @@
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ p.pkg-config p.makeWrapper ];
           buildInputs = graphics p;
-          # Run the real Poppler smoke test as well as the dependency-free tests.
-          nativeCheckInputs = [ p.poppler-utils ];
+          # Exercise the external readers as well as dependency-free tests.
+          nativeCheckInputs = [ p.poppler-utils (dxf p) ];
           cargoTestFlags = [ "--all-targets" "--" "--include-ignored" ];
           postInstall = ''
             wrapProgram "$out/bin/formatlas" \
-              --prefix PATH : ${p.lib.makeBinPath [ (step p) p.poppler-utils ]} \
+              --prefix PATH : ${p.lib.makeBinPath [ (step p) (dxf p) p.poppler-utils ]} \
               --prefix LD_LIBRARY_PATH : ${p.lib.makeLibraryPath (graphics p)}
           '';
           meta.mainProgram = "formatlas";
@@ -39,7 +45,7 @@
 
       devShells = eachLinux (p: {
         default = p.mkShell {
-          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) ];
+          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) (dxf p) ];
           buildInputs = graphics p;
           LD_LIBRARY_PATH = p.lib.makeLibraryPath (graphics p);
         };
