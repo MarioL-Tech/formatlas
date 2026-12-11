@@ -56,6 +56,11 @@ pub struct OrientationCube {
     labels: [egui::TextureHandle; 6],
 }
 
+pub enum CubeAction {
+    Orbit(Vec2),
+    Select(Vec3),
+}
+
 impl OrientationCube {
     pub fn new(ctx: &egui::Context) -> Self {
         let font = FontRef::try_from_slice(epaint_default_fonts::HACK_REGULAR)
@@ -76,9 +81,19 @@ impl OrientationCube {
         painter: &egui::Painter,
         rect: Rect,
         rotation: Quat,
-    ) -> Option<Vec3> {
-        let hit = ui.interact(rect, ui.id().with("orientation-cube"), Sense::click());
-        let cursor = hit.hover_pos().or_else(|| hit.interact_pointer_pos());
+    ) -> Option<CubeAction> {
+        let hit = ui.interact(
+            rect,
+            ui.id().with("orientation-cube"),
+            Sense::click_and_drag(),
+        );
+        let dragging = hit.dragged_by(egui::PointerButton::Primary);
+        let cursor = if dragging {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            None
+        } else {
+            hit.hover_pos().or_else(|| hit.interact_pointer_pos())
+        };
         let mut selected = None;
         // Face corners are stored in texture order: top-left, top-right,
         // bottom-right, bottom-left. Apply the same transform to the label.
@@ -107,11 +122,18 @@ impl OrientationCube {
             if normal.z > 0.14 {
                 paint_label(painter, label, &corners);
             }
-            if hovered && hit.clicked() {
-                selected = Some(face.normal);
+            if hovered {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                if hit.clicked_by(egui::PointerButton::Primary) {
+                    selected = Some(CubeAction::Select(face.normal));
+                }
             }
         }
-        selected
+        if dragging {
+            Some(CubeAction::Orbit(crate::viewport_drag_delta(&hit)))
+        } else {
+            selected
+        }
     }
 }
 

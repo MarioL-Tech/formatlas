@@ -187,6 +187,7 @@ pub struct Document {
     cache: Option<egui_commonmark::CommonMarkCache>,
     wrap: bool,
     save_as: Option<String>,
+    focus_save_as: bool,
     status: Option<Result<String, String>>,
 }
 
@@ -212,6 +213,7 @@ impl Document {
             cache: None,
             wrap: true,
             save_as: None,
+            focus_save_as: false,
             status: None,
         })
     }
@@ -291,6 +293,18 @@ impl Document {
         Ok(())
     }
 
+    pub fn save_current(&mut self, path: &Path) {
+        if self.dirty() {
+            self.status = Some(self.save(path, false).map(|()| "Saved.".into()));
+        }
+    }
+
+    pub fn request_save_as(&mut self) {
+        self.save_as = Some(String::new());
+        self.focus_save_as = true;
+        self.status = None;
+    }
+
     pub fn toolbar(&mut self, ui: &mut egui::Ui, path: &mut PathBuf) {
         let mut save = false;
         let mut copy = false;
@@ -325,17 +339,14 @@ impl Document {
                 }
             }
         });
-        if save
-            || self.dirty()
-                && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S))
-        {
-            self.status = Some(self.save(path, false).map(|()| "Saved.".into()));
+        if save {
+            self.save_current(path);
         }
         if copy {
-            self.save_as = Some(String::new());
-            self.status = None;
+            self.request_save_as();
         }
         if let Some(mut entered) = self.save_as.take() {
+            let focus = std::mem::take(&mut self.focus_save_as);
             let modal = egui::Modal::new(ui.id().with("save-as")).show(ui.ctx(), |ui| {
                 ui.heading("Save As");
                 ui.label(
@@ -346,7 +357,7 @@ impl Document {
                         .desired_width(300.0)
                         .hint_text("New filename"),
                 );
-                if copy {
+                if focus {
                     field.request_focus();
                 }
                 if let Some(Err(error)) = &self.status {

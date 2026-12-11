@@ -26,6 +26,11 @@ page number and count, zoom controls, and a fit button. For text and
 Markdown, keep the same layout but use the relevant editing, search, or
 preview controls. Don't add disabled placeholders for unrelated actions.
 
+The top **Files** menu is the shared place to open files, save, save a copy,
+export, close the active tab, or toggle the sidebar. Save and export use the
+same rules as their toolbar counterparts; they're unavailable for tabs that
+don't support those actions.
+
 ## Scope
 
 - Keep creating folders, copying, renaming, moving, deleting, and managing

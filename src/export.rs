@@ -65,11 +65,24 @@ impl ExportTarget {
 #[derive(Default)]
 pub struct Export {
     draft: Option<(ExportTarget, String)>,
+    focus_draft: bool,
     pending: Option<Job<PathBuf>>,
     status: Option<LoadResult<PathBuf>>,
 }
 
 impl Export {
+    pub fn available(&self) -> bool {
+        self.pending.is_none() && self.draft.is_none()
+    }
+
+    pub fn request(&mut self, source: &Path, target: ExportTarget) {
+        if self.available() {
+            self.draft = Some((target, target.suggested_name(source)));
+            self.focus_draft = true;
+            self.status = None;
+        }
+    }
+
     pub fn button(
         &mut self,
         ui: &mut egui::Ui,
@@ -83,13 +96,13 @@ impl Export {
         }
         let label = format!("Export {}", target.extension().to_ascii_uppercase());
         let open = ui
-            .add_enabled(enabled && self.pending.is_none(), egui::Button::new(label))
+            .add_enabled(enabled && self.available(), egui::Button::new(label))
             .clicked();
         if open {
-            self.draft = Some((target, target.suggested_name(source)));
-            self.status = None;
+            self.request(source, target);
         }
         if let Some((target, mut filename)) = self.draft.take() {
+            let focus = std::mem::take(&mut self.focus_draft);
             let modal = egui::Modal::new(ui.id().with("export-file")).show(ui.ctx(), |ui| {
                 ui.heading("Export As");
                 ui.label(target.description());
@@ -97,7 +110,7 @@ impl Export {
                     "Use a new filename or an absolute path. Existing files are not replaced.",
                 );
                 let field = ui.add(egui::TextEdit::singleline(&mut filename).desired_width(300.0));
-                if open {
+                if focus {
                     field.request_focus();
                 }
                 ui.horizontal(|ui| {
