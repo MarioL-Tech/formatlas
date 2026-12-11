@@ -18,5 +18,10 @@ if(BUILD_TESTING)
     set_tests_properties(make-step-fixture PROPERTIES FIXTURES_SETUP step-fixture)
     add_test(NAME import-step COMMAND formatlas-step-mesh "${CMAKE_CURRENT_BINARY_DIR}/box.step")
     set_tests_properties(import-step PROPERTIES FIXTURES_REQUIRED step-fixture
-        PASS_REGULAR_EXPRESSION "formatlas-mesh-v1\n12\n")
+        PASS_REGULAR_EXPRESSION "formatlas-mesh-v2\n12 detail\n")
+    add_test(NAME make-step-preview-fixture COMMAND make-fixture "${CMAKE_CURRENT_BINARY_DIR}/preview.step" --preview)
+    set_tests_properties(make-step-preview-fixture PROPERTIES FIXTURES_SETUP step-preview-fixture)
+    add_test(NAME import-step-preview COMMAND formatlas-step-mesh "${CMAKE_CURRENT_BINARY_DIR}/preview.step")
+    set_tests_properties(import-step-preview PROPERTIES FIXTURES_REQUIRED step-preview-fixture
+        PASS_REGULAR_EXPRESSION "formatlas-mesh-v2\n[1-9][0-9]* preview\n")
 endif()

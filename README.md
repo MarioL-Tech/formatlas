@@ -31,6 +31,11 @@ drag to pan, **Shift+middle drag** to orbit, and the wheel to zoom.
 You can always left-drag the orientation cube to orbit, regardless of the
 preset.
 
+If a STEP mesh exceeds 300,000 triangles, Formatlas tries a coarser mesh
+and labels it **Coarse preview**. This changes only the preview: it does
+not remove components or modify the STEP file. Models that still exceed
+the limit at preview detail cannot be displayed.
+
 Viewing and exporting never modify the source. Editable files get **Save**
 and **Save As**, and Formatlas warns before discarding unsaved changes.
 Exports create new files rather than overwriting existing ones.
@@ -90,7 +95,7 @@ plugins-base), GStreamer Good and Libav runtime plugins, and the OpenGL and
 Wayland or X11 libraries for your desktop. Then run:
 
 ```sh
-cmake -S native -B build/native
+cmake -S native -B build/native -DCMAKE_BUILD_TYPE=Release
 cmake --build build/native
 python3 -m venv build/dxf-venv
 build/dxf-venv/bin/python -m pip install 'ezdxf==1.4.3' Pillow

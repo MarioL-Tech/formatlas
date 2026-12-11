@@ -419,7 +419,7 @@ impl Formatlas {
                 loaders::pdf_page(&source, 1)?,
             )),
             Kind::Step => {
-                loaders::step_mesh(&source).map(|mesh| Loaded::Model(mesh, "STEP surfaces"))
+                loaders::step_mesh(&source).map(|(mesh, label)| Loaded::Model(mesh, label))
             }
             Kind::Stl => mesh_files::stl(&source).map(|mesh| Loaded::Model(mesh, "STL mesh")),
             Kind::Obj => {

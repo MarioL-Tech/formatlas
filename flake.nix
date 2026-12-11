@@ -36,7 +36,7 @@
           buildInputs = graphics p ++ mediaDev p;
           env.GST_PLUGIN_SYSTEM_PATH_1_0 = mediaPath p;
           # Exercise the external readers as well as dependency-free tests.
-          nativeCheckInputs = [ p.poppler-utils (dxf p) ];
+          nativeCheckInputs = [ p.poppler-utils (dxf p) (step p) ];
           cargoTestFlags = [ "--all-targets" "--" "--include-ignored" ];
           postInstall = ''
             wrapProgram "$out/bin/formatlas" \
