@@ -1023,7 +1023,10 @@ dependencies = [
 name = "formatlas"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
+ "bytemuck",
  "eframe",
+ "epaint_default_fonts",
  "glam",
  "image",
 ]
