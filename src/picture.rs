@@ -23,7 +23,7 @@ impl Picture {
         }
     }
 
-    pub fn toolbar(&mut self, ui: &mut egui::Ui, path: &Path, is_dxf: bool) {
+    pub fn toolbar(&mut self, ui: &mut egui::Ui) {
         if ui.button("−").on_hover_text("Zoom out").clicked() {
             self.zoom_by(0.8, Vec2::ZERO);
         }
@@ -38,10 +38,6 @@ impl Picture {
         ui.separator();
         ui.label(&self.description)
             .on_hover_text("Drag to pan · Wheel to zoom");
-        if is_dxf {
-            self.export
-                .button(ui, path, ExportTarget::DxfModelSpace, true);
-        }
     }
 
     pub fn can_export(&self) -> bool {
@@ -58,7 +54,8 @@ impl Picture {
         self.zoom = next;
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui) {
+    pub fn show(&mut self, ui: &mut egui::Ui, path: &Path) {
+        self.export.show_dialog(ui, path);
         self.export.feedback(ui);
         let (viewport, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
         if !viewport.is_positive() {

@@ -8,7 +8,10 @@ use eframe::egui::{self, Color32};
 use gst::prelude::*;
 use gst_video::prelude::*;
 
-use crate::loaders::LoadResult;
+use crate::{
+    loaders::LoadResult,
+    media_controls::{self, Command, Transport},
+};
 
 struct Frame {
     image: egui::ColorImage,
@@ -151,6 +154,13 @@ impl Media {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.poll(ui.ctx());
         egui::TopBottomPanel::bottom(ui.id().with("media-controls"))
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().window_fill)
+                    .stroke(ui.visuals().window_stroke)
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(10, 5)),
+            )
             .show_inside(ui, |ui| self.transport(ui));
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -201,54 +211,18 @@ impl Media {
                 .map_or(0.0, |time| time.seconds_f64())
         };
         let mut position = self.scrubbing.unwrap_or(current);
-        ui.horizontal_wrapped(|ui| {
-            let button = if self.playing {
-                "Pause"
-            } else if self.ended {
-                "Replay"
-            } else {
-                "Play"
-            };
-            if ui
-                .add_enabled(
-                    ready,
-                    egui::Button::new(button).min_size(egui::vec2(60.0, 0.0)),
-                )
-                .clicked()
-            {
-                if self.playing {
-                    self.pause();
-                } else {
-                    if self.ended {
-                        self.seek(0.0);
-                    }
-                    self.set_state(gst::State::Playing);
-                }
-            }
-            ui.monospace(format!(
-                "{} / {}",
-                time_label(position),
-                time_label(duration)
-            ));
-            if ui
-                .add_enabled(
-                    ready,
-                    egui::Slider::new(&mut self.volume, 0.0..=1.0)
-                        .show_value(false)
-                        .text("Volume"),
-                )
-                .changed()
-            {
-                self.playback.set_property("volume", self.volume);
-            }
-        });
+        let seekable = ready && duration > 0.0;
         let timeline = ui
-            .add_enabled_ui(ready && duration > 0.0, |ui| {
+            .add_enabled_ui(seekable, |ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() - 12.0).max(0.0);
                 let end = if duration > 0.0 { duration } else { 1.0 };
-                ui.add(egui::Slider::new(&mut position, 0.0..=end).show_value(false))
-                    .interact(egui::Sense::click())
-                    .on_hover_text("Seek in this file")
+                ui.add(
+                    egui::Slider::new(&mut position, 0.0..=end)
+                        .show_value(false)
+                        .trailing_fill(true),
+                )
+                .interact(egui::Sense::click())
+                .on_hover_text("Seek in this file")
             })
             .inner;
         if timeline.dragged() {
@@ -263,10 +237,41 @@ impl Media {
                 ((cursor.x - timeline.rect.left()) / timeline.rect.width()).clamp(0.0, 1.0);
             self.seek(f64::from(fraction) * duration);
         }
+        let clock = format!("{} / {}", time_label(position), time_label(duration));
+        let volume_before = self.volume;
+        match media_controls::show(
+            ui,
+            Transport {
+                time: &clock,
+                playing: self.playing,
+                ended: self.ended,
+                ready,
+                seekable,
+            },
+            &mut self.volume,
+        ) {
+            Some(Command::Back) => self.seek(skip_position(current, duration, -10.0)),
+            Some(Command::Forward) => self.seek(skip_position(current, duration, 10.0)),
+            Some(Command::Toggle) if self.playing => self.pause(),
+            Some(Command::Toggle) => {
+                if self.ended {
+                    self.seek(0.0);
+                }
+                self.set_state(gst::State::Playing);
+            }
+            None => {}
+        }
+        if self.volume != volume_before {
+            self.playback.set_property("volume", self.volume);
+        }
         if self.playing {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
     }
+}
+
+fn skip_position(current: f64, duration: f64, offset: f64) -> f64 {
+    (current + offset).clamp(0.0, duration.max(0.0))
 }
 
 impl Drop for Media {
@@ -419,6 +424,14 @@ mod tests {
     fn elapsed_time_labels_cover_hours() {
         assert_eq!(time_label(65.9), "1:05");
         assert_eq!(time_label(3661.0), "1:01:01");
+    }
+
+    #[test]
+    fn ten_second_skip_stays_inside_the_file() {
+        assert_eq!(skip_position(4.0, 40.0, -10.0), 0.0);
+        assert_eq!(skip_position(16.0, 40.0, -10.0), 6.0);
+        assert_eq!(skip_position(16.0, 40.0, 10.0), 26.0);
+        assert_eq!(skip_position(36.0, 40.0, 10.0), 40.0);
     }
 
     #[test]
