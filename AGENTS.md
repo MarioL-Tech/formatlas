@@ -6,8 +6,9 @@
   files under `docs/`, may be committed and pushed directly to `main`
   without review. Changes that include non-documentation work need a pull
   request for Mario to review and merge.
-- Use **Actuarius** as the Git author and committer name for your commits.
-  Sign pull request descriptions as **Actuarius**.
+- Use `Actuarius <actuarius@formatlas.invalid>` as both Git author and
+  committer for your commits. Set this per commit; don't change Mario's Git
+  identity. Sign pull request descriptions as **Actuarius**.
 - Use short-lived PR branches. After confirming your branch is merged,
   delete it locally and on the remote. Leave other people's branches alone.
 - Record new standing work-style instructions here when Mario gives them.
