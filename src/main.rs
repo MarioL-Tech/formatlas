@@ -96,16 +96,63 @@ impl Pdf {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, path: &Path) {
+        let visuals = ui.visuals();
+        let fill = visuals
+            .panel_fill
+            .lerp_to_gamma(visuals.widgets.inactive.weak_bg_fill, 0.4);
+        egui::Frame::new()
+            .fill(fill)
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                let width = ui.available_width();
+                ui.horizontal_wrapped(|ui| {
+                    if width >= 540.0 {
+                        let title_width = (width - 290.0) * 0.5;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(title_width, ui.spacing().interact_size.y),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_min_width(title_width);
+                                ui.add(
+                                    egui::Label::new(RichText::new(name(path)).strong()).truncate(),
+                                )
+                                .on_hover_text(path.display().to_string());
+                            },
+                        );
+                    }
+                    self.page_tools(ui, path);
+                });
+                ui.set_min_width(width);
+            });
+    }
+
+    fn page_tools(&mut self, ui: &mut egui::Ui, path: &Path) {
         let ready = self.pending.is_none();
-        let prev = ui
-            .add_enabled(ready && self.page > 1, egui::Button::new("Previous"))
-            .clicked();
-        let next = ui
-            .add_enabled(ready && self.page < self.pages, egui::Button::new("Next"))
-            .clicked();
-        ui.label(format!("Page {} of {}", self.page, self.pages));
-        if prev || next {
-            let page = if next { self.page + 1 } else { self.page - 1 };
+        let mut page = self.page;
+        if ui
+            .add_enabled(ready && self.page > 1, egui::Button::new("‹"))
+            .on_hover_text("Previous page")
+            .clicked()
+        {
+            page -= 1;
+        }
+        ui.add_enabled(
+            ready,
+            egui::DragValue::new(&mut page)
+                .range(1..=self.pages)
+                .update_while_editing(false),
+        )
+        .on_hover_text("Click the page number to enter a page");
+        ui.label(format!("/ {}", self.pages));
+        if ui
+            .add_enabled(ready && self.page < self.pages, egui::Button::new("›"))
+            .on_hover_text("Next page")
+            .clicked()
+        {
+            page = self.page + 1;
+        }
+        if ready && page != self.page {
             let path = path.to_owned();
             self.error = None;
             self.pending = Some((
@@ -114,38 +161,48 @@ impl Pdf {
             ));
         }
         ui.separator();
-        if ui.button("Zoom out").clicked() {
-            self.zoom = (self.zoom / 1.25).max(0.5);
+        if ui.button("−").on_hover_text("Zoom out").clicked() {
+            self.zoom_by(1.0 / 1.25);
+        }
+        ui.monospace(format!("{:.0}%", self.zoom * 100.0))
+            .on_hover_text("Zoom relative to fit. Hold Ctrl and scroll over the PDF to zoom.");
+        if ui.button("+").on_hover_text("Zoom in").clicked() {
+            self.zoom_by(1.25);
         }
         if ui.button("Fit").clicked() {
             self.zoom = 1.0;
         }
-        if ui.button("Zoom in").clicked() {
-            self.zoom = (self.zoom * 1.25).min(5.0);
-        }
-        if !ready {
+        if self.pending.is_some() {
             ui.spinner();
         }
     }
 
-    fn show(&self, ui: &mut egui::Ui) {
+    fn zoom_by(&mut self, scale: f32) {
+        self.zoom = (self.zoom * scale).clamp(0.5, 5.0);
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         let image_size = self.texture.size_vec2();
+        if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+            // egui routes Ctrl+wheel to zoom_delta instead of the ordinary
+            // scroll delta. Only the active PDF viewport uses it.
+            self.zoom_by(ui.input(|input| input.zoom_delta()).sqrt());
+        }
         let available = ui.available_size() - egui::vec2(16.0, 16.0);
         let fit = (available.x / image_size.x)
             .min(available.y / image_size.y)
             .max(0.01);
+        let page_size = image_size * fit * self.zoom;
         egui::ScrollArea::both()
             .id_salt("pdf-page")
             .auto_shrink(false)
             .show(ui, |ui| {
+                ui.set_min_width(page_size.x);
                 ui.vertical_centered(|ui| {
-                    ui.add(
-                        egui::Image::new(&self.texture)
-                            .fit_to_exact_size(image_size * fit * self.zoom),
-                    );
+                    ui.add(egui::Image::new(&self.texture).fit_to_exact_size(page_size));
                 });
             });
     }
@@ -276,7 +333,7 @@ struct Formatlas {
 impl Formatlas {
     fn new(cc: &eframe::CreationContext<'_>, paths: Vec<PathBuf>) -> Self {
         let ctx = &cc.egui_ctx;
-        ctx.style_mut(|style| {
+        ctx.all_styles_mut(|style| {
             style.spacing.item_spacing = egui::vec2(8.0, 6.0);
             style.spacing.button_padding = egui::vec2(9.0, 5.0);
         });
@@ -392,7 +449,14 @@ impl eframe::App for Formatlas {
                 ui.separator();
                 ui.toggle_value(&mut self.browser.visible, "Files");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    egui::widgets::global_theme_preference_buttons(ui);
+                    let mut dark = ui.visuals().dark_mode;
+                    if ui.toggle_value(&mut dark, "Dark mode").changed() {
+                        ctx.set_theme(if dark {
+                            egui::Theme::Dark
+                        } else {
+                            egui::Theme::Light
+                        });
+                    }
                 });
             });
         });
@@ -447,20 +511,22 @@ impl eframe::App for Formatlas {
                 return;
             };
             ui.push_id(&tab.path, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Read-only").weak());
-                    ui.separator();
-                    match &mut tab.view {
-                        View::Pdf(pdf) => pdf.toolbar(ui, &tab.path),
-                        View::Step(model) if self.cad_renderer.is_ok() => model.toolbar(ui),
-                        View::Step(_) => {}
-                        View::Loading(_) => {
-                            ui.spinner();
-                            ui.label("Opening file…");
+                if let View::Pdf(pdf) = &mut tab.view {
+                    pdf.toolbar(ui, &tab.path);
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Read-only").weak());
+                        ui.separator();
+                        match &mut tab.view {
+                            View::Step(model) if self.cad_renderer.is_ok() => model.toolbar(ui),
+                            View::Loading(_) => {
+                                ui.spinner();
+                                ui.label("Opening file…");
+                            }
+                            _ => {}
                         }
-                        View::Error(_) => {}
-                    }
-                });
+                    });
+                }
                 ui.add_space(6.0);
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.show(ui),

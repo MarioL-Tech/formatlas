@@ -6,8 +6,9 @@ and edit the accompanying notes or data without switching apps.
 
 **Prototype:** Open multiple PDFs and STEP models (`.step`, `.stp`) in
 separate read-only tabs. Browse folders, page through and zoom PDFs, and
-orbit, pan, or zoom STEP geometry in an anti-aliased 3D viewport. Click a
-labeled face on the orientation cube to align the view. STEP currently
+orbit, pan, or zoom STEP geometry in an anti-aliased 3D viewport. Use
+**Ctrl+wheel** over a PDF to zoom. Click a labeled face on the orientation
+cube to rotate smoothly to that view. STEP currently
 shows triangulated surfaces, not editable CAD or an assembly tree. DXF,
 file previews, and editing are not implemented yet.
 

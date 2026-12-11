@@ -18,6 +18,14 @@ files in the same project folder.
 - Support opening an individual file from the desktop file manager through
   **Open With**, without requiring Formatlas to be the default handler.
 
+## Document toolbar
+
+Use a compact strip above the active document, with its filename on the
+left and commonly used tools grouped near the center. For PDFs, show the
+page number and count, zoom controls, and a fit button. For text and
+Markdown, keep the same layout but use the relevant editing, search, or
+preview controls. Don't add disabled placeholders for unrelated actions.
+
 ## Scope
 
 - Keep creating folders, copying, renaming, moving, deleting, and managing

@@ -102,11 +102,7 @@ impl OrientationCube {
                 let gray = 188 + (light * 46.0) as u8;
                 Color32::from_rgb(gray - 4, gray, gray + 5)
             };
-            painter.add(Shape::convex_polygon(
-                corners.to_vec(),
-                fill,
-                Stroke::new(0.9, Color32::from_rgb(101, 113, 127)),
-            ));
+            paint_face(painter, &corners, fill);
             // Text on nearly edge-on faces would be too thin to read.
             if normal.z > 0.14 {
                 paint_label(painter, label, &corners);
@@ -116,6 +112,23 @@ impl OrientationCube {
             }
         }
         selected
+    }
+}
+
+fn paint_face(painter: &egui::Painter, corners: &[Pos2; 4], fill: Color32) {
+    // Convex-path feathering uses mitered corners, which can extend far past
+    // a nearly edge-on face. Let MSAA smooth the plain triangles instead.
+    let mut mesh = egui::Mesh::default();
+    for &point in corners {
+        mesh.colored_vertex(point, fill);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(Shape::mesh(mesh));
+
+    let edge = Stroke::new(0.9, Color32::from_rgb(101, 113, 127));
+    for i in 0..corners.len() {
+        painter.line_segment([corners[i], corners[(i + 1) % corners.len()]], edge);
     }
 }
 
@@ -210,5 +223,32 @@ mod tests {
         assert_eq!(baseline, vec2(1.5, 0.75));
         assert!(contains(&corners, pos2(4.5, 3.25)));
         assert!(!contains(&corners, pos2(4.5, 1.0)));
+    }
+
+    #[test]
+    fn edge_on_face_does_not_tessellate_past_its_outline() {
+        let ctx = egui::Context::default();
+        let corners = [
+            pos2(50.0, 50.0),
+            pos2(106.0, 50.0),
+            pos2(162.0, 50.9),
+            pos2(106.0, 50.9),
+        ];
+        let expected = Rect::from_points(&corners).expand(2.0);
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            paint_face(&painter, &corners, Color32::WHITE);
+        });
+        let primitives = ctx.tessellate(frame.shapes, frame.pixels_per_point);
+        let vertices: Vec<_> = primitives
+            .iter()
+            .filter_map(|primitive| match &primitive.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => Some(mesh.vertices.iter()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(!vertices.is_empty());
+        assert!(vertices.iter().all(|vertex| expected.contains(vertex.pos)));
     }
 }
