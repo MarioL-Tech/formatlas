@@ -38,9 +38,13 @@ SolidWorks aren't supported yet. They are read-only targets; see the
 
 ## Folder browser
 
-Use the location bar to browse a folder. Double-click a file to open it.
-Each open file has its own tab; the toolbar follows the active tab. The
-sidebar doesn't yet show single-click previews.
+Use **Files → Open** (**Ctrl+O**) to choose files, or use the sidebar's
+location bar to browse a folder and double-click a file. Each open file has
+its own tab. The **Files** menu also offers **Save**, **Save As**, **Export**,
+and **Close Tab** based on the active tab. You can show or hide the folder
+sidebar from there. The sidebar doesn't yet show single-click previews.
+
+The **Dark / Light** button shows the current theme. Click it to switch.
 
 Formatlas complements your existing file manager rather than replacing it.
 Use **Open With** to launch Formatlas directly from your file manager. File
@@ -88,8 +92,10 @@ PATH="$PWD/build/native:$PWD/tools:$PWD/build/dxf-venv/bin:$PATH" \
   cargo run -- tests/fixtures/two-pages.pdf tests/fixtures/drawing.dxf
 ```
 
-Open another file from the sidebar, pass multiple paths at launch, or drop
-files onto the window. Use **Ctrl+Page Up / Page Down** to switch tabs.
+On Linux, **Files → Open** uses your desktop's XDG file chooser portal.
+Without a portal, you can still open files from the sidebar, pass paths at
+launch, or drop files onto the window. Use **Ctrl+Page Up / Page Down** to
+switch tabs.
 
 ## Project documentation
 

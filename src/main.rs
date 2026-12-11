@@ -94,6 +94,27 @@ impl Tab {
             name
         }
     }
+
+    fn can_export(&self) -> bool {
+        match &self.view {
+            View::Pdf(pdf) => pdf.pending.is_none() && pdf.export.available(),
+            View::Picture(picture) => kind(&self.path) == Some(Kind::Dxf) && picture.can_export(),
+            _ => false,
+        }
+    }
+
+    fn request_export(&mut self) {
+        if !self.can_export() {
+            return;
+        }
+        match &mut self.view {
+            View::Pdf(pdf) => pdf
+                .export
+                .request(&self.path, ExportTarget::PdfPage(pdf.page)),
+            View::Picture(picture) => picture.request_export(&self.path),
+            _ => {}
+        }
+    }
 }
 
 fn document_bar(ui: &mut egui::Ui, path: &Path, tools: impl FnOnce(&mut egui::Ui)) {
@@ -381,6 +402,7 @@ impl Browser {
 
 struct Formatlas {
     browser: Browser,
+    open_dialog: Option<Job<Vec<PathBuf>>>,
     tabs: Vec<Tab>,
     active: usize,
     notice: Option<String>,
@@ -396,6 +418,33 @@ struct Formatlas {
 enum CloseRequest {
     Tab(usize),
     Window,
+}
+
+enum FileAction {
+    Open,
+    Save,
+    SaveAs,
+    Export,
+    CloseTab,
+    ToggleSidebar,
+}
+
+fn file_shortcut(ctx: &egui::Context) -> Option<FileAction> {
+    use egui::{Key, Modifiers};
+    ctx.input_mut(|input| {
+        [
+            (
+                Modifiers::COMMAND.plus(Modifiers::SHIFT),
+                Key::S,
+                FileAction::SaveAs,
+            ),
+            (Modifiers::COMMAND, Key::O, FileAction::Open),
+            (Modifiers::COMMAND, Key::S, FileAction::Save),
+            (Modifiers::COMMAND, Key::W, FileAction::CloseTab),
+        ]
+        .into_iter()
+        .find_map(|(modifiers, key, action)| input.consume_key(modifiers, key).then_some(action))
+    })
 }
 
 impl Formatlas {
@@ -417,6 +466,7 @@ impl Formatlas {
         }
         let mut app = Self {
             browser: Browser::new(),
+            open_dialog: None,
             tabs: Vec::new(),
             active: 0,
             notice: None,
@@ -503,7 +553,116 @@ impl Formatlas {
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
     }
 
+    fn request_close_tab(&mut self, index: usize) {
+        if let Some(tab) = self.tabs.get(index) {
+            if tab.dirty() {
+                self.close_request = Some(CloseRequest::Tab(index));
+            } else {
+                self.close(index);
+            }
+        }
+    }
+
+    fn files_menu(&self, ui: &mut egui::Ui) -> Option<FileAction> {
+        let active = self.tabs.get(self.active);
+        let can_save = active.is_some_and(Tab::dirty);
+        let can_save_as = active.is_some_and(|tab| matches!(tab.view, View::Document(_)));
+        let can_export = active.is_some_and(Tab::can_export);
+        ui.menu_button("Files", |ui| {
+            for (enabled, label, keys, action) in [
+                (
+                    self.open_dialog.is_none(),
+                    "Open…",
+                    "Ctrl+O",
+                    FileAction::Open,
+                ),
+                (can_save, "Save", "Ctrl+S", FileAction::Save),
+                (can_save_as, "Save As…", "Ctrl+Shift+S", FileAction::SaveAs),
+                (can_export, "Export…", "", FileAction::Export),
+                (
+                    active.is_some(),
+                    "Close Tab",
+                    "Ctrl+W",
+                    FileAction::CloseTab,
+                ),
+            ] {
+                if ui
+                    .add_enabled(enabled, egui::Button::new(label).shortcut_text(keys))
+                    .clicked()
+                {
+                    ui.close();
+                    return Some(action);
+                }
+            }
+            ui.separator();
+            let sidebar = if self.browser.visible {
+                "Hide Sidebar"
+            } else {
+                "Show Sidebar"
+            };
+            if ui.button(sidebar).clicked() {
+                ui.close();
+                return Some(FileAction::ToggleSidebar);
+            }
+            None
+        })
+        .inner
+        .flatten()
+    }
+
+    fn handle_file_action(
+        &mut self,
+        action: FileAction,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+    ) {
+        match action {
+            FileAction::Open if self.open_dialog.is_none() => {
+                let mut dialog = rfd::FileDialog::new()
+                    .set_title("Open files")
+                    .set_parent(frame);
+                if !self.browser.folder.as_os_str().is_empty() {
+                    dialog = dialog.set_directory(&self.browser.folder);
+                }
+                self.open_dialog = Some(Job::spawn(ctx, move || {
+                    Ok(dialog.pick_files().unwrap_or_default())
+                }));
+            }
+            FileAction::CloseTab => self.request_close_tab(self.active),
+            FileAction::ToggleSidebar => self.browser.visible = !self.browser.visible,
+            action => {
+                let Some(tab) = self.tabs.get_mut(self.active) else {
+                    return;
+                };
+                match (action, &mut tab.view) {
+                    (FileAction::Save, View::Document(doc)) => doc.save_current(&tab.path),
+                    (FileAction::SaveAs, View::Document(doc)) => doc.request_save_as(),
+                    (FileAction::Export, _) => tab.request_export(),
+                    _ => {}
+                }
+            }
+        }
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(result) = self.open_dialog.as_ref().and_then(Job::poll) {
+            self.open_dialog = None;
+            match result {
+                Ok(paths) => {
+                    let mut notices = Vec::new();
+                    for path in paths {
+                        self.open(ctx, &path);
+                        if let Some(notice) = self.notice.take() {
+                            notices.push(notice);
+                        }
+                    }
+                    if !notices.is_empty() {
+                        self.notice = Some(notices.join("\n"));
+                    }
+                }
+                Err(error) => self.notice = Some(error),
+            }
+        }
         for tab in &mut self.tabs {
             match &mut tab.view {
                 View::Loading(job) => {
@@ -567,7 +726,7 @@ impl Formatlas {
 }
 
 impl eframe::App for Formatlas {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if ctx.input(|input| input.viewport().close_requested())
             && !self.exit_confirmed
             && self.tabs.iter().any(Tab::dirty)
@@ -582,7 +741,10 @@ impl eframe::App for Formatlas {
                 self.open(ctx, &path);
             }
         }
-        if !self.tabs.is_empty() {
+        let shortcuts_allowed = self.close_request.is_none()
+            && self.open_dialog.is_none()
+            && ctx.memory(|memory| memory.top_modal_layer().is_none());
+        if shortcuts_allowed && !self.tabs.is_empty() {
             for (key, direction) in [
                 (egui::Key::PageDown, 1),
                 (egui::Key::PageUp, self.tabs.len() - 1),
@@ -593,32 +755,45 @@ impl eframe::App for Formatlas {
             }
         }
 
-        egui::TopBottomPanel::top("title").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("Formatlas");
-                ui.separator();
-                ui.toggle_value(&mut self.browser.visible, "Files");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let dark = ui.visuals().dark_mode;
-                    let label = if dark { "Light" } else { "Dark" };
-                    if ui
-                        .add_sized(
-                            [64.0, ui.spacing().interact_size.y],
-                            egui::Button::new(label),
-                        )
-                        .on_hover_text(format!("Switch to {} mode", label.to_lowercase()))
-                        .clicked()
-                    {
-                        self.dark_theme = Some(!dark);
-                        ctx.set_theme(if dark {
-                            egui::Theme::Light
+        let menu_action = egui::TopBottomPanel::top("title")
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("Formatlas");
+                    ui.separator();
+                    let action = self.files_menu(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let dark = ui.visuals().dark_mode;
+                        let (label, tooltip) = if dark {
+                            ("Dark", "Switch to light mode")
                         } else {
-                            egui::Theme::Dark
-                        });
-                    }
-                });
-            });
-        });
+                            ("Light", "Switch to dark mode")
+                        };
+                        if ui
+                            .add_sized(
+                                [64.0, ui.spacing().interact_size.y],
+                                egui::Button::new(label),
+                            )
+                            .on_hover_text(tooltip)
+                            .clicked()
+                        {
+                            self.dark_theme = Some(!dark);
+                            ctx.set_theme(if dark {
+                                egui::Theme::Light
+                            } else {
+                                egui::Theme::Dark
+                            });
+                        }
+                    });
+                    action
+                })
+                .inner
+            })
+            .inner;
+        if let Some(action) =
+            menu_action.or_else(|| shortcuts_allowed.then(|| file_shortcut(ctx)).flatten())
+        {
+            self.handle_file_action(action, ctx, frame);
+        }
         if self.browser.visible {
             let selected = egui::SidePanel::left("browser")
                 .default_width(260.0)
@@ -654,11 +829,7 @@ impl eframe::App for Formatlas {
                         });
                     });
                 if let Some(index) = closed {
-                    if self.tabs[index].dirty() {
-                        self.close_request = Some(CloseRequest::Tab(index));
-                    } else {
-                        self.close(index);
-                    }
+                    self.request_close_tab(index);
                 }
                 ui.separator();
             }
@@ -669,7 +840,7 @@ impl eframe::App for Formatlas {
                 ui.vertical_centered(|ui| {
                     ui.add_space(60.0);
                     ui.heading("Open a file");
-                    ui.label("Choose a file in the sidebar or drop it here.");
+                    ui.label("Use Files → Open, choose a file in the sidebar, or drop it here.");
                 });
                 return;
             };

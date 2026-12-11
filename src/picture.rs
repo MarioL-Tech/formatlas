@@ -44,6 +44,14 @@ impl Picture {
         }
     }
 
+    pub fn can_export(&self) -> bool {
+        self.export.available()
+    }
+
+    pub fn request_export(&mut self, path: &Path) {
+        self.export.request(path, ExportTarget::DxfModelSpace);
+    }
+
     fn zoom_by(&mut self, scale: f32, anchor: Vec2) {
         let next = (self.zoom * scale).clamp(0.1, 16.0);
         self.pan = anchor + (self.pan - anchor) * (next / self.zoom);
