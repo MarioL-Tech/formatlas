@@ -8,6 +8,9 @@ The [folder browser](file-browser.md) uses read-only previews. Opening a file
 in its full view can enable editing for the formats listed in the
 [README](../README.md#file-specific-tools).
 
+See [export and conversion](export.md) for planned ways to save a separate file
+in a different format.
+
 | Family | Candidate formats | Useful tools |
 | --- | --- | --- |
 | Photography and graphics | AVIF, HEIC, JPEG XL, DNG, CR3, NEF, ARW, PSD, OpenEXR, HDR, animated GIF/WebP | Compare images, inspect EXIF and color profiles, view channels, adjust HDR exposure in the viewer |
