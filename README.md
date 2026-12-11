@@ -1,8 +1,9 @@
 # Formatlas
 
-Formatlas is a planned local, read-only viewer for many file formats. Linux
-(including NixOS) comes first; Windows is planned later. The Linux app should
-also run on standard distributions without requiring Nix.
+Formatlas is a planned local viewer for many file formats, with editing for
+selected formats and a built-in folder browser. Linux (including NixOS) comes
+first; Windows is planned later. The Linux app should also run on standard
+distributions without requiring Nix.
 
 ## Open-source first release
 
@@ -15,7 +16,7 @@ with the libraries we distribute and document their licenses.
 
 | Family | First targets | Additional targets |
 | --- | --- | --- |
-| Documents | PDF, plain text | EPUB, Office and OpenDocument files |
+| Documents | PDF, plain text (`.txt`), Markdown (`.md`, `.markdown`) | EPUB, Office and OpenDocument files |
 | Images | PNG, JPEG, WebP, SVG, TIFF, GIF | HEIF/HEIC, AVIF, camera RAW |
 | Audio and video | MP3, WAV, FLAC, MP4, MKV, WebM | More containers and codecs |
 | Exchange CAD and meshes | STEP, STL, OBJ | IGES, glTF, 3MF, JT, PLY, IFC |
@@ -26,20 +27,48 @@ with the libraries we distribute and document their licenses.
 These are targets, not implemented support. Support for a CAD application's
 parts does not imply support for its assemblies or drawings.
 
+See [format ideas](docs/formats.md) for a broader catalog of candidates and
+the tools each family could offer.
+
 ## File-specific tools
 
 Opening a file automatically shows the tools that fit the active view and
 the data the reader actually loaded. Switching files switches the tools, too.
 A thumbnail-only preview does not offer model navigation or measurement.
 
+Viewing and editing are separate capabilities. Opening or previewing a file
+never changes it. For editable files, offer explicit Save and Save As actions
+and warn before closing with unsaved changes.
+
+- **Read-write:** plain text (`.txt`), Markdown (`.md`, `.markdown`),
+  list and tabular data such as CSV, and JSON. Office spreadsheets are
+  not part of this editable group.
+- **Read-only:** office documents, PDFs, images, audio, video, and all CAD
+  files (including native parts, assemblies, drawings, and CAD exchange
+  formats). Browsing sheets, measuring geometry, and toggling layers do not
+  change the source file.
+- Editing for other formats has not been decided.
+
 | View | Tools |
 | --- | --- |
 | 3D CAD and meshes | Clickable orientation cube for face, edge, and corner views; orbit, pan, zoom, fit to model. Later: section planes, measurements, and an assembly tree with hide/isolate when available. |
 | 2D CAD | Pan, zoom, fit to drawing; layer visibility, layout switching, and measurement where supported. |
 | PDF | Page navigation, thumbnails, zoom, and text search when the document contains searchable text. |
+| Plain text | Edit text, undo/redo, search, word wrap, and optional line numbers. |
+| Markdown | Edit the Markdown source and switch to a rendered preview with headings, tables, and code blocks. No scripts or automatic remote image loading. |
 | Images | Zoom, fit to window, 1:1 view, and rotate the view without changing the file. |
 | Audio and video | Playback, timeline scrubbing, volume and speed; waveform for audio and track/subtitle selection when available. |
-| Tabular data | Table view with sorting, filtering, and search without changing the file. |
+| CSV and editable tabular data | Table view with sorting, filtering, and search; edit cells and add or remove rows. Sorting and filtering the view do not rewrite the file. |
+| JSON | Expandable tree and editable source with syntax validation before saving. |
+
+## Folder browser
+
+Browse a project folder and preview its files without switching apps. Select a
+file for a quick preview, or open it for the full set of format-specific tools.
+Formatlas complements your existing file manager rather than replacing it:
+file operations such as bulk renaming, moving files, and trash stay there.
+See the [folder browser plan](docs/file-browser.md) for scope and desktop
+integration.
 
 ## Implementation direction
 

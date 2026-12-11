@@ -1,0 +1,27 @@
+# Folder browser plan
+
+The browser is part of Formatlas, not a separate app or a replacement for the
+desktop file manager. Its job is to make it easy to inspect several different
+files in the same project folder.
+
+## Planned workflow
+
+- Navigate with a location bar, bookmarks, and a file list.
+- Select a file to show a read-only preview. Open it for the full viewer and
+  for editing tools where its format supports them.
+- Keep unsupported files visible. Explain when only a thumbnail or metadata
+  is available, and offer to open the file in another app.
+- Support opening an individual file from the desktop file manager through
+  **Open With**, without requiring Formatlas to be the default handler.
+
+## Scope
+
+- Keep creating folders, copying, renaming, moving, deleting, and managing
+  network shares in the existing file manager. The folder browser does not
+  modify the filesystem; saving edits from a supported editor is a separate
+  action.
+- Keep folder navigation and the format-specific viewers separate in the code.
+  Opening a file directly should use the same viewer as opening it from the
+  browser.
+- No separate explorer app is planned. Revisit that only if there is a need
+  for a general-purpose file manager that is useful without the previews.
