@@ -2,19 +2,18 @@
 
 ## Linux prototype
 
-Evaluate Rust with `egui` for the desktop shell. Reuse existing open-source
-readers and renderers rather than requiring every backend to be Rust. For
-example, evaluate Open Cascade for STEP import.
+The first slice uses Rust with `egui` for the desktop shell, Poppler for PDF
+pages, and an Open Cascade helper for STEP geometry. Reuse open-source
+backends rather than requiring every reader to be Rust.
 
-Start by opening a real PDF and STEP model in separate tabs. Check PDF page
-navigation, model orbit and the orientation cube, keyboard navigation, and
-whether the UI stays responsive while a file loads. Keep expensive decoding
-off the UI thread and render previews as needed. If Rust and `egui` make CAD
-integration or basic desktop interactions unnecessarily difficult, use Qt
-instead.
+Validate PDF page navigation, model orbit and the orientation cube, keyboard
+navigation, and tab switching with real files. Keep expensive decoding off
+the UI thread and render pages as needed. Qt remains a fallback if Rust and
+`egui` make CAD integration or basic desktop interactions unnecessarily
+difficult.
 
-The first prototype still includes a DXF drawing with pan and zoom. Package
-the app for NixOS and ordinary Linux. Windows is a later target.
+Add DXF drawing pan and zoom to complete the prototype's initial format
+scope. Support NixOS and ordinary Linux. Windows is a later target.
 
 ## Format targets
 
