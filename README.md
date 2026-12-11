@@ -18,6 +18,7 @@ The prototype changes tools with the active file:
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows triangulated surfaces, not an assembly tree; OBJ shows geometry without materials. | Read-only |
 | DXF | Pan and zoom model space, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
 | PDF | Navigate pages, use **Ctrl+wheel** to zoom, or export the current page as PNG. | Read-only |
+| Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Play, pause, seek, and adjust volume. Switching tabs pauses playback. The codecs available depend on the GStreamer plugins installed. | Read-only |
 | PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, SVG | Pan, zoom, and fit a still preview. Animation and multi-image navigation aren't supported. | Read-only |
 | Plain text (`.txt`) | Edit UTF-8 text with undo/redo and optional word wrap. | Read-write |
 | Markdown (`.md`, `.markdown`) | Edit UTF-8 source or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
@@ -34,8 +35,8 @@ Viewing and exporting never modify the source. Editable files get **Save**
 and **Save As**, and Formatlas warns before discarding unsaved changes.
 Exports create new files rather than overwriting existing ones.
 
-Office documents, audio/video, and proprietary CAD such as Inventor and
-SolidWorks aren't supported yet. They are read-only targets; see the
+Office documents and proprietary CAD such as Inventor and SolidWorks
+aren't supported yet. They are read-only targets; see the
 [format catalog](docs/formats.md) for other candidates.
 
 ## Folder browser
@@ -68,7 +69,7 @@ cd formatlas
 With flakes enabled, run the prototype:
 
 ```sh
-nix run . -- tests/fixtures/two-pages.pdf
+nix run . -- tests/fixtures/two-pages.pdf tests/fixtures/playback.mp4
 ```
 
 For development:
@@ -83,8 +84,9 @@ cargo run -- tests/fixtures/two-pages.pdf
 
 Install a current Rust toolchain, a C++17 compiler, CMake, Open Cascade
 development libraries (7.9), Poppler utilities (`pdfinfo` and `pdftoppm`),
-Python 3 with venv support, and the OpenGL and Wayland or X11 libraries for
-your desktop. Then run:
+Python 3 with venv support, GStreamer development libraries (core and
+plugins-base), GStreamer Good and Libav runtime plugins, and the OpenGL and
+Wayland or X11 libraries for your desktop. Then run:
 
 ```sh
 cmake -S native -B build/native

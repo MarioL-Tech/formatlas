@@ -4,7 +4,9 @@
 
 The first slice uses Rust with `egui` for the desktop shell, Poppler for PDF
 pages, and an Open Cascade helper for STEP geometry. Reuse open-source
-backends rather than requiring every reader to be Rust.
+backends rather than requiring every reader to be Rust. Local audio/video
+playback uses GStreamer and pauses when the user leaves its tab. Subtitle
+and track selection are separate capabilities.
 
 Validate PDF page navigation, model orbit and the orientation cube, keyboard
 navigation, and tab switching with real files. Keep expensive decoding off
