@@ -6,7 +6,7 @@ use image::ImageDecoder as _;
 
 pub type LoadResult<T> = Result<T, String>;
 pub type Mesh = Vec<[Vec3; 3]>;
-const TRIANGLE_LIMIT: usize = 60_000;
+const STEP_TRIANGLE_LIMIT: usize = 300_000;
 const PICTURE_SIDE: u32 = 2400;
 
 pub fn read_bounded(path: &Path, limit: u64) -> LoadResult<Vec<u8>> {
@@ -199,8 +199,13 @@ fn parse_mesh(bytes: &[u8]) -> LoadResult<Mesh> {
     let count = lines
         .next()
         .and_then(|line| line.parse::<usize>().ok())
-        .filter(|count| (1..=TRIANGLE_LIMIT).contains(count))
+        .filter(|&count| count > 0)
         .ok_or("Invalid mesh size.")?;
+    if count > STEP_TRIANGLE_LIMIT {
+        return Err(format!(
+            "This STEP model exceeds the viewer's {STEP_TRIANGLE_LIMIT}-triangle limit."
+        ));
+    }
     let mut mesh = Vec::with_capacity(count);
     for line in lines {
         let mut values = line.split_whitespace();
@@ -236,7 +241,19 @@ mod tests {
         assert_eq!(mesh, vec![[Vec3::ZERO, Vec3::X, Vec3::Y]]);
         assert!(parse_mesh(b"formatlas-mesh-v1\n2\n0 0 0 1 0 0 0 1 0\n").is_err());
         assert!(parse_mesh(b"formatlas-mesh-v1\n1\n0 0 NaN 1 0 0 0 1 0\n").is_err());
-        assert!(parse_mesh(b"formatlas-mesh-v1\n60001\n").is_err());
+    }
+
+    #[test]
+    fn step_mesh_parser_accepts_the_limit_and_rejects_larger_meshes() {
+        let mut mesh = format!("formatlas-mesh-v1\n{STEP_TRIANGLE_LIMIT}\n").into_bytes();
+        mesh.extend_from_slice(&b"0 0 0 1 0 0 0 1 0\n".repeat(STEP_TRIANGLE_LIMIT));
+        assert_eq!(parse_mesh(&mesh).unwrap().len(), STEP_TRIANGLE_LIMIT);
+
+        let oversized = format!("formatlas-mesh-v1\n{}\n", STEP_TRIANGLE_LIMIT + 1);
+        assert_eq!(
+            parse_mesh(oversized.as_bytes()).unwrap_err(),
+            format!("This STEP model exceeds the viewer's {STEP_TRIANGLE_LIMIT}-triangle limit.")
+        );
     }
 
     #[test]

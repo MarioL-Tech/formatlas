@@ -13,10 +13,11 @@
 #include <iostream>
 #include <locale>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
-constexpr std::size_t triangle_limit = 60000;
+constexpr std::size_t triangle_limit = 300'000;
 using Triangle = std::array<gp_Pnt, 3>;
 
 std::vector<Triangle> mesh_step(const char* path) {
@@ -50,7 +51,8 @@ std::vector<Triangle> mesh_step(const char* path) {
         }
         for (int i = 1; i <= triangulation->NbTriangles(); ++i) {
             if (result.size() == triangle_limit) {
-                throw std::runtime_error("This model exceeds the prototype's triangle limit.");
+                throw std::runtime_error("This STEP model exceeds the viewer's "
+                    + std::to_string(triangle_limit) + "-triangle limit.");
             }
             int a, b, c;
             triangulation->Triangle(i).Get(a, b, c);
