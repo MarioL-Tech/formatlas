@@ -7,7 +7,7 @@ use crate::{
     cad_renderer::CadRenderer,
     controls::Controls,
     loaders::Mesh,
-    orientation_cube::{self, OrientationCube},
+    orientation_cube::{self, CubeAction, OrientationCube},
 };
 
 pub struct Model {
@@ -83,6 +83,14 @@ impl Model {
         }
     }
 
+    fn orbit(&mut self, delta: Vec2) {
+        self.turn = None;
+        self.rotation = (Quat::from_rotation_x(delta.y * 0.009)
+            * Quat::from_rotation_y(delta.x * 0.009)
+            * self.rotation)
+            .normalize();
+    }
+
     pub fn toolbar(&mut self, ui: &mut egui::Ui, controls: &mut Controls) {
         if ui.button("Fit").clicked() {
             self.offset = Vec2::ZERO;
@@ -119,11 +127,7 @@ impl Model {
         let delta = crate::viewport_drag_delta(&pointer);
         self.advance_turn(time);
         if controls.orbiting(&pointer, shift) {
-            self.turn = None;
-            self.rotation = (Quat::from_rotation_x(delta.y * 0.009)
-                * Quat::from_rotation_y(delta.x * 0.009)
-                * self.rotation)
-                .normalize();
+            self.orbit(delta);
         } else if controls.panning(&pointer, shift) {
             self.offset += delta;
         }
@@ -146,9 +150,13 @@ impl Model {
             self.zoom,
         );
         if rect.contains_rect(cube_rect)
-            && let Some(view) = cube.show(ui, &painter, cube_rect, self.rotation)
+            && let Some(action) = cube.show(ui, &painter, cube_rect, self.rotation)
         {
-            self.turn_to(view, time);
+            match action {
+                CubeAction::Orbit(delta) => self.orbit(delta),
+                CubeAction::Select(view) => self.turn_to(view, time),
+            }
+            ui.ctx().request_repaint();
         }
         if self.turn.is_some() {
             ui.ctx().request_repaint();

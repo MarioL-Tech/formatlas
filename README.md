@@ -27,6 +27,8 @@ The prototype changes tools with the active file:
 Use **Controls** in a 3D tab to choose a preset or set your orbit and pan
 buttons and wheel direction. The default **Fusion 360** preset uses middle
 drag to pan, **Shift+middle drag** to orbit, and the wheel to zoom.
+You can always left-drag the orientation cube to orbit, regardless of the
+preset.
 
 Viewing and exporting never modify the source. Editable files get **Save**
 and **Save As**, and Formatlas warns before discarding unsaved changes.
