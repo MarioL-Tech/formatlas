@@ -2,9 +2,19 @@
 
 ## Linux prototype
 
-Start with a Qt desktop app that opens a PDF, a STEP model, and a DXF drawing.
-Include PDF page navigation, a 3D orientation cube, and drawing pan and zoom.
-Package the same app for NixOS and ordinary Linux. Windows is a later target.
+Evaluate Rust with `egui` for the desktop shell. Reuse existing open-source
+readers and renderers rather than requiring every backend to be Rust. For
+example, evaluate Open Cascade for STEP import.
+
+Start by opening a real PDF and STEP model in separate tabs. Check PDF page
+navigation, model orbit and the orientation cube, keyboard navigation, and
+whether the UI stays responsive while a file loads. Keep expensive decoding
+off the UI thread and render previews as needed. If Rust and `egui` make CAD
+integration or basic desktop interactions unnecessarily difficult, use Qt
+instead.
+
+The first prototype still includes a DXF drawing with pan and zoom. Package
+the app for NixOS and ordinary Linux. Windows is a later target.
 
 ## Format targets
 

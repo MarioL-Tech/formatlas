@@ -49,6 +49,19 @@ Use **Open With** to launch Formatlas directly from your file manager. File
 operations such as bulk renaming, moving files, and sending them to the trash
 stay in the file manager.
 
+## Setup
+
+The repository currently contains documentation only. There is no app to
+build, install, or run yet. To get a local copy:
+
+```sh
+git clone https://github.com/MarioL-Tech/formatlas.git
+cd formatlas
+```
+
+Linux and NixOS build instructions will be added once there is a working
+prototype.
+
 ## Project documentation
 
 - [Development roadmap](docs/roadmap.md)
