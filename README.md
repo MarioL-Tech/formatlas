@@ -1,12 +1,14 @@
 # Formatlas
 
-Formatlas is a local desktop app concept for opening many kinds of files in
+Formatlas is a local desktop app for opening many kinds of files in
 one place. Browse a project folder, inspect a CAD model, read its drawings,
 and edit the accompanying notes or data without switching apps.
 
-**Status:** Formatlas is in planning. There is no working app and no file
-format support yet. The features below describe what Formatlas is intended
-to do.
+**Prototype:** Open multiple PDFs and STEP models (`.step`, `.stp`) in
+separate read-only tabs. Browse folders, page through and zoom PDFs, and
+orbit, pan, or zoom STEP geometry with a clickable orientation cube. STEP
+currently shows triangulated surfaces, not editable CAD or an assembly
+tree. DXF, file previews, and editing are not implemented yet.
 
 Formatlas is designed to work offline on Linux, including NixOS and
 distributions that don't use Nix. Windows is also a target. The first
@@ -14,6 +16,9 @@ release is intended to be fully open-source, without paid readers,
 proprietary SDKs, or cloud conversion.
 
 ## File-specific tools
+
+The table describes the intended product, not the current prototype's
+format support.
 
 The tools change with the active file and what Formatlas actually reads from
 it. For example, a 3D model gets an orientation cube, a PDF gets page
@@ -51,16 +56,43 @@ stay in the file manager.
 
 ## Setup
 
-The repository currently contains documentation only. There is no app to
-build, install, or run yet. To get a local copy:
+Clone the repository:
 
 ```sh
 git clone https://github.com/MarioL-Tech/formatlas.git
 cd formatlas
 ```
 
-Linux and NixOS build instructions will be added once there is a working
-prototype.
+### NixOS or Linux with Nix
+
+With flakes enabled, run the prototype:
+
+```sh
+nix run . -- tests/fixtures/two-pages.pdf
+```
+
+For development:
+
+```sh
+nix develop
+cargo test -- --include-ignored
+cargo run -- tests/fixtures/two-pages.pdf
+```
+
+### Linux without Nix
+
+Install a current Rust toolchain, a C++17 compiler, CMake, Open Cascade
+development libraries (7.9), Poppler utilities (`pdfinfo` and `pdftoppm`),
+and the OpenGL and Wayland or X11 libraries for your desktop. Then run:
+
+```sh
+cmake -S native -B build/native
+cmake --build build/native
+PATH="$PWD/build/native:$PATH" cargo run -- tests/fixtures/two-pages.pdf
+```
+
+Open another file from the sidebar, pass multiple paths at launch, or drop
+files onto the window. Use **Ctrl+Page Up / Page Down** to switch tabs.
 
 ## Project documentation
 

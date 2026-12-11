@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.21)
+project(formatlas_step_mesh LANGUAGES CXX)
+include(CTest)
+find_package(OpenCASCADE REQUIRED)
+
+add_executable(formatlas-step-mesh step_mesh.cpp)
+target_compile_features(formatlas-step-mesh PRIVATE cxx_std_17)
+target_include_directories(formatlas-step-mesh SYSTEM PRIVATE "${OpenCASCADE_INCLUDE_DIR}")
+target_link_libraries(formatlas-step-mesh PRIVATE TKDESTEP TKMesh)
+install(TARGETS formatlas-step-mesh RUNTIME DESTINATION bin)
+
+if(BUILD_TESTING)
+    add_executable(make-fixture make_fixture.cpp)
+    target_compile_features(make-fixture PRIVATE cxx_std_17)
+    target_include_directories(make-fixture SYSTEM PRIVATE "${OpenCASCADE_INCLUDE_DIR}")
+    target_link_libraries(make-fixture PRIVATE TKDESTEP TKPrim)
+    add_test(NAME make-step-fixture COMMAND make-fixture "${CMAKE_CURRENT_BINARY_DIR}/box.step")
+    set_tests_properties(make-step-fixture PROPERTIES FIXTURES_SETUP step-fixture)
+    add_test(NAME import-step COMMAND formatlas-step-mesh "${CMAKE_CURRENT_BINARY_DIR}/box.step")
+    set_tests_properties(import-step PROPERTIES FIXTURES_REQUIRED step-fixture
+        PASS_REGULAR_EXPRESSION "formatlas-mesh-v1\n12\n")
+endif()
