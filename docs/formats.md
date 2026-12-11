@@ -20,10 +20,30 @@ in its full view can enable editing for the formats listed in the
 | 3D assets, scans, and point clouds | glTF/GLB, OBJ, FBX, PLY, USD/USDZ, E57, LAS/LAZ, PCD | Inspect materials, animation, mesh statistics, point-cloud coloring and clipping |
 | 3D printing and machining | STL, 3MF, AMF, G-code | Preview build plate, scrub layers, distinguish travel and extrusion when decoded; never send commands to a machine |
 | Electronics and PCB manufacturing | Gerber, Excellon drill files, KiCad board and schematic files, IPC-2581 | Toggle copper, mask, silkscreen and drill layers; inspect pads or nets when the file contains them |
+| Lab measurements and signal traces | TDMS, VCD, FST, ASAM MDF/MF4 | Plot channels against time, zoom into transitions, place measurement cursors |
+| CAN bus recordings | BLF, ASC, candump logs, DBC signal definitions | Filter frames, decode signals with a matching DBC, plot values over time |
+| Robot models and recordings | URDF, SDF, ROS 2 MCAP bags | Inspect joints and links, scrub recordings, show poses where the message data is supported |
+| Mechanical simulation results | CalculiX FRD, Nastran OP2 | View deformation and stress contours for supported result types |
 | Maps and terrain | GeoJSON, GPX, KML, GeoPackage, Shapefile, GeoTIFF | Toggle layers, inspect coordinates and feature attributes, view route profiles |
 | Scientific datasets and simulations | HDF5, NetCDF, FITS, VTK/VTU, OpenFOAM cases | Browse datasets, choose variables and timesteps, render slices and color maps |
 | Medical and volumetric imaging | DICOM series, NIfTI, NRRD | Scroll through slices, adjust window/level, show axial/coronal/sagittal views; not for diagnosis |
+| Diagrams and outlines | draw.io, Mermaid, Graphviz DOT, OPML | Pan and zoom rendered diagrams; browse outline trees; edit Mermaid, DOT, and OPML source |
+| Calendars and contacts | iCalendar (`.ics`), vCard (`.vcf`) | Read events and contact cards without adding them to external apps |
+| Software and firmware inspection | Unified diff/patch, ELF, Intel HEX, Motorola S-record | Compare changes side by side, inspect sections or address ranges without executing, applying, or flashing files |
 | Fonts and binary inspection | TTF, OTF, WOFF2, unknown binaries | Font specimen and glyph grid; file identification, metadata, and hex view for unrecognized files |
+
+## Editing policy for these additions
+
+- **Read-write:** Mermaid, Graphviz DOT, and OPML. Edit the source with a
+  diagram or outline preview. Save the edited source directly instead of
+  trying to reconstruct it from the preview; a graphical editor is out of
+  scope.
+- **Read-only:** draw.io, lab measurements and signal traces, CAN recordings
+  and DBC definitions, robot models and recordings, simulation results,
+  calendar and contact files, patches, and firmware images. Tools such as
+  filtering, plotting, and scrubbing change the view, not the source file.
+- A recognized read-only format remains read-only in a plain-text fallback.
+  Being text-based is not enough to enable editing.
 
 ## Backends worth investigating first
 
