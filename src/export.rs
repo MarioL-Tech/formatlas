@@ -83,23 +83,10 @@ impl Export {
         }
     }
 
-    pub fn button(
-        &mut self,
-        ui: &mut egui::Ui,
-        source: &Path,
-        target: ExportTarget,
-        enabled: bool,
-    ) {
+    pub fn show_dialog(&mut self, ui: &mut egui::Ui, source: &Path) {
         if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
             self.status = Some(result);
             self.pending = None;
-        }
-        let label = format!("Export {}", target.extension().to_ascii_uppercase());
-        let open = ui
-            .add_enabled(enabled && self.available(), egui::Button::new(label))
-            .clicked();
-        if open {
-            self.request(source, target);
         }
         if let Some((target, mut filename)) = self.draft.take() {
             let focus = std::mem::take(&mut self.focus_draft);
@@ -138,12 +125,15 @@ impl Export {
                 self.draft = Some((target, filename));
             }
         }
-        if self.pending.is_some() {
-            ui.spinner();
-        }
     }
 
     pub fn feedback(&self, ui: &mut egui::Ui) {
+        if self.pending.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.weak("Exporting…");
+            });
+        }
         match &self.status {
             Some(Ok(path)) => {
                 ui.label(format!("Exported to {}", path.display()));

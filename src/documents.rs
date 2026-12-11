@@ -306,13 +306,7 @@ impl Document {
     }
 
     pub fn toolbar(&mut self, ui: &mut egui::Ui, path: &mut PathBuf) {
-        let mut save = false;
-        let mut copy = false;
         document_bar(ui, path, |ui| {
-            save = ui
-                .add_enabled(self.dirty(), egui::Button::new("Save"))
-                .clicked();
-            copy = ui.button("Save As").clicked();
             if matches!(self.body, Body::Source(_)) {
                 ui.checkbox(&mut self.wrap, "Wrap");
             }
@@ -339,12 +333,6 @@ impl Document {
                 }
             }
         });
-        if save {
-            self.save_current(path);
-        }
-        if copy {
-            self.request_save_as();
-        }
         if let Some(mut entered) = self.save_as.take() {
             let focus = std::mem::take(&mut self.focus_save_as);
             let modal = egui::Modal::new(ui.id().with("save-as")).show(ui.ctx(), |ui| {

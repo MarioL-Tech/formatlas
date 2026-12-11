@@ -18,7 +18,7 @@ The prototype changes tools with the active file:
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows triangulated surfaces, not an assembly tree; OBJ shows geometry without materials. | Read-only |
 | DXF | Pan and zoom model space, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
 | PDF | Navigate pages, use **Ctrl+wheel** to zoom, or export the current page as PNG. | Read-only |
-| Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Play, pause, seek, and adjust volume. Switching tabs pauses playback. The codecs available depend on the GStreamer plugins installed. | Read-only |
+| Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Use the centered play/pause and 10-second skip controls, seek on the timeline, or adjust volume on the right. Switching tabs pauses playback. Codec support depends on the GStreamer plugins installed. | Read-only |
 | PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, SVG | Pan, zoom, and fit a still preview. Animation and multi-image navigation aren't supported. | Read-only |
 | Plain text (`.txt`) | Edit UTF-8 text with undo/redo and optional word wrap. | Read-write |
 | Markdown (`.md`, `.markdown`) | Edit UTF-8 source or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
@@ -41,8 +41,9 @@ aren't supported yet. They are read-only targets; see the
 
 ## Folder browser
 
-Use **Files → Open** (**Ctrl+O**) to choose files, or use the sidebar's
-location bar to browse a folder and double-click a file. Each open file has
+Use **Files → Open** (**Ctrl+O**) to choose files, or browse the Explorer on
+the left. Use its location bar, filter the current folder by filename, and
+double-click a matching file to open it. Each open file has
 its own tab. The **Files** menu also offers **Save**, **Save As**, **Export**,
 and **Close Tab** based on the active tab. You can show or hide the folder
 sidebar from there. The sidebar doesn't yet show single-click previews.
@@ -69,7 +70,7 @@ cd formatlas
 With flakes enabled, run the prototype:
 
 ```sh
-nix run . -- tests/fixtures/two-pages.pdf tests/fixtures/playback.mp4
+nix run . -- tests/fixtures tests/fixtures/two-pages.pdf tests/fixtures/playback.mp4 tests/fixtures/box.step
 ```
 
 For development:

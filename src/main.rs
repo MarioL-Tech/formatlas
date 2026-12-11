@@ -1,13 +1,16 @@
+mod browser;
 mod cad_renderer;
 mod controls;
 mod documents;
 mod export;
 mod loaders;
 mod media;
+mod media_controls;
 mod mesh_files;
 mod model;
 mod orientation_cube;
 mod picture;
+mod workspace_style;
 
 use std::{
     path::{Path, PathBuf},
@@ -19,6 +22,7 @@ use eframe::{
     glow,
 };
 
+use browser::Browser;
 use cad_renderer::CadRenderer;
 use controls::Controls;
 use documents::{Document, DocumentKind};
@@ -131,7 +135,8 @@ fn document_bar(ui: &mut egui::Ui, path: &Path, tools: impl FnOnce(&mut egui::Ui
         .lerp_to_gamma(visuals.widgets.inactive.weak_bg_fill, 0.4);
     egui::Frame::new()
         .fill(fill)
-        .corner_radius(4)
+        .stroke(visuals.widgets.noninteractive.bg_stroke)
+        .corner_radius(6)
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             let width = ui.available_width();
@@ -201,15 +206,8 @@ impl Pdf {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, path: &Path) {
-        document_bar(ui, path, |ui| {
-            self.page_tools(ui, path);
-            self.export.button(
-                ui,
-                path,
-                ExportTarget::PdfPage(self.page),
-                self.pending.is_none(),
-            );
-        });
+        document_bar(ui, path, |ui| self.page_tools(ui, path));
+        self.export.show_dialog(ui, path);
     }
 
     fn page_tools(&mut self, ui: &mut egui::Ui, path: &Path) {
@@ -294,119 +292,6 @@ impl Pdf {
     }
 }
 
-struct Browser {
-    folder: PathBuf,
-    entries: Vec<(bool, PathBuf)>,
-    location: String,
-    selected: Option<PathBuf>,
-    visible: bool,
-}
-
-impl Browser {
-    fn new() -> Self {
-        let mut browser = Self {
-            folder: PathBuf::new(),
-            entries: Vec::new(),
-            location: String::new(),
-            selected: None,
-            visible: true,
-        };
-        let initial = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::current_dir().ok());
-        if let Some(path) = initial {
-            let _ = browser.browse(&path);
-        }
-        browser
-    }
-
-    fn browse(&mut self, path: &Path) -> Result<(), String> {
-        let path = path.canonicalize().map_err(|error| error.to_string())?;
-        let mut entries: Vec<_> = std::fs::read_dir(&path)
-            .map_err(|error| error.to_string())?
-            .filter_map(Result::ok)
-            .map(|entry| {
-                let path = entry.path();
-                (path.is_dir(), path)
-            })
-            .collect();
-        entries.sort_by(|(a_dir, a_path), (b_dir, b_path)| {
-            b_dir
-                .cmp(a_dir)
-                .then_with(|| a_path.file_name().cmp(&b_path.file_name()))
-        });
-        self.location = path.to_string_lossy().into_owned();
-        self.folder = path;
-        self.entries = entries;
-        self.selected = None;
-        Ok(())
-    }
-
-    fn show(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        let mut location = None;
-        ui.heading("Files");
-        let input =
-            ui.add(egui::TextEdit::singleline(&mut self.location).hint_text("Folder or file path"));
-        ui.horizontal(|ui| {
-            if ui.button("Go").clicked()
-                || (input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-            {
-                let path = PathBuf::from(self.location.trim());
-                location = Some(if path.is_absolute() {
-                    path
-                } else {
-                    self.folder.join(path)
-                });
-            }
-            if ui.button("Up").clicked()
-                && let Some(parent) = self.folder.parent()
-            {
-                location = Some(parent.to_owned());
-            }
-            if ui.button("Refresh").clicked() {
-                location = Some(self.folder.clone());
-            }
-        });
-        ui.label("Double-click to open")
-            .on_hover_text("Or select an item and press Enter.");
-        ui.separator();
-        egui::ScrollArea::vertical()
-            .id_salt(&self.folder)
-            .show_rows(
-                ui,
-                ui.text_style_height(&egui::TextStyle::Button) + 6.0,
-                self.entries.len(),
-                |ui, rows| {
-                    for (is_dir, path) in &self.entries[rows] {
-                        let label = if *is_dir {
-                            format!("{}/", name(path))
-                        } else {
-                            name(path)
-                        };
-                        let selected = self.selected.as_ref() == Some(path);
-                        let text = if !is_dir && kind(path).is_none() {
-                            RichText::new(label).weak()
-                        } else {
-                            RichText::new(label)
-                        };
-                        let entry = ui
-                            .selectable_label(selected, text)
-                            .on_hover_text(path.display().to_string());
-                        if entry.double_clicked()
-                            || (entry.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                        {
-                            location = Some(path.clone());
-                        }
-                        if entry.clicked() {
-                            self.selected = Some(path.clone());
-                        }
-                    }
-                },
-            );
-        location
-    }
-}
-
 struct Formatlas {
     browser: Browser,
     open_dialog: Option<Job<Vec<PathBuf>>>,
@@ -459,10 +344,7 @@ fn file_shortcut(ctx: &egui::Context) -> Option<FileAction> {
 impl Formatlas {
     fn new(cc: &eframe::CreationContext<'_>, paths: Vec<PathBuf>) -> Self {
         let ctx = &cc.egui_ctx;
-        ctx.all_styles_mut(|style| {
-            style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-            style.spacing.button_padding = egui::vec2(9.0, 5.0);
-        });
+        workspace_style::configure(ctx);
         let dark_theme = cc
             .storage
             .and_then(|storage| eframe::get_value::<bool>(storage, "dark-theme"));
@@ -819,11 +701,25 @@ impl eframe::App for Formatlas {
         }
 
         let menu_action = egui::TopBottomPanel::top("title")
+            .frame(
+                egui::Frame::side_top_panel(&ctx.style())
+                    .fill(ctx.style().visuals.window_fill)
+                    .inner_margin(egui::Margin::symmetric(12, 8)),
+            )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading("Formatlas");
+                    workspace_style::brand(ui);
                     ui.separator();
-                    self.files_menu(ui)
+                    let action = self.files_menu(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = match self.tabs.len() {
+                            0 => "Local workspace".into(),
+                            1 => "1 file open".into(),
+                            n => format!("{n} files open"),
+                        };
+                        ui.weak(label);
+                    });
+                    action
                 })
                 .inner
             })
@@ -834,10 +730,17 @@ impl eframe::App for Formatlas {
             self.handle_file_action(action, ctx, frame);
         }
         if self.browser.visible {
+            let active = self.tabs.get(self.active).map(|tab| tab.path.as_path());
+            let max_sidebar_width = (ctx.content_rect().width() - 260.0).clamp(218.0, 440.0);
             let selected = egui::SidePanel::left("browser")
-                .default_width(260.0)
-                .width_range(186.0..=440.0)
-                .show(ctx, |ui| self.browser.show(ui))
+                .default_width(278.0)
+                .width_range(218.0..=max_sidebar_width)
+                .frame(
+                    egui::Frame::side_top_panel(&ctx.style())
+                        .fill(ctx.style().visuals.faint_bg_color)
+                        .inner_margin(egui::Margin::symmetric(10, 10)),
+                )
+                .show(ctx, |ui| self.browser.show(ui, active))
                 .inner;
             if let Some(path) = selected {
                 self.open(ctx, &path);
@@ -852,18 +755,45 @@ impl eframe::App for Formatlas {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             for (index, tab) in self.tabs.iter().enumerate() {
-                                ui.group(|ui| {
-                                    if ui
-                                        .selectable_label(index == self.active, tab.label())
-                                        .on_hover_text(tab.path.display().to_string())
-                                        .clicked()
-                                    {
-                                        self.active = index;
-                                    }
-                                    if ui.small_button("×").on_hover_text("Close tab").clicked() {
-                                        closed = Some(index);
-                                    }
-                                });
+                                let active = index == self.active;
+                                let fill = if active {
+                                    ui.visuals().selection.bg_fill
+                                } else {
+                                    ui.visuals().faint_bg_color
+                                };
+                                let border = if active {
+                                    ui.visuals().hyperlink_color.gamma_multiply(0.65)
+                                } else {
+                                    ui.visuals().widgets.noninteractive.bg_stroke.color
+                                };
+                                egui::Frame::new()
+                                    .fill(fill)
+                                    .stroke(egui::Stroke::new(1.0, border))
+                                    .corner_radius(7)
+                                    .inner_margin(egui::Margin::symmetric(4, 2))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            workspace_style::tab_dot(ui, &tab.path);
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(tab.label())
+                                                        .frame(false)
+                                                        .selected(active),
+                                                )
+                                                .on_hover_text(tab.path.display().to_string())
+                                                .clicked()
+                                            {
+                                                self.active = index;
+                                            }
+                                            if ui
+                                                .add(egui::Button::new("×").frame(false).small())
+                                                .on_hover_text("Close tab")
+                                                .clicked()
+                                            {
+                                                closed = Some(index);
+                                            }
+                                        })
+                                    });
                             }
                         });
                     });
@@ -885,8 +815,14 @@ impl eframe::App for Formatlas {
             let Some(tab) = self.tabs.get_mut(self.active) else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(60.0);
-                    ui.heading("Open a file");
-                    ui.label("Use Files → Open, choose a file in the sidebar, or drop it here.");
+                    ui.heading("Open a file to get started");
+                    ui.weak("Choose a file in the Explorer or drop it here.");
+                    if ui
+                        .add_enabled(self.open_dialog.is_none(), egui::Button::new("Open files…"))
+                        .clicked()
+                    {
+                        self.handle_file_action(FileAction::Open, ctx, frame);
+                    }
                 });
                 return;
             };
@@ -894,9 +830,7 @@ impl eframe::App for Formatlas {
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.toolbar(ui, &tab.path),
                     View::Document(doc) => doc.toolbar(ui, &mut tab.path),
-                    View::Picture(picture) => document_bar(ui, &tab.path, |ui| {
-                        picture.toolbar(ui, &tab.path, kind(&tab.path) == Some(Kind::Dxf))
-                    }),
+                    View::Picture(picture) => document_bar(ui, &tab.path, |ui| picture.toolbar(ui)),
                     View::Media(_) => document_bar(ui, &tab.path, |ui| {
                         ui.weak("Media playback · Read-only");
                     }),
@@ -920,7 +854,7 @@ impl eframe::App for Formatlas {
                 ui.add_space(6.0);
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.show(ui),
-                    View::Picture(picture) => picture.show(ui),
+                    View::Picture(picture) => picture.show(ui, &tab.path),
                     View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
                     View::Model(model) => match &self.cad_renderer {
