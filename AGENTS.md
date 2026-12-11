@@ -1,7 +1,15 @@
 # Formatlas agent instructions
 
 - Questions and ideas aren't permission to implement. Wait for an explicit
-  request before starting implementation or pushing.
+  request before starting implementation.
+- Changes limited to `AGENTS.md` and `docs/` can be committed directly
+  without review. If any other file changes, open a pull request for Mario
+  to review and merge.
+- Use **Actuarius** as the Git author and committer name for your commits.
+  Sign pull request descriptions as **Actuarius**.
+- Record new standing work-style instructions here when Mario gives them.
+- Use the simplest solution that meets the need. Add complexity only when
+  a concrete requirement calls for it.
 - Preserve unrelated changes. Verify your work and report what you tested.
 
 ## Project docs

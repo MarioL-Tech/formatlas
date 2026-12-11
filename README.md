@@ -39,8 +39,10 @@ macros; Markdown previews don't automatically load remote images.
 ## Folder browser
 
 Use the location bar or bookmarks to browse to a folder. Select a file for a
-quick preview, or open it for the full set of tools. Unsupported files stay
-visible and can be opened in an external app.
+quick preview, or open it in a tab for the full set of tools. Each open file
+has its own tab. Switch tabs to move between files without losing your place;
+the toolbar follows the active file. Unsupported files stay visible and can
+be opened in an external app.
 
 Formatlas complements your existing file manager rather than replacing it.
 Use **Open With** to launch Formatlas directly from your file manager. File

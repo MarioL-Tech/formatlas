@@ -7,8 +7,12 @@ files in the same project folder.
 ## Planned workflow
 
 - Navigate with a location bar, bookmarks, and a file list.
-- Select a file to show a read-only preview. Open it for the full viewer and
-  for editing tools where its format supports them.
+- Select a file to show a read-only preview without opening a tab. Open it
+  for the full viewer and for editing tools where its format supports them.
+- Give each open file its own tab. Reopening an already open file focuses
+  its tab. Switching files preserves each tab's view state (such as the PDF
+  page, CAD orientation, or playback position) and updates the available
+  tools. Show unsaved edits on the tab and warn before closing it.
 - Keep unsupported files visible. Explain when only a thumbnail or metadata
   is available, and offer to open the file in another app.
 - Support opening an individual file from the desktop file manager through
