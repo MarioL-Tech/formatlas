@@ -5,6 +5,8 @@
 - Submit changes through pull requests for Mario to review. Never push
   directly to the default branch or merge a pull request yourself.
 - Record new standing work-style instructions here when Mario gives them.
+- Use the simplest solution that meets the need. Add complexity only when
+  a concrete requirement calls for it.
 - Preserve unrelated changes. Verify your work and report what you tested.
 
 ## Project docs
