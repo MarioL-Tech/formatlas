@@ -1,7 +1,10 @@
 # Formatlas agent instructions
 
 - Questions and ideas aren't permission to implement. Wait for an explicit
-  request before starting implementation or pushing.
+  request before starting implementation.
+- Submit changes through pull requests for Mario to review. Never push
+  directly to the default branch or merge a pull request yourself.
+- Record new standing work-style instructions here when Mario gives them.
 - Preserve unrelated changes. Verify your work and report what you tested.
 
 ## Project docs
