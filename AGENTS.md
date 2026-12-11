@@ -2,9 +2,10 @@
 
 - Questions and ideas aren't permission to implement. Wait for an explicit
   request before starting implementation.
-- Changes limited to `AGENTS.md` and `docs/` can be committed directly
-  without review. If any other file changes, open a pull request for Mario
-  to review and merge.
+- Documentation-only changes, including `AGENTS.md`, `README.md`, and
+  files under `docs/`, may be committed and pushed directly to `main`
+  without review. Changes that include non-documentation work need a pull
+  request for Mario to review and merge.
 - Use **Actuarius** as the Git author and committer name for your commits.
   Sign pull request descriptions as **Actuarius**.
 - Record new standing work-style instructions here when Mario gives them.
