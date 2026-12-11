@@ -6,9 +6,10 @@ and edit the accompanying notes or data without switching apps.
 
 **Prototype:** Open multiple PDFs and STEP models (`.step`, `.stp`) in
 separate read-only tabs. Browse folders, page through and zoom PDFs, and
-orbit, pan, or zoom STEP geometry with a clickable orientation cube. STEP
-currently shows triangulated surfaces, not editable CAD or an assembly
-tree. DXF, file previews, and editing are not implemented yet.
+orbit, pan, or zoom STEP geometry in an anti-aliased 3D viewport. Click a
+labeled face on the orientation cube to align the view. STEP currently
+shows triangulated surfaces, not editable CAD or an assembly tree. DXF,
+file previews, and editing are not implemented yet.
 
 Formatlas is designed to work offline on Linux, including NixOS and
 distributions that don't use Nix. Windows is also a target. The first

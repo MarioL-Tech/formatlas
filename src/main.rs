@@ -1,12 +1,22 @@
+mod cad_renderer;
 mod loaders;
 mod model;
+mod orientation_cube;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
-use eframe::egui::{self, RichText};
+use eframe::{
+    egui::{self, RichText},
+    glow,
+};
 
+use cad_renderer::CadRenderer;
 use loaders::Job;
 use model::Model;
+use orientation_cube::OrientationCube;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -259,10 +269,13 @@ struct Formatlas {
     tabs: Vec<Tab>,
     active: usize,
     notice: Option<String>,
+    cad_renderer: Result<Arc<Mutex<CadRenderer>>, String>,
+    cube: OrientationCube,
 }
 
 impl Formatlas {
-    fn new(ctx: &egui::Context, paths: Vec<PathBuf>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, paths: Vec<PathBuf>) -> Self {
+        let ctx = &cc.egui_ctx;
         ctx.style_mut(|style| {
             style.spacing.item_spacing = egui::vec2(8.0, 6.0);
             style.spacing.button_padding = egui::vec2(9.0, 5.0);
@@ -272,6 +285,13 @@ impl Formatlas {
             tabs: Vec::new(),
             active: 0,
             notice: None,
+            cad_renderer: cc
+                .gl
+                .as_deref()
+                .ok_or_else(|| "No OpenGL context.".into())
+                .and_then(CadRenderer::new)
+                .map(|renderer| Arc::new(Mutex::new(renderer))),
+            cube: OrientationCube::new(ctx),
         };
         for path in paths {
             app.open(ctx, &path);
@@ -432,7 +452,8 @@ impl eframe::App for Formatlas {
                     ui.separator();
                     match &mut tab.view {
                         View::Pdf(pdf) => pdf.toolbar(ui, &tab.path),
-                        View::Step(model) => model.toolbar(ui),
+                        View::Step(model) if self.cad_renderer.is_ok() => model.toolbar(ui),
+                        View::Step(_) => {}
                         View::Loading(_) => {
                             ui.spinner();
                             ui.label("Opening file…");
@@ -443,7 +464,15 @@ impl eframe::App for Formatlas {
                 ui.add_space(6.0);
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.show(ui),
-                    View::Step(model) => model.show(ui),
+                    View::Step(model) => match &self.cad_renderer {
+                        Ok(renderer) => model.show(ui, renderer, &self.cube),
+                        Err(error) => {
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                format!("CAD rendering unavailable: {error}"),
+                            );
+                        }
+                    },
                     View::Error(error) => {
                         ui.colored_label(ui.visuals().error_fg_color, error);
                     }
@@ -452,6 +481,14 @@ impl eframe::App for Formatlas {
             });
         });
     }
+
+    fn on_exit(&mut self, gl: Option<&glow::Context>) {
+        if let (Ok(renderer), Some(gl)) = (&self.cad_renderer, gl)
+            && let Ok(mut renderer) = renderer.lock()
+        {
+            renderer.destroy(gl);
+        }
+    }
 }
 
 fn main() -> eframe::Result<()> {
@@ -459,12 +496,14 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Formatlas",
         eframe::NativeOptions {
+            multisampling: 4,
+            depth_buffer: 24,
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([1130.0, 780.0])
                 .with_min_inner_size([580.0, 380.0])
                 .with_drag_and_drop(true),
             ..Default::default()
         },
-        Box::new(move |cc| Ok(Box::new(Formatlas::new(&cc.egui_ctx, paths)))),
+        Box::new(move |cc| Ok(Box::new(Formatlas::new(cc, paths)))),
     )
 }

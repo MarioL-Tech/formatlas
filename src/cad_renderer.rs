@@ -1,0 +1,200 @@
+use std::sync::{Arc, Mutex, Weak};
+
+use eframe::{
+    egui::{self, Rect, Vec2},
+    egui_glow::{CallbackFn, ShaderVersion},
+    glow::{self, HasContext as _},
+};
+use glam::{Mat3, Quat};
+
+use crate::loaders::Mesh;
+
+const VERTEX_SHADER: &str = "
+in vec3 position;
+in vec3 normal;
+uniform mat3 rotation;
+uniform vec2 scale;
+uniform vec2 offset;
+out float shade;
+void main() {
+    vec3 point = rotation * position;
+    gl_Position = vec4(point.xy * scale + offset, -point.z * 0.5, 1.0);
+    vec3 light = normalize(vec3(0.25, 0.4, 0.88));
+    shade = 0.36 + 0.64 * abs(dot(rotation * normal, light));
+}";
+const FRAGMENT_SHADER: &str = "
+in float shade;
+out vec4 color;
+void main() {
+    color = vec4(vec3(0.49, 0.74, 0.90) * shade, 1.0);
+}";
+
+pub struct CadRenderer {
+    program: glow::Program,
+    vertices: glow::Buffer,
+    array: glow::VertexArray,
+    rotation: Option<glow::UniformLocation>,
+    scale: Option<glow::UniformLocation>,
+    offset: Option<glow::UniformLocation>,
+    uploaded: Weak<Mesh>,
+}
+
+impl CadRenderer {
+    pub fn new(gl: &glow::Context) -> Result<Self, String> {
+        let version = ShaderVersion::get(gl);
+        if !version.is_new_shader_interface() {
+            return Err("The STEP viewer requires OpenGL 3 or OpenGL ES 3.".into());
+        }
+        // eframe has made its context current before creating the app.
+        unsafe {
+            let program = program(gl, version)?;
+            let array = gl
+                .create_vertex_array()
+                .inspect_err(|_| gl.delete_program(program))?;
+            let vertices = gl.create_buffer().inspect_err(|_| {
+                gl.delete_vertex_array(array);
+                gl.delete_program(program);
+            })?;
+            gl.bind_vertex_array(Some(array));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertices));
+            for (index, offset) in [(0, 0), (1, 12)] {
+                gl.vertex_attrib_pointer_f32(index, 3, glow::FLOAT, false, 24, offset);
+                gl.enable_vertex_attrib_array(index);
+            }
+            gl.bind_vertex_array(None);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            Ok(Self {
+                program,
+                vertices,
+                array,
+                rotation: gl.get_uniform_location(program, "rotation"),
+                scale: gl.get_uniform_location(program, "scale"),
+                offset: gl.get_uniform_location(program, "offset"),
+                uploaded: Weak::new(),
+            })
+        }
+    }
+
+    pub fn draw(
+        renderer: &Arc<Mutex<Self>>,
+        painter: &egui::Painter,
+        rect: Rect,
+        mesh: &Arc<Mesh>,
+        rotation: Quat,
+        pan: Vec2,
+        zoom: f32,
+    ) {
+        if !rect.is_positive() {
+            return;
+        }
+        let renderer = Arc::clone(renderer);
+        let mesh = Arc::clone(mesh);
+        let scale = rect.width().min(rect.height()) * 0.88 * zoom;
+        let scale = [scale / rect.width(), scale / rect.height()];
+        let offset = [2.0 * pan.x / rect.width(), -2.0 * pan.y / rect.height()];
+        let rotation = Mat3::from_quat(rotation).to_cols_array();
+        painter.add(egui::PaintCallback {
+            rect,
+            callback: Arc::new(CallbackFn::new(move |_, painter| {
+                let mut renderer = renderer.lock().expect("CAD renderer lock");
+                renderer.paint(painter.gl(), &mesh, &rotation, scale, offset);
+            })),
+        });
+    }
+
+    fn paint(
+        &mut self,
+        gl: &glow::Context,
+        mesh: &Arc<Mesh>,
+        rotation: &[f32; 9],
+        [sx, sy]: [f32; 2],
+        [ox, oy]: [f32; 2],
+    ) {
+        // egui sets the callback viewport and scissor, and restores its own
+        // draw state afterwards. Clear only the depth under the CAD viewport.
+        unsafe {
+            let current = Arc::downgrade(mesh);
+            if !self.uploaded.ptr_eq(&current) {
+                let packed: Vec<[f32; 6]> = mesh
+                    .iter()
+                    .flat_map(|&[a, b, c]| {
+                        let normal = (b - a).cross(c - a).normalize_or_zero();
+                        [a, b, c].map(|p| [p.x, p.y, p.z, normal.x, normal.y, normal.z])
+                    })
+                    .collect();
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vertices));
+                gl.buffer_data_u8_slice(
+                    glow::ARRAY_BUFFER,
+                    bytemuck::cast_slice(&packed),
+                    glow::STATIC_DRAW,
+                );
+                gl.bind_buffer(glow::ARRAY_BUFFER, None);
+                self.uploaded = current;
+            }
+            gl.enable(glow::DEPTH_TEST);
+            gl.depth_mask(true);
+            gl.depth_func(glow::LESS);
+            gl.clear_depth_f32(1.0);
+            gl.clear(glow::DEPTH_BUFFER_BIT);
+            gl.disable(glow::BLEND);
+            gl.use_program(Some(self.program));
+            gl.uniform_matrix_3_f32_slice(self.rotation.as_ref(), false, rotation);
+            gl.uniform_2_f32(self.scale.as_ref(), sx, sy);
+            gl.uniform_2_f32(self.offset.as_ref(), ox, oy);
+            gl.bind_vertex_array(Some(self.array));
+            gl.draw_arrays(glow::TRIANGLES, 0, (mesh.len() * 3) as i32);
+        }
+    }
+
+    pub fn destroy(&mut self, gl: &glow::Context) {
+        // eframe calls on_exit while the context is still current.
+        unsafe {
+            gl.delete_buffer(self.vertices);
+            gl.delete_vertex_array(self.array);
+            gl.delete_program(self.program);
+        }
+    }
+}
+
+fn program(gl: &glow::Context, version: ShaderVersion) -> Result<glow::Program, String> {
+    let prefix = format!(
+        "{}{}",
+        version.version_declaration(),
+        if version.is_embedded() {
+            "precision highp float;\n"
+        } else {
+            ""
+        }
+    );
+    // Called only during initialization, with the GL context current.
+    unsafe {
+        let program = gl.create_program()?;
+        for (kind, source) in [
+            (glow::VERTEX_SHADER, VERTEX_SHADER),
+            (glow::FRAGMENT_SHADER, FRAGMENT_SHADER),
+        ] {
+            let shader = gl
+                .create_shader(kind)
+                .inspect_err(|_| gl.delete_program(program))?;
+            gl.shader_source(shader, &format!("{prefix}{source}"));
+            gl.compile_shader(shader);
+            if !gl.get_shader_compile_status(shader) {
+                let error = gl.get_shader_info_log(shader);
+                gl.delete_shader(shader);
+                gl.delete_program(program);
+                return Err(error);
+            }
+            gl.attach_shader(program, shader);
+            gl.delete_shader(shader);
+        }
+        gl.bind_attrib_location(program, 0, "position");
+        gl.bind_attrib_location(program, 1, "normal");
+        gl.link_program(program);
+        if !gl.get_program_link_status(program) {
+            let error = gl.get_program_info_log(program);
+            gl.delete_program(program);
+            return Err(error);
+        }
+        Ok(program)
+    }
+}
