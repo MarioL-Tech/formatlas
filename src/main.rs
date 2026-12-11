@@ -1,7 +1,12 @@
 mod cad_renderer;
+mod controls;
+mod documents;
+mod export;
 mod loaders;
+mod mesh_files;
 mod model;
 mod orientation_cube;
+mod picture;
 
 use std::{
     path::{Path, PathBuf},
@@ -14,25 +19,38 @@ use eframe::{
 };
 
 use cad_renderer::CadRenderer;
+use controls::Controls;
+use documents::{Document, DocumentKind};
+use export::{Export, ExportTarget};
 use loaders::Job;
 use model::Model;
 use orientation_cube::OrientationCube;
+use picture::Picture;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Pdf,
     Step,
+    Stl,
+    Obj,
+    Dxf,
+    Svg,
+    Raster,
+    Document(DocumentKind),
 }
 
 fn kind(path: &Path) -> Option<Kind> {
-    let ext = path.extension()?.to_str()?;
-    if ext.eq_ignore_ascii_case("pdf") {
-        Some(Kind::Pdf)
-    } else if ext.eq_ignore_ascii_case("step") || ext.eq_ignore_ascii_case("stp") {
-        Some(Kind::Step)
-    } else {
-        None
-    }
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "pdf" => Kind::Pdf,
+        "step" | "stp" => Kind::Step,
+        "stl" => Kind::Stl,
+        "obj" => Kind::Obj,
+        "dxf" => Kind::Dxf,
+        "svg" => Kind::Svg,
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico" => Kind::Raster,
+        other => Kind::Document(DocumentKind::from_extension(other)?),
+    })
 }
 
 fn name(path: &Path) -> String {
@@ -44,19 +62,76 @@ fn name(path: &Path) -> String {
 
 enum Loaded {
     Pdf(usize, egui::ColorImage),
-    Step(loaders::Mesh),
+    Model(loaders::Mesh, &'static str),
+    Picture(egui::ColorImage, String),
+    Document(Box<Document>),
 }
 
 enum View {
     Loading(Job<Loaded>),
     Pdf(Pdf),
-    Step(Model),
+    Model(Model),
+    Picture(Picture),
+    Document(Box<Document>),
     Error(String),
 }
 
 struct Tab {
     path: PathBuf,
     view: View,
+}
+
+impl Tab {
+    fn dirty(&self) -> bool {
+        matches!(&self.view, View::Document(doc) if doc.dirty())
+    }
+
+    fn label(&self) -> String {
+        let name = name(&self.path);
+        if self.dirty() {
+            format!("• {name}")
+        } else {
+            name
+        }
+    }
+}
+
+fn document_bar(ui: &mut egui::Ui, path: &Path, tools: impl FnOnce(&mut egui::Ui)) {
+    let visuals = ui.visuals();
+    let fill = visuals
+        .panel_fill
+        .lerp_to_gamma(visuals.widgets.inactive.weak_bg_fill, 0.4);
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            let width = ui.available_width();
+            ui.horizontal_wrapped(|ui| {
+                if width >= 540.0 {
+                    let title_width = (width - 290.0) * 0.5;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(title_width, ui.spacing().interact_size.y),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(title_width);
+                            ui.add(egui::Label::new(RichText::new(name(path)).strong()).truncate())
+                                .on_hover_text(path.display().to_string());
+                        },
+                    );
+                }
+                tools(ui);
+            });
+            ui.set_min_width(width);
+        });
+}
+
+fn viewport_drag_delta(response: &egui::Response) -> egui::Vec2 {
+    if response.drag_started() {
+        response.total_drag_delta().unwrap_or_default()
+    } else {
+        response.drag_delta()
+    }
 }
 
 struct Pdf {
@@ -66,6 +141,7 @@ struct Pdf {
     pending: Option<(usize, Job<egui::ColorImage>)>,
     error: Option<String>,
     zoom: f32,
+    export: Export,
 }
 
 impl Pdf {
@@ -77,6 +153,7 @@ impl Pdf {
             pending: None,
             error: None,
             zoom: 1.0,
+            export: Export::default(),
         }
     }
 
@@ -96,35 +173,15 @@ impl Pdf {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, path: &Path) {
-        let visuals = ui.visuals();
-        let fill = visuals
-            .panel_fill
-            .lerp_to_gamma(visuals.widgets.inactive.weak_bg_fill, 0.4);
-        egui::Frame::new()
-            .fill(fill)
-            .corner_radius(4)
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                let width = ui.available_width();
-                ui.horizontal_wrapped(|ui| {
-                    if width >= 540.0 {
-                        let title_width = (width - 290.0) * 0.5;
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(title_width, ui.spacing().interact_size.y),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.set_min_width(title_width);
-                                ui.add(
-                                    egui::Label::new(RichText::new(name(path)).strong()).truncate(),
-                                )
-                                .on_hover_text(path.display().to_string());
-                            },
-                        );
-                    }
-                    self.page_tools(ui, path);
-                });
-                ui.set_min_width(width);
-            });
+        document_bar(ui, path, |ui| {
+            self.page_tools(ui, path);
+            self.export.button(
+                ui,
+                path,
+                ExportTarget::PdfPage(self.page),
+                self.pending.is_none(),
+            );
+        });
     }
 
     fn page_tools(&mut self, ui: &mut egui::Ui, path: &Path) {
@@ -185,6 +242,7 @@ impl Pdf {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
+        self.export.feedback(ui);
         let image_size = self.texture.size_vec2();
         if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
             // egui routes Ctrl+wheel to zoom_delta instead of the ordinary
@@ -328,6 +386,16 @@ struct Formatlas {
     notice: Option<String>,
     cad_renderer: Result<Arc<Mutex<CadRenderer>>, String>,
     cube: OrientationCube,
+    controls: Controls,
+    dark_theme: Option<bool>,
+    close_request: Option<CloseRequest>,
+    exit_confirmed: bool,
+}
+
+#[derive(Clone, Copy)]
+enum CloseRequest {
+    Tab(usize),
+    Window,
 }
 
 impl Formatlas {
@@ -337,6 +405,16 @@ impl Formatlas {
             style.spacing.item_spacing = egui::vec2(8.0, 6.0);
             style.spacing.button_padding = egui::vec2(9.0, 5.0);
         });
+        let dark_theme = cc
+            .storage
+            .and_then(|storage| eframe::get_value::<bool>(storage, "dark-theme"));
+        if let Some(dark) = dark_theme {
+            ctx.set_theme(if dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            });
+        }
         let mut app = Self {
             browser: Browser::new(),
             tabs: Vec::new(),
@@ -349,6 +427,13 @@ impl Formatlas {
                 .and_then(CadRenderer::new)
                 .map(|renderer| Arc::new(Mutex::new(renderer))),
             cube: OrientationCube::new(ctx),
+            controls: cc
+                .storage
+                .and_then(|storage| eframe::get_value(storage, "cad-controls"))
+                .unwrap_or_default(),
+            dark_theme,
+            close_request: None,
+            exit_confirmed: false,
         };
         for path in paths {
             app.open(ctx, &path);
@@ -390,7 +475,21 @@ impl Formatlas {
                 loaders::pdf_page_count(&source)?,
                 loaders::pdf_page(&source, 1)?,
             )),
-            Kind::Step => loaders::step_mesh(&source).map(Loaded::Step),
+            Kind::Step => {
+                loaders::step_mesh(&source).map(|mesh| Loaded::Model(mesh, "STEP surfaces"))
+            }
+            Kind::Stl => mesh_files::stl(&source).map(|mesh| Loaded::Model(mesh, "STL mesh")),
+            Kind::Obj => {
+                mesh_files::obj(&source).map(|mesh| Loaded::Model(mesh, "OBJ geometry only"))
+            }
+            Kind::Dxf => loaders::dxf(&source).map(|(image, label)| Loaded::Picture(image, label)),
+            Kind::Svg => loaders::svg(&source).map(|(image, label)| Loaded::Picture(image, label)),
+            Kind::Raster => {
+                loaders::image(&source).map(|(image, label)| Loaded::Picture(image, label))
+            }
+            Kind::Document(kind) => {
+                Document::open(&source, kind).map(|doc| Loaded::Document(Box::new(doc)))
+            }
         }));
         self.active = self.tabs.len();
         self.tabs.push(Tab { path, view });
@@ -411,7 +510,13 @@ impl Formatlas {
                     if let Some(result) = job.poll() {
                         tab.view = match result {
                             Ok(Loaded::Pdf(pages, page)) => View::Pdf(Pdf::new(ctx, pages, page)),
-                            Ok(Loaded::Step(mesh)) => View::Step(Model::new(mesh)),
+                            Ok(Loaded::Model(mesh, description)) => {
+                                View::Model(Model::new(mesh, description))
+                            }
+                            Ok(Loaded::Picture(image, description)) => {
+                                View::Picture(Picture::new(ctx, image, description))
+                            }
+                            Ok(Loaded::Document(doc)) => View::Document(doc),
                             Err(error) => View::Error(error),
                         };
                     }
@@ -421,10 +526,55 @@ impl Formatlas {
             }
         }
     }
+
+    fn ask_to_discard(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.close_request else {
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::new("unsaved-changes")).show(ctx, |ui| {
+            ui.heading("Unsaved changes");
+            let target = match request {
+                CloseRequest::Tab(index) => self
+                    .tabs
+                    .get(index)
+                    .map(|tab| name(&tab.path))
+                    .unwrap_or_default(),
+                CloseRequest::Window => "open files".into(),
+            };
+            ui.label(format!("Discard unsaved changes in {target}?"));
+            ui.horizontal(|ui| {
+                (
+                    ui.button("Keep editing").clicked(),
+                    ui.button("Discard changes").clicked(),
+                )
+            })
+            .inner
+        });
+        let (cancelled, discard) = modal.inner;
+        if discard {
+            self.close_request = None;
+            match request {
+                CloseRequest::Tab(index) => self.close(index),
+                CloseRequest::Window => {
+                    self.exit_confirmed = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        } else if cancelled || modal.should_close() {
+            self.close_request = None;
+        }
+    }
 }
 
 impl eframe::App for Formatlas {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if ctx.input(|input| input.viewport().close_requested())
+            && !self.exit_confirmed
+            && self.tabs.iter().any(Tab::dirty)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_request = Some(CloseRequest::Window);
+        }
         self.poll(ctx);
         let paths = ctx.input(|input| input.raw.dropped_files.clone());
         for file in paths {
@@ -449,12 +599,21 @@ impl eframe::App for Formatlas {
                 ui.separator();
                 ui.toggle_value(&mut self.browser.visible, "Files");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut dark = ui.visuals().dark_mode;
-                    if ui.toggle_value(&mut dark, "Dark mode").changed() {
+                    let dark = ui.visuals().dark_mode;
+                    let label = if dark { "Light" } else { "Dark" };
+                    if ui
+                        .add_sized(
+                            [64.0, ui.spacing().interact_size.y],
+                            egui::Button::new(label),
+                        )
+                        .on_hover_text(format!("Switch to {} mode", label.to_lowercase()))
+                        .clicked()
+                    {
+                        self.dark_theme = Some(!dark);
                         ctx.set_theme(if dark {
-                            egui::Theme::Dark
-                        } else {
                             egui::Theme::Light
+                        } else {
+                            egui::Theme::Dark
                         });
                     }
                 });
@@ -481,7 +640,7 @@ impl eframe::App for Formatlas {
                             for (index, tab) in self.tabs.iter().enumerate() {
                                 ui.group(|ui| {
                                     if ui
-                                        .selectable_label(index == self.active, name(&tab.path))
+                                        .selectable_label(index == self.active, tab.label())
                                         .on_hover_text(tab.path.display().to_string())
                                         .clicked()
                                     {
@@ -495,7 +654,11 @@ impl eframe::App for Formatlas {
                         });
                     });
                 if let Some(index) = closed {
-                    self.close(index);
+                    if self.tabs[index].dirty() {
+                        self.close_request = Some(CloseRequest::Tab(index));
+                    } else {
+                        self.close(index);
+                    }
                 }
                 ui.separator();
             }
@@ -505,33 +668,42 @@ impl eframe::App for Formatlas {
             let Some(tab) = self.tabs.get_mut(self.active) else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(60.0);
-                    ui.heading("Open a PDF or STEP model");
+                    ui.heading("Open a file");
                     ui.label("Choose a file in the sidebar or drop it here.");
                 });
                 return;
             };
-            ui.push_id(&tab.path, |ui| {
-                if let View::Pdf(pdf) = &mut tab.view {
-                    pdf.toolbar(ui, &tab.path);
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Read-only").weak());
-                        ui.separator();
-                        match &mut tab.view {
-                            View::Step(model) if self.cad_renderer.is_ok() => model.toolbar(ui),
-                            View::Loading(_) => {
-                                ui.spinner();
-                                ui.label("Opening file…");
+            ui.push_id(tab.path.clone(), |ui| {
+                match &mut tab.view {
+                    View::Pdf(pdf) => pdf.toolbar(ui, &tab.path),
+                    View::Document(doc) => doc.toolbar(ui, &mut tab.path),
+                    View::Picture(picture) => document_bar(ui, &tab.path, |ui| {
+                        picture.toolbar(ui, &tab.path, kind(&tab.path) == Some(Kind::Dxf))
+                    }),
+                    _ => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Read-only").weak());
+                            ui.separator();
+                            match &mut tab.view {
+                                View::Model(model) if self.cad_renderer.is_ok() => {
+                                    model.toolbar(ui, &mut self.controls)
+                                }
+                                View::Loading(_) => {
+                                    ui.spinner();
+                                    ui.label("Opening file…");
+                                }
+                                _ => {}
                             }
-                            _ => {}
-                        }
-                    });
+                        });
+                    }
                 }
                 ui.add_space(6.0);
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.show(ui),
-                    View::Step(model) => match &self.cad_renderer {
-                        Ok(renderer) => model.show(ui, renderer, &self.cube),
+                    View::Picture(picture) => picture.show(ui),
+                    View::Document(doc) => doc.show(ui),
+                    View::Model(model) => match &self.cad_renderer {
+                        Ok(renderer) => model.show(ui, renderer, &self.cube, self.controls),
                         Err(error) => {
                             ui.colored_label(
                                 ui.visuals().error_fg_color,
@@ -546,6 +718,18 @@ impl eframe::App for Formatlas {
                 }
             });
         });
+        self.ask_to_discard(ctx);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, "cad-controls", &self.controls);
+        if let Some(dark) = self.dark_theme {
+            eframe::set_value(storage, "dark-theme", &dark);
+        }
+    }
+
+    fn persist_egui_memory(&self) -> bool {
+        false
     }
 
     fn on_exit(&mut self, gl: Option<&glow::Context>) {

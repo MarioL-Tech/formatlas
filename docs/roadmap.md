@@ -12,8 +12,9 @@ the UI thread and render pages as needed. Qt remains a fallback if Rust and
 `egui` make CAD integration or basic desktop interactions unnecessarily
 difficult.
 
-Add DXF drawing pan and zoom to complete the prototype's initial format
-scope. Support NixOS and ordinary Linux. Windows is a later target.
+The prototype includes DXF model-space pan and zoom. Treat paper-space
+layouts, layers, and linked drawing assets as separate capabilities. Support
+NixOS and ordinary Linux. Windows is a later target.
 
 ## Format targets
 
@@ -27,7 +28,8 @@ scope. Support NixOS and ordinary Linux. Windows is a later target.
 | 2D CAD | DXF | DWG, DGN, native drawings such as SOLIDWORKS `.slddrw` and Inventor `.idw` |
 | Other data | CSV, JSON, XML | Archive browsing and other data viewers |
 
-These are targets, not implemented support. Support for a CAD application's
+The [README](../README.md#file-specific-tools) lists implemented support;
+the table above includes future targets. Support for a CAD application's
 parts does not imply support for its assemblies or drawings. See the
 [format catalog](formats.md) for additional candidates and the
 [folder browser design](file-browser.md) for the browsing workflow.

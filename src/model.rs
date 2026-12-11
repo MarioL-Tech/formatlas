@@ -5,12 +5,14 @@ use glam::{Mat3, Quat, Vec3};
 
 use crate::{
     cad_renderer::CadRenderer,
+    controls::Controls,
     loaders::Mesh,
     orientation_cube::{self, OrientationCube},
 };
 
 pub struct Model {
     mesh: Arc<Mesh>,
+    description: &'static str,
     rotation: Quat,
     turn: Option<ViewTurn>,
     offset: Vec2,
@@ -45,9 +47,10 @@ fn camera(eye: Vec3) -> Quat {
 }
 
 impl Model {
-    pub fn new(mesh: Mesh) -> Self {
+    pub fn new(mesh: Mesh, description: &'static str) -> Self {
         Self {
             mesh: Arc::new(mesh),
+            description,
             rotation: camera(ISO),
             turn: None,
             offset: Vec2::ZERO,
@@ -80,7 +83,7 @@ impl Model {
         }
     }
 
-    pub fn toolbar(&mut self, ui: &mut egui::Ui) {
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, controls: &mut Controls) {
         if ui.button("Fit").clicked() {
             self.offset = Vec2::ZERO;
             self.zoom = 1.0;
@@ -94,7 +97,9 @@ impl Model {
                 }
             }
         });
-        ui.label("Drag to orbit · Right-drag to pan · Scroll to zoom");
+        controls.edit(ui);
+        ui.weak(self.description);
+        ui.label(controls.hint());
     }
 
     pub fn show(
@@ -102,6 +107,7 @@ impl Model {
         ui: &mut egui::Ui,
         renderer: &Arc<Mutex<CadRenderer>>,
         cube: &OrientationCube,
+        controls: Controls,
     ) {
         let (rect, pointer) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
         let painter = ui.painter_at(rect);
@@ -109,15 +115,16 @@ impl Model {
 
         let cube_rect =
             Rect::from_min_size(rect.right_top() + vec2(-124.0, 8.0), vec2(116.0, 108.0));
-        let (time, delta) = ui.input(|input| (input.time, input.pointer.delta()));
+        let (time, shift) = ui.input(|input| (input.time, input.modifiers.shift));
+        let delta = crate::viewport_drag_delta(&pointer);
         self.advance_turn(time);
-        if pointer.dragged_by(egui::PointerButton::Primary) {
+        if controls.orbiting(&pointer, shift) {
             self.turn = None;
             self.rotation = (Quat::from_rotation_x(delta.y * 0.009)
                 * Quat::from_rotation_y(delta.x * 0.009)
                 * self.rotation)
                 .normalize();
-        } else if pointer.dragged_by(egui::PointerButton::Secondary) {
+        } else if controls.panning(&pointer, shift) {
             self.offset += delta;
         }
         if pointer.hovered()
@@ -126,7 +133,7 @@ impl Model {
                 .is_some_and(|point| !cube_rect.contains(point))
         {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
-            self.zoom = (self.zoom * (scroll * 0.004).exp()).clamp(0.1, 25.0);
+            self.zoom = (self.zoom * (controls.zoom_delta(scroll) * 0.004).exp()).clamp(0.1, 25.0);
         }
 
         CadRenderer::draw(
@@ -162,7 +169,7 @@ mod tests {
 
     #[test]
     fn view_turn_passes_through_an_intermediate_rotation() {
-        let mut model = Model::new(Vec::new());
+        let mut model = Model::new(Vec::new(), "Test");
         let start = model.rotation;
         model.turn_to(Vec3::Z, 1.0);
         model.advance_turn(1.0);
