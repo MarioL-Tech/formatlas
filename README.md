@@ -15,7 +15,7 @@ The prototype changes tools with the active file:
 
 | Supported formats | What you can do | Access |
 | --- | --- | --- |
-| STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows triangulated surfaces, not an assembly tree; OBJ shows geometry without materials. | Read-only |
+| STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows triangulated surfaces, not an assembly tree, with a limit of 300,000 triangles; OBJ shows geometry without materials. | Read-only |
 | DXF | Pan and zoom model space, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
 | PDF | Navigate pages, use **Ctrl+wheel** to zoom, or export the current page as PNG. | Read-only |
 | Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Use the centered play/pause and 10-second skip controls, seek on the timeline, or adjust volume on the right. Switching tabs pauses playback. Codec support depends on the GStreamer plugins installed. | Read-only |
