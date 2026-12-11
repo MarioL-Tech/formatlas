@@ -46,7 +46,8 @@ its own tab. The **Files** menu also offers **Save**, **Save As**, **Export**,
 and **Close Tab** based on the active tab. You can show or hide the folder
 sidebar from there. The sidebar doesn't yet show single-click previews.
 
-The **Dark / Light** button shows the current theme. Click it to switch.
+Go to **Files → Settings → Appearance** to change the theme. The
+**Dark / Light** button shows the current theme and switches it when clicked.
 
 Formatlas complements your existing file manager rather than replacing it.
 Use **Open With** to launch Formatlas directly from your file manager. File

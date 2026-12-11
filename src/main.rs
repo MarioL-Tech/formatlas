@@ -410,6 +410,7 @@ struct Formatlas {
     cube: OrientationCube,
     controls: Controls,
     dark_theme: Option<bool>,
+    settings_open: bool,
     close_request: Option<CloseRequest>,
     exit_confirmed: bool,
 }
@@ -427,6 +428,7 @@ enum FileAction {
     Export,
     CloseTab,
     ToggleSidebar,
+    Settings,
 }
 
 fn file_shortcut(ctx: &egui::Context) -> Option<FileAction> {
@@ -482,6 +484,7 @@ impl Formatlas {
                 .and_then(|storage| eframe::get_value(storage, "cad-controls"))
                 .unwrap_or_default(),
             dark_theme,
+            settings_open: false,
             close_request: None,
             exit_confirmed: false,
         };
@@ -604,6 +607,10 @@ impl Formatlas {
                 ui.close();
                 return Some(FileAction::ToggleSidebar);
             }
+            if ui.button("Settings…").clicked() {
+                ui.close();
+                return Some(FileAction::Settings);
+            }
             None
         })
         .inner
@@ -630,6 +637,7 @@ impl Formatlas {
             }
             FileAction::CloseTab => self.request_close_tab(self.active),
             FileAction::ToggleSidebar => self.browser.visible = !self.browser.visible,
+            FileAction::Settings => self.settings_open = true,
             action => {
                 let Some(tab) = self.tabs.get_mut(self.active) else {
                     return;
@@ -686,6 +694,47 @@ impl Formatlas {
         }
     }
 
+    fn show_settings(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let dialog = egui::Modal::new(egui::Id::new("settings")).show(ctx, |ui| {
+            ui.set_min_width(240.0);
+            ui.heading("Settings");
+            ui.separator();
+            ui.strong("Appearance");
+            ui.horizontal(|ui| {
+                ui.label("Theme");
+                let dark = ui.visuals().dark_mode;
+                let (label, tooltip) = if dark {
+                    ("Dark", "Switch to light mode")
+                } else {
+                    ("Light", "Switch to dark mode")
+                };
+                if ui
+                    .add_sized(
+                        [64.0, ui.spacing().interact_size.y],
+                        egui::Button::new(label),
+                    )
+                    .on_hover_text(tooltip)
+                    .clicked()
+                {
+                    self.dark_theme = Some(!dark);
+                    ctx.set_theme(if dark {
+                        egui::Theme::Light
+                    } else {
+                        egui::Theme::Dark
+                    });
+                }
+            });
+            ui.add_space(6.0);
+            ui.button("Done").clicked()
+        });
+        if dialog.inner || dialog.should_close() {
+            self.settings_open = false;
+        }
+    }
+
     fn ask_to_discard(&mut self, ctx: &egui::Context) {
         let Some(request) = self.close_request else {
             return;
@@ -732,6 +781,7 @@ impl eframe::App for Formatlas {
             && self.tabs.iter().any(Tab::dirty)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.settings_open = false;
             self.close_request = Some(CloseRequest::Window);
         }
         self.poll(ctx);
@@ -742,6 +792,7 @@ impl eframe::App for Formatlas {
             }
         }
         let shortcuts_allowed = self.close_request.is_none()
+            && !self.settings_open
             && self.open_dialog.is_none()
             && ctx.memory(|memory| memory.top_modal_layer().is_none());
         if shortcuts_allowed && !self.tabs.is_empty() {
@@ -760,31 +811,7 @@ impl eframe::App for Formatlas {
                 ui.horizontal(|ui| {
                     ui.heading("Formatlas");
                     ui.separator();
-                    let action = self.files_menu(ui);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let dark = ui.visuals().dark_mode;
-                        let (label, tooltip) = if dark {
-                            ("Dark", "Switch to light mode")
-                        } else {
-                            ("Light", "Switch to dark mode")
-                        };
-                        if ui
-                            .add_sized(
-                                [64.0, ui.spacing().interact_size.y],
-                                egui::Button::new(label),
-                            )
-                            .on_hover_text(tooltip)
-                            .clicked()
-                        {
-                            self.dark_theme = Some(!dark);
-                            ctx.set_theme(if dark {
-                                egui::Theme::Light
-                            } else {
-                                egui::Theme::Dark
-                            });
-                        }
-                    });
-                    action
+                    self.files_menu(ui)
                 })
                 .inner
             })
@@ -889,6 +916,7 @@ impl eframe::App for Formatlas {
                 }
             });
         });
+        self.show_settings(ctx);
         self.ask_to_discard(ctx);
     }
 

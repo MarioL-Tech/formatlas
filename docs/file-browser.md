@@ -30,6 +30,7 @@ The top **Files** menu is the shared place to open files, save, save a copy,
 export, close the active tab, or toggle the sidebar. Save and export use the
 same rules as their toolbar counterparts; they're unavailable for tabs that
 don't support those actions.
+**Files → Settings → Appearance** contains the theme switch.
 
 ## Scope
 
