@@ -1,0 +1,40 @@
+# Development roadmap
+
+## Linux prototype
+
+Start with a Qt desktop app that opens a PDF, a STEP model, and a DXF drawing.
+Include PDF page navigation, a 3D orientation cube, and drawing pan and zoom.
+Package the same app for NixOS and ordinary Linux. Windows is a later target.
+
+## Format targets
+
+| Family | Early targets | Additional targets |
+| --- | --- | --- |
+| Documents | PDF, plain text (`.txt`), Markdown (`.md`, `.markdown`) | EPUB, Office and OpenDocument files |
+| Images | PNG, JPEG, WebP, SVG, TIFF, GIF | HEIF/HEIC, AVIF, camera RAW |
+| Audio and video | MP3, WAV, FLAC, MP4, MKV, WebM | More containers and codecs |
+| Exchange CAD and meshes | STEP, STL, OBJ | IGES, glTF, 3MF, JT, PLY, IFC |
+| Native 3D CAD | SolidCraft (`.sc`, legacy `.solidcraft`) | Inventor (`.ipt`, `.iam`), SOLIDWORKS (`.sldprt`, `.sldasm`), CATIA, Creo, NX, Solid Edge, Fusion 360, FreeCAD |
+| 2D CAD | DXF | DWG, DGN, native drawings such as SOLIDWORKS `.slddrw` and Inventor `.idw` |
+| Other data | CSV, JSON, XML | Archive browsing and other data viewers |
+
+These are targets, not implemented support. Support for a CAD application's
+parts does not imply support for its assemblies or drawings. See the
+[format catalog](formats.md) for additional candidates and the
+[folder browser design](file-browser.md) for the browsing workflow.
+
+## Implementation and verification
+
+- Keep format backends separate from the UI and reuse open-source libraries
+  for decoding and rendering. Choose a compatible open-source license for
+  Formatlas and document dependency licenses before release.
+- Investigate native SolidCraft early. Its
+  [upstream source](https://github.com/tangency-labs/solidcraft/tree/v0.61.0)
+  documents both extensions and provides versioned file-reading code.
+- If an appropriate open-source reader isn't available, defer native
+  support and suggest an exchange format such as STEP for models or DXF/PDF
+  for drawings. Proprietary integrations are outside the first release.
+- Record coverage by extension, tested version, and capability. Distinguish
+  an embedded preview from rendered geometry or a readable drawing. Test
+  assembly references and drawing layouts, dimensions, and layers separately.
+  Report missing references and unsupported features.
