@@ -120,6 +120,14 @@ Without a portal, you can still open files from the sidebar, pass paths at
 launch, or drop files onto the window. Use **Ctrl+Page Up / Page Down** to
 switch tabs.
 
+### SpaceMouse on Linux
+
+A SpaceMouse connected through the optional `spacenavd` service can pan,
+zoom and rotate the active 3D tab while Formatlas has focus. No daemon is
+needed for mouse and keyboard use. Formatlas uses `/var/run/spnav.sock`
+by default; set `SPNAV_SOCKET` for another socket. SpaceMouse buttons are
+not mapped.
+
 ## Project documentation
 
 - [Development roadmap](docs/roadmap.md)

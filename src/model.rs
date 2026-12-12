@@ -90,6 +90,16 @@ impl Model {
             .normalize();
     }
 
+    pub fn move_spacemouse(&mut self, [x, y, z, rx, ry, rz]: [f32; 6]) {
+        self.offset += vec2(x, -y) * 520.0;
+        self.zoom = (self.zoom * (-z * 1.8).exp()).clamp(0.1, 25.0);
+        let turn = Vec3::new(rx, ry, rz) * 2.4;
+        if turn != Vec3::ZERO {
+            self.turn = None;
+            self.rotation = (Quat::from_scaled_axis(turn) * self.rotation).normalize();
+        }
+    }
+
     pub fn toolbar(&mut self, ui: &mut egui::Ui) {
         if ui.button("Fit").clicked() {
             self.offset = Vec2::ZERO;
