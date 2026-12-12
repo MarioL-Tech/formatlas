@@ -33,7 +33,8 @@ int main(int argc, char** argv) {
     if (option == "--iges" || option == "--brep") {
         const auto shape = BRepPrimAPI_MakeCylinder(4.0, 12.0).Shape();
         if (option == "--brep") return BRepTools::Write(shape, argv[1]) ? 0 : 1;
-        IGESControl_Writer writer("MM", 1);
+        // The helper must convert inch-authored IGES back to millimeters.
+        IGESControl_Writer writer("INCH", 1);
         return writer.AddShape(shape) && writer.Write(argv[1]) ? 0 : 1;
     }
     if (argc == 3 && option != "--preview") return 1;

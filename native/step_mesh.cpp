@@ -6,6 +6,7 @@
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
 #include <IGESControl_Reader.hxx>
+#include <IGESData_IGESModel.hxx>
 #include <Poly_Triangulation.hxx>
 #include <STEPControl_Reader.hxx>
 #include <Standard_Failure.hxx>
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <locale>
@@ -69,10 +71,13 @@ void write_xyz(const gp_XYZ& xyz) {
 }
 
 void write_binary_mesh(const TopoDS_Shape& shape, MeshSize size, bool preview,
-                       const gp_Pnt& center, double scale) {
+                       const gp_Pnt& center, double units_per_normalized, std::string_view unit) {
+    const double scale = 1.0 / units_per_normalized;
     // Keep vertices shared within each CAD face, but not across sharp edges.
-    std::cout << "formatlas-mesh-v3\n" << size.triangles << ' ' << size.vertices
-              << (preview ? " preview\n" : " detail\n");
+    std::cout << "formatlas-mesh-v4\n" << size.triangles << ' ' << size.vertices
+              << (preview ? " preview " : " detail ") << unit << ' '
+              << std::setprecision(std::numeric_limits<double>::max_digits10)
+              << units_per_normalized << '\n';
     for_each_face_mesh(shape, [&](const auto& face, const auto& mesh, const auto& transform) {
         const auto forward = TopoDS::Face(face.Located(TopLoc_Location()).Oriented(TopAbs_FORWARD));
         if (mesh->HasUVNodes() && !BRep_Tool::Surface(forward).IsNull()) {
@@ -101,12 +106,22 @@ void write_binary_mesh(const TopoDS_Shape& shape, MeshSize size, bool preview,
     });
 }
 
+// Set the target length unit to millimeters after reading the file and before
+// transferring roots. The readers then handle the units declared in the file.
+void set_millimeters(STEPControl_Reader& reader) {
+    reader.SetSystemLengthUnit(1.0);
+}
+
+void set_millimeters(IGESControl_Reader& reader) {
+    reader.IGESModel()->ChangeGlobalSection().SetCascadeUnit(1.0);
+}
+
 template<class Reader>
 TopoDS_Shape read_exchange(const char* path, const char* error) {
     Reader reader;
-    if (reader.ReadFile(path) != IFSelect_RetDone || reader.TransferRoots() == 0) {
-        throw std::runtime_error(error);
-    }
+    if (reader.ReadFile(path) != IFSelect_RetDone) throw std::runtime_error(error);
+    set_millimeters(reader);
+    if (reader.TransferRoots() == 0) throw std::runtime_error(error);
     return reader.OneShape();
 }
 
@@ -119,7 +134,7 @@ TopoDS_Shape read_brep(const char* path) {
     return shape;
 }
 
-void mesh_shape(const TopoDS_Shape& shape) {
+void mesh_shape(const TopoDS_Shape& shape, std::string_view unit) {
     Bnd_Box bounds;
     BRepBndLib::Add(shape, bounds, false);
     if (bounds.IsVoid() || bounds.IsOpen()) {
@@ -142,7 +157,7 @@ void mesh_shape(const TopoDS_Shape& shape) {
                                         false, preview ? 0.35 : 0.20, true);
         const auto size = mesh_size(shape);
         if (size.triangles <= triangle_limit && size.vertices <= vertex_limit) {
-            write_binary_mesh(shape, size, preview, center, 2.0 / diagonal);
+            write_binary_mesh(shape, size, preview, center, diagonal * 0.5, unit);
             return;
         }
     }
@@ -160,11 +175,11 @@ int main(int argc, char** argv) {
         std::cout.imbue(std::locale::classic());
         const char* path = argv[argc - 1];
         if (option == "--iges") {
-            mesh_shape(read_exchange<IGESControl_Reader>(path, "Open Cascade could not read IGES geometry."));
+            mesh_shape(read_exchange<IGESControl_Reader>(path, "Open Cascade could not read IGES geometry."), "mm");
         } else if (option == "--brep") {
-            mesh_shape(read_brep(path));
+            mesh_shape(read_brep(path), "source");
         } else {
-            mesh_shape(read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry."));
+            mesh_shape(read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry."), "mm");
         }
         return 0;
     } catch (const Standard_Failure& error) {

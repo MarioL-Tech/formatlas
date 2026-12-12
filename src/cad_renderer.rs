@@ -1,17 +1,52 @@
 use std::sync::{Arc, Mutex, Weak};
 
 use eframe::{
-    egui::{self, Rect, Vec2},
+    egui::{self, Pos2, Rect, Vec2, vec2},
     egui_glow::{CallbackFn, ShaderVersion},
     glow::{self, HasContext as _},
 };
-use glam::{Mat3, Quat};
+use glam::{Mat3, Quat, Vec3};
 
 use crate::{loaders::Mesh, step};
 
 pub enum CadMesh {
     Triangles(Mesh),
     Step(step::Geometry),
+}
+
+#[derive(Clone, Copy)]
+pub struct CadView {
+    rect: Rect,
+    rotation: Mat3,
+    pan: Vec2,
+    points_per_unit: f32,
+}
+
+impl CadView {
+    pub fn new(rect: Rect, rotation: Quat, pan: Vec2, zoom: f32) -> Self {
+        Self {
+            rect,
+            rotation: Mat3::from_quat(rotation),
+            pan,
+            points_per_unit: rect.width().min(rect.height()) * 0.44 * zoom,
+        }
+    }
+
+    pub fn project(self, point: Vec3) -> Pos2 {
+        let point = self.rotation * point;
+        self.rect.center() + self.pan + vec2(point.x, -point.y) * self.points_per_unit
+    }
+
+    pub fn pick_ray(self, cursor: Pos2) -> (Vec3, Vec3) {
+        let xy = (cursor - (self.rect.center() + self.pan)) / self.points_per_unit;
+        let inverse = self.rotation.transpose();
+        // The shader maps view Z onto clip depth as -Z * 0.5. Start at the
+        // near plane and use a vector to the far plane, so hits have 0 <= t < 1.
+        (
+            inverse * Vec3::new(xy.x, -xy.y, 2.0),
+            inverse * Vec3::new(0.0, 0.0, -4.0),
+        )
+    }
 }
 
 const VERTEX_SHADER: &str = "
@@ -94,21 +129,22 @@ impl CadRenderer {
     pub fn draw(
         renderer: &Arc<Mutex<Self>>,
         painter: &egui::Painter,
-        rect: Rect,
         mesh: &Arc<CadMesh>,
-        rotation: Quat,
-        pan: Vec2,
-        zoom: f32,
+        view: CadView,
     ) {
+        let rect = view.rect;
         if !rect.is_positive() {
             return;
         }
         let renderer = Arc::clone(renderer);
         let mesh = Arc::clone(mesh);
-        let scale = rect.width().min(rect.height()) * 0.88 * zoom;
+        let scale = 2.0 * view.points_per_unit;
         let scale = [scale / rect.width(), scale / rect.height()];
-        let offset = [2.0 * pan.x / rect.width(), -2.0 * pan.y / rect.height()];
-        let rotation = Mat3::from_quat(rotation).to_cols_array();
+        let offset = [
+            2.0 * view.pan.x / rect.width(),
+            -2.0 * view.pan.y / rect.height(),
+        ];
+        let rotation = view.rotation.to_cols_array();
         painter.add(egui::PaintCallback {
             rect,
             callback: Arc::new(CallbackFn::new(move |_, painter| {
