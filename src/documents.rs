@@ -4,6 +4,7 @@ use std::{
 };
 
 use eframe::egui::{self, RichText};
+use egui_extras::syntax_highlighting::{CodeTheme, highlight};
 use serde_json::Value;
 
 use crate::{
@@ -20,6 +21,10 @@ const MAX_CELLS: usize = 100_000;
 pub enum DocumentKind {
     Text,
     Markdown,
+    Python,
+    C,
+    Cpp,
+    Rust,
     Json,
     Csv,
     Tsv,
@@ -30,11 +35,33 @@ impl DocumentKind {
         Some(match extension {
             "txt" => Self::Text,
             "md" | "markdown" => Self::Markdown,
+            "py" => Self::Python,
+            "c" | "h" => Self::C,
+            "cpp" | "hpp" | "cc" | "hh" | "cxx" | "hxx" | "c++" | "h++" => Self::Cpp,
+            "rs" => Self::Rust,
             "json" => Self::Json,
             "csv" => Self::Csv,
             "tsv" => Self::Tsv,
             _ => return None,
         })
+    }
+
+    fn editable(self) -> bool {
+        matches!(
+            self,
+            Self::Text | Self::Markdown | Self::Json | Self::Csv | Self::Tsv
+        )
+    }
+
+    fn syntax(self) -> Option<&'static str> {
+        match self {
+            Self::Markdown => Some("Markdown"),
+            Self::Python => Some("Python"),
+            Self::C => Some("C"),
+            Self::Cpp => Some("C++"),
+            Self::Rust => Some("Rust"),
+            _ => None,
+        }
     }
 
     fn delimiter(self) -> u8 {
@@ -218,7 +245,14 @@ impl Document {
         })
     }
 
+    pub fn editable(&self) -> bool {
+        self.kind.editable()
+    }
+
     pub fn dirty(&self) -> bool {
+        if !self.editable() {
+            return false;
+        }
         match &self.body {
             Body::Source(source) => {
                 source.as_bytes() != &self.original[if self.bom { 3 } else { 0 }..]
@@ -258,6 +292,9 @@ impl Document {
     }
 
     fn save(&mut self, path: &Path, as_copy: bool) -> LoadResult<()> {
+        if !self.editable() {
+            return Err("This format is read-only.".into());
+        }
         let data = self.encoded()?;
         write_document(path, &data, (!as_copy).then_some(self.original.as_slice()))?;
         self.original = data;
@@ -300,6 +337,9 @@ impl Document {
     }
 
     pub fn request_save_as(&mut self) {
+        if !self.editable() {
+            return;
+        }
         self.save_as = Some(String::new());
         self.focus_save_as = true;
         self.status = None;
@@ -307,6 +347,9 @@ impl Document {
 
     pub fn toolbar(&mut self, ui: &mut egui::Ui, path: &mut PathBuf) {
         document_bar(ui, path, |ui| {
+            if !self.editable() {
+                ui.label("Read-only");
+            }
             if matches!(self.body, Body::Source(_)) {
                 ui.checkbox(&mut self.wrap, "Wrap");
             }
@@ -414,6 +457,7 @@ impl Document {
             }
             (Body::Source(source), None) => {
                 let wrap = self.wrap;
+                let kind = self.kind;
                 let editor_id = ui.make_persistent_id("source-editor");
                 let scroll = if wrap {
                     egui::ScrollArea::vertical()
@@ -421,16 +465,24 @@ impl Document {
                     egui::ScrollArea::both()
                 };
                 scroll.id_salt("source").auto_shrink(false).show(ui, |ui| {
+                    if !kind.editable() {
+                        let job = source_layout(ui, kind, source.as_str());
+                        ui.add(
+                            egui::Label::new(job)
+                                .wrap_mode(if wrap {
+                                    egui::TextWrapMode::Wrap
+                                } else {
+                                    egui::TextWrapMode::Extend
+                                })
+                                .selectable(true),
+                        );
+                        return;
+                    }
                     let mut layout = |ui: &egui::Ui, source: &dyn egui::TextBuffer, width: f32| {
                         let width = if wrap { width } else { f32::INFINITY };
-                        ui.fonts_mut(|fonts| {
-                            fonts.layout(
-                                source.as_str().to_owned(),
-                                egui::FontId::monospace(14.0),
-                                ui.visuals().text_color(),
-                                width,
-                            )
-                        })
+                        let mut job = source_layout(ui, kind, source.as_str());
+                        job.wrap.max_width = width;
+                        ui.fonts_mut(|fonts| fonts.layout_job(job))
                     };
                     let editor = egui::TextEdit::multiline(source)
                         .id(editor_id)
@@ -444,6 +496,25 @@ impl Document {
                 });
             }
         }
+    }
+}
+
+fn source_layout(ui: &egui::Ui, kind: DocumentKind, source: &str) -> egui::text::LayoutJob {
+    if let Some(language) = kind.syntax() {
+        let theme = if ui.visuals().dark_mode {
+            CodeTheme::dark(14.0)
+        } else {
+            CodeTheme::light(14.0)
+        };
+        // egui_extras memoizes the lexer result by source, language and theme.
+        highlight(ui.ctx(), ui.style(), &theme, source, language)
+    } else {
+        egui::text::LayoutJob::simple(
+            source.into(),
+            egui::FontId::monospace(14.0),
+            ui.visuals().text_color(),
+            f32::INFINITY,
+        )
     }
 }
 
@@ -522,6 +593,115 @@ mod tests {
             panic!("expected text document");
         };
         *source = text.into();
+    }
+
+    fn open_by_path(path: &Path) -> LoadResult<Document> {
+        let Some(crate::Kind::Document(kind)) = crate::kind(path) else {
+            panic!("not routed to the document viewer: {}", path.display());
+        };
+        Document::open(path, kind)
+    }
+
+    #[test]
+    fn source_files_open_as_read_only_and_refuse_save_actions() {
+        let dir = tempfile::tempdir().unwrap();
+        for (extension, kind) in [
+            ("py", DocumentKind::Python),
+            ("c", DocumentKind::C),
+            ("H", DocumentKind::C),
+            ("cpp", DocumentKind::Cpp),
+            ("hpp", DocumentKind::Cpp),
+            ("CC", DocumentKind::Cpp),
+            ("hh", DocumentKind::Cpp),
+            ("cxx", DocumentKind::Cpp),
+            ("hxx", DocumentKind::Cpp),
+            ("c++", DocumentKind::Cpp),
+            ("h++", DocumentKind::Cpp),
+            ("rs", DocumentKind::Rust),
+        ] {
+            let mut path = dir.path().join(format!("source.{extension}"));
+            let original = "\u{feff}/* Größe */\r\n";
+            std::fs::write(&path, original).unwrap();
+            let mut doc = open_by_path(&path).unwrap();
+            assert!(doc.kind == kind && !doc.editable());
+            assert!(matches!(&doc.body, Body::Source(text) if text == "/* Größe */\r\n"));
+            set_text(&mut doc, "simulate a stray edit");
+            assert!(!doc.dirty());
+            doc.request_save_as();
+            assert!(doc.save_as.is_none());
+            doc.save_current(&path);
+            assert!(doc.save(&path, false).is_err());
+            let copy = format!("copy.{extension}");
+            assert!(doc.save_copy(&mut path, &copy).is_err());
+            assert!(!dir.path().join(copy).exists());
+            assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn bad_or_oversized_source_is_not_opened_as_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.py");
+        std::fs::write(&path, [0xff]).unwrap();
+        assert!(open_by_path(&path).is_err());
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(TEXT_LIMIT + 1)
+            .unwrap();
+        assert!(open_by_path(&path).is_err());
+    }
+
+    #[test]
+    fn source_styles_preserve_text_and_distinguish_syntax_in_both_themes() {
+        use DocumentKind::*;
+        for dark in [true, false] {
+            egui::__run_test_ui(|ui| {
+                ui.style_mut().visuals = if dark {
+                    egui::Visuals::dark()
+                } else {
+                    egui::Visuals::light()
+                };
+                for (kind, source, samples) in [
+                    (
+                        Python,
+                        "# Grüße\r\ndef π(): return 'résumé'",
+                        vec!["Grüße", "def", "résumé"],
+                    ),
+                    (C, "/* α\nβ */ return \"ç\";", vec!["β", "return", "ç"]),
+                    (Cpp, "// α\nreturn \"β\";", vec!["α", "return", "β"]),
+                    (Rust, "// α\nlet π = r#\"β\"#;", vec!["α", "let", "β"]),
+                    (
+                        Markdown,
+                        "# Heading\n\n<!-- α\nβ -->\n\n`π` and [web](https://example.org)\n",
+                        vec!["Heading", "β", "π", "https"],
+                    ),
+                ] {
+                    let job = source_layout(ui, kind, source);
+                    assert_eq!(job.text, source);
+                    let mut end = 0;
+                    for section in &job.sections {
+                        assert_eq!(section.byte_range.start, end);
+                        end = section.byte_range.end;
+                        assert!(source.is_char_boundary(end));
+                    }
+                    assert_eq!(end, source.len());
+                    let mut colors = std::collections::HashSet::new();
+                    for sample in samples {
+                        let offset = source.find(sample).unwrap();
+                        let style = &job
+                            .sections
+                            .iter()
+                            .find(|s| s.byte_range.contains(&offset))
+                            .unwrap()
+                            .format;
+                        assert!(
+                            colors.insert(style.color),
+                            "undifferentiated {sample} in {source:?} (dark: {dark})"
+                        );
+                    }
+                }
+            });
+        }
     }
 
     #[test]
