@@ -2,6 +2,7 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakeWedge.hxx>
 #include <BRepTools.hxx>
 #include <IGESControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
@@ -10,6 +11,7 @@
 #include <gp_Trsf.hxx>
 #include <gp_Ax2.hxx>
 
+#include <cmath>
 #include <string_view>
 
 namespace {
@@ -39,8 +41,13 @@ int main(int argc, char** argv) {
         IGESControl_Writer writer("INCH", 1);
         return writer.AddShape(shape) && writer.Write(argv[1]) ? 0 : 1;
     }
-    if (argc == 3 && option != "--preview" && option != "--hole") return 1;
+    if (argc == 3 && option != "--preview" && option != "--hole" && option != "--wedge") return 1;
     auto shape = option == "--preview" ? preview_fixture() : BRepPrimAPI_MakeBox(20.0, 10.0, 6.0).Shape();
+    if (option == "--wedge") {
+        // A 6 mm rise over 6√3 mm gives a 30° slope relative to the base.
+        shape = BRepPrimAPI_MakeWedge(20.0, 6.0 * std::sqrt(3.0), 6.0,
+                                     0.0, 0.0, 20.0, 0.0).Shape();
+    }
     if (option == "--hole") {
         const auto drill = BRepPrimAPI_MakeCylinder(
             gp_Ax2(gp_Pnt(10.0, 5.0, -1.0), gp::DZ()), 2.0, 8.0).Shape();

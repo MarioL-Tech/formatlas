@@ -12,12 +12,16 @@ use crate::{
     step::{LengthUnit, MeasureSource},
 };
 
+mod angle;
+use angle::{Angle, Reference};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Auto,
     Edge,
     Faces,
     Round,
+    Angle,
     Bounds,
 }
 
@@ -28,6 +32,7 @@ impl Tool {
             Self::Edge => "Edge length",
             Self::Faces => "Face distance",
             Self::Round => "Diameter / radius",
+            Self::Angle => "Angle",
             Self::Bounds => "Overall size",
         }
     }
@@ -40,6 +45,8 @@ impl Tool {
             Self::Faces if first => "Click the second face; you can rotate the model first",
             Self::Faces => "Click the first face",
             Self::Round => "Click a cylinder, sphere, or just inside a circular rim",
+            Self::Angle if first => "Click the second flat face or straight edge",
+            Self::Angle => "Click the first flat face or straight edge",
             Self::Bounds => "",
         }
     }
@@ -63,6 +70,8 @@ struct Reading {
 
 enum Marks {
     FirstFace(Vec3),
+    AngleReference(Reference),
+    Angle(Box<Angle>),
     Edge {
         at: Vec3,
         path: Vec<Vec3>,
@@ -74,6 +83,25 @@ enum Marks {
     },
     Between([Vec3; 2]),
     Bounds([Vec3; 2]),
+}
+
+impl Reading {
+    fn angle(first: Reference, second: Reference) -> Self {
+        let guide = Angle::between(first, second);
+        let value = format!("{}°", number(guide.degrees));
+        let mut text = format!("Angle: {value}");
+        if (guide.degrees - 90.0).abs() > 0.000_001 {
+            text.push_str(&format!(
+                " · Supplement: {}°",
+                number(180.0 - guide.degrees)
+            ));
+        }
+        Self {
+            text,
+            label: Some(value),
+            marks: Marks::Angle(Box::new(guide)),
+        }
+    }
 }
 
 fn number(value: f64) -> String {
@@ -108,8 +136,12 @@ impl Fields<'_> {
         Ok(value)
     }
 
+    fn vector(&mut self) -> LoadResult<DVec3> {
+        Ok(DVec3::new(self.number()?, self.number()?, self.number()?))
+    }
+
     fn point(&mut self) -> LoadResult<Vec3> {
-        let p = DVec3::new(self.number()?, self.number()?, self.number()?).as_vec3();
+        let p = self.vector()?.as_vec3();
         if !p.is_finite() {
             return Err(INVALID.into());
         }
@@ -124,6 +156,26 @@ impl Fields<'_> {
             .filter(|count| (2..=49).contains(count))
             .ok_or(INVALID)?;
         (0..count).map(|_| self.point()).collect()
+    }
+
+    fn angle_reference(&mut self) -> LoadResult<Reference> {
+        let edge = match self.0.next() {
+            Some("edge") => true,
+            Some("plane") => false,
+            _ => return Err(INVALID.into()),
+        };
+        let at = self.point()?;
+        let direction = self.vector()?.try_normalize().ok_or(INVALID)?;
+        let edge = if edge {
+            Some([self.point()?, self.point()?])
+        } else {
+            None
+        };
+        Ok(Reference {
+            at,
+            direction,
+            edge,
+        })
     }
 }
 
@@ -149,6 +201,11 @@ fn parse(tool: Tool, line: &str, unit: LengthUnit) -> LoadResult<Reading> {
             Tool::Faces.prompt(true).into(),
             None,
             Marks::FirstFace(fields.point()?),
+        ),
+        Tool::Angle => (
+            Tool::Angle.prompt(true).into(),
+            None,
+            Marks::AngleReference(fields.angle_reference()?),
         ),
         Tool::Edge => {
             let size = format!("{} {label}", number(fields.length()?));
@@ -246,7 +303,7 @@ impl Session {
             if let Some(scale) = session
                 .line()?
                 .trim_end()
-                .strip_prefix("formatlas-dimensions-v3 ")
+                .strip_prefix("formatlas-dimensions-v4 ")
             {
                 let agrees = scale.parse::<f64>().is_ok_and(|scale| {
                     scale.is_finite() && (scale / source.scale - 1.0).abs() <= 1e-10
@@ -297,6 +354,7 @@ impl Drop for Session {
 pub struct Dimensions {
     tool: Option<Tool>,
     first: Option<Ray>,
+    first_angle: Option<Reference>,
     session: Option<Session>,
     pending: Option<Pending>,
     result: Option<LoadResult<Reading>>,
@@ -327,7 +385,17 @@ impl Dimensions {
                     {
                         self.first = auto_ray;
                     }
-                    result
+                    result.map(|reading| match reading.marks {
+                        Marks::AngleReference(reference) => {
+                            if let Some(first) = self.first_angle.take() {
+                                Reading::angle(first, reference)
+                            } else {
+                                self.first_angle = Some(reference);
+                                reading
+                            }
+                        }
+                        _ => reading,
+                    })
                 }
                 Err(error) => Err(error),
             });
@@ -346,6 +414,7 @@ impl Dimensions {
                         Tool::Edge,
                         Tool::Faces,
                         Tool::Round,
+                        Tool::Angle,
                         Tool::Bounds,
                     ] {
                         if ui
@@ -389,6 +458,7 @@ impl Dimensions {
         self.tool = tool;
         self.result = None;
         self.first = None;
+        self.first_angle = None;
     }
 
     pub fn pick(
@@ -412,6 +482,7 @@ impl Dimensions {
             },
             Tool::Edge => (tool, format!("edge {ray} {snap}"), None),
             Tool::Round => (tool, format!("round {ray} {snap}"), None),
+            Tool::Angle => (tool, format!("angle {ray} {snap}"), None),
             Tool::Faces => {
                 if let Some(first) = self.first.take() {
                     (tool, format!("faces {first} {ray}"), None)
@@ -475,10 +546,29 @@ impl Dimensions {
             painter.add(Shape::line(path.clone(), Stroke::new(4.0, Color32::BLACK)));
             painter.add(Shape::line(path, Stroke::new(2.0, Color32::GOLD)));
         };
+        let reference_mark = |reference: &Reference| {
+            if let Some(edge) = reference.edge {
+                guide(&edge);
+            }
+            dot(reference.at);
+        };
         let anchor = match &reading.marks {
             Marks::FirstFace(at) => {
                 dot(*at);
                 return;
+            }
+            Marks::AngleReference(reference) => {
+                reference_mark(reference);
+                return;
+            }
+            Marks::Angle(angle) => {
+                for reference in &angle.references {
+                    reference_mark(reference);
+                }
+                guide(&[angle.origin, angle.arc[0]]);
+                guide(&[angle.origin, angle.arc[24]]);
+                guide(&angle.arc);
+                angle.arc[12]
             }
             Marks::Edge { at, path } => {
                 guide(path);
@@ -624,6 +714,43 @@ mod tests {
             Marks::FirstFace(_)
         ));
         source.verify().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn measures_a_sloped_cad_face_and_straight_edges_from_source_geometry() {
+        use crate::step;
+        let fixtures = std::env::current_dir().unwrap().join("tests/fixtures");
+        let model = step::open(&fixtures.join("angle-wedge.step"), step::Format::Step).unwrap();
+        let mut native = Session::start(&model.measure_source.unwrap()).unwrap();
+        let mut pick = |ray| {
+            let response = native.query(ray).unwrap();
+            let reading = parse(Tool::Angle, &response, model.length_unit).unwrap();
+            let Marks::AngleReference(reference) = reading.marks else {
+                panic!("expected an angle reference")
+            };
+            reference
+        };
+        let slope = pick("angle 0 0 2 0 0 -4 .02");
+        let base = pick("angle 0 0 -2 0 0 4 .02");
+        let front = pick("angle 0 -.444 2 0 0 -4 .04");
+        let side = pick("angle .855 0 2 0 0 -4 .01");
+        assert_eq!(
+            Reading::angle(slope, base).text,
+            "Angle: 30° · Supplement: 150°"
+        );
+        assert!(front.edge.is_some() && side.edge.is_some());
+        assert_eq!(Reading::angle(front, side).text, "Angle: 90°");
+        assert_eq!(
+            Reading::angle(base, side).text,
+            "Angle: 30° · Supplement: 150°"
+        );
+        assert!(
+            native
+                .query("angle 1.5 0 2 0 0 -4 .02")
+                .unwrap()
+                .starts_with("error ")
+        );
     }
 
     #[test]
