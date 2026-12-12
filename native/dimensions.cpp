@@ -18,6 +18,7 @@
 #include <TopoDS_Vertex.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Lin.hxx>
+#include <gp_Sphere.hxx>
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,7 @@
 #include <iostream>
 #include <limits>
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -88,7 +90,7 @@ public:
             const auto second = read_ray(in);
             end_args(in);
             faces(out, pick(first), pick(second));
-        } else if (command == "edge" || command == "round") {
+        } else if (command == "edge" || command == "round" || command == "auto") {
             const auto ray = read_ray(in);
             double snap;
             if (!(in >> snap) || !std::isfinite(snap) || snap < 0.0) {
@@ -99,7 +101,8 @@ public:
             if (!std::isfinite(snap)) throw std::runtime_error("Snap distance is too large.");
             const auto hit = pick(ray);
             if (command == "edge") edge(out, hit, snap);
-            else round(out, hit, snap);
+            else if (command == "round") round(out, hit, snap);
+            else automatic(out, hit, snap);
         } else {
             throw std::runtime_error("Unknown measurement command.");
         }
@@ -176,12 +179,16 @@ private:
         write_xyz(out, normalize(distance.PointOnShape2(1)));
     }
 
-    EdgeHit nearest_edge(const FaceHit& hit, double snap, bool circle_only) const {
+    EdgeHit nearest_edge(const FaceHit& hit, double snap, bool circle_only,
+                         bool skip_seam = false) const {
         const TopoDS_Vertex vertex = BRepBuilderAPI_MakeVertex(hit.point);
         EdgeHit nearest;
         for (TopExp_Explorer explorer(hit.face, TopAbs_EDGE); explorer.More(); explorer.Next()) {
             const auto& edge = TopoDS::Edge(explorer.Current());
             if (BRep_Tool::Degenerated(edge) || !has_curve(edge)) continue;
+            // A seam can be snapped in manual mode, but it isn't a physical
+            // edge and must not hide the diameter of a round wall.
+            if (skip_seam && BRep_Tool::IsClosed(edge, hit.face)) continue;
             if (circle_only && BRepAdaptor_Curve(edge).GetType() != GeomAbs_Circle) continue;
             const BRepExtrema_DistShapeShape distance(vertex, edge);
             if (!distance.IsDone() || distance.NbSolution() == 0) continue;
@@ -197,6 +204,10 @@ private:
     void edge(std::ostream& out, const FaceHit& hit, double snap) const {
         const auto picked = nearest_edge(hit, snap, false);
         if (picked.edge.IsNull()) throw std::runtime_error("No exact CAD edge within snap distance.");
+        edge_length(out, picked);
+    }
+
+    void edge_length(std::ostream& out, const EdgeHit& picked) const {
         const BRepAdaptor_Curve curve(picked.edge);
         write_length(out, GCPnts_AbscissaPoint::Length(curve, curve.FirstParameter(),
                                                       curve.LastParameter(), Precision::Confusion()));
@@ -210,11 +221,44 @@ private:
             write_xyz(out, normalize(rim.point));
             return;
         }
-        const BRepAdaptor_Surface surface(hit.face);
-        if (surface.GetType() != GeomAbs_Cylinder) {
-            throw std::runtime_error("Pick a cylindrical face or near a circular edge.");
+        if (const auto radius = surface_radius(hit.face)) {
+            write_length(out, *radius);
+            write_xyz(out, normalize(hit.point));
+            return;
         }
-        write_length(out, surface.Cylinder().Radius());
+        throw std::runtime_error("Pick a cylinder, sphere or circular edge.");
+    }
+
+    std::optional<double> surface_radius(const TopoDS_Face& face) const {
+        const BRepAdaptor_Surface surface(face);
+        switch (surface.GetType()) {
+        case GeomAbs_Cylinder: return surface.Cylinder().Radius();
+        case GeomAbs_Sphere: return surface.Sphere().Radius();
+        default: return std::nullopt;
+        }
+    }
+
+    void automatic(std::ostream& out, const FaceHit& hit, double snap) const {
+        const auto picked = nearest_edge(hit, snap, false, true);
+        if (!picked.edge.IsNull()) {
+            const BRepAdaptor_Curve curve(picked.edge);
+            if (curve.GetType() == GeomAbs_Circle) {
+                out << " round";
+                write_length(out, curve.Circle().Radius());
+                write_xyz(out, normalize(picked.point));
+            } else {
+                out << " edge";
+                edge_length(out, picked);
+            }
+            return;
+        }
+        if (const auto radius = surface_radius(hit.face)) {
+            out << " round";
+            write_length(out, *radius);
+            write_xyz(out, normalize(hit.point));
+            return;
+        }
+        out << " face";
         write_xyz(out, normalize(hit.point));
     }
 };
@@ -222,7 +266,7 @@ private:
 
 void measure_shape(const TopoDS_Shape& shape, const ModelFrame& frame) {
     Dimensions dimensions(shape, frame);
-    std::cout << "formatlas-dimensions-v1 " << std::setprecision(std::numeric_limits<double>::max_digits10)
+    std::cout << "formatlas-dimensions-v2 " << std::setprecision(std::numeric_limits<double>::max_digits10)
               << frame.units_per_normalized << '\n' << std::flush;
     std::string line;
     while (std::getline(std::cin, line)) {
