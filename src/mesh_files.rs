@@ -87,6 +87,8 @@ fn normalize(mut mesh: Mesh) -> LoadResult<Mesh> {
     Ok(mesh)
 }
 
+pub mod three_mf;
+
 #[cfg(test)]
 mod tests {
     use super::*;

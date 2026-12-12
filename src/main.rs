@@ -42,6 +42,7 @@ enum Kind {
     Cad(step::Format),
     Stl,
     Obj,
+    ThreeMf,
     Dxf,
     Svg,
     Raster,
@@ -58,6 +59,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "brep" => Kind::Cad(step::Format::Brep),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
+        "3mf" => Kind::ThreeMf,
         "dxf" => Kind::Dxf,
         "svg" => Kind::Svg,
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico" => Kind::Raster,
@@ -303,6 +305,8 @@ impl Formatlas {
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "STL mesh")),
             Kind::Obj => mesh_files::obj(&source)
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "OBJ geometry only")),
+            Kind::ThreeMf => mesh_files::three_mf::open(&source)
+                .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "3MF geometry only")),
             Kind::Dxf => loaders::dxf(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Svg => loaders::svg(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Raster => {

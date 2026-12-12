@@ -26,6 +26,7 @@ The prototype changes tools with the active file:
 | CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
 | JSON | Edit UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |
+| 3MF (`.3mf`) | Preview triangle build items and placed components. No materials, textures, slicing, or non-mesh geometry. | Read-only |
 
 Use **Files → Settings → CAD controls** to choose a preset or set your
 orbit and pan buttons and wheel direction. The default **Fusion 360** preset uses middle
@@ -105,7 +106,11 @@ Install a current Rust toolchain, a C++17 compiler, CMake, Open Cascade
 development libraries (7.9), Poppler utilities (`pdfinfo` and `pdftoppm`),
 Python 3 with venv support, GStreamer development libraries (core and
 plugins-base), GStreamer Good and Libav runtime plugins, and the OpenGL and
-Wayland or X11 libraries for your desktop. Then run:
+Wayland or X11 libraries for your desktop.
+
+For 3MF viewing, also install pkg-config and the Lib3MF (2.4 or later,
+including the C++ bindings) and libzip development packages. Put
+`formatlas-3mf-mesh` on the same PATH as the Open Cascade helper. Then run:
 
 ```sh
 cmake -S native -B build/native -DCMAKE_BUILD_TYPE=Release

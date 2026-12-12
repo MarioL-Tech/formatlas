@@ -20,8 +20,8 @@
         pname = "formatlas-step-mesh";
         version = "0.1.0";
         src = ./native;
-        nativeBuildInputs = [ p.cmake ];
-        buildInputs = [ p.opencascade-occt ];
+        nativeBuildInputs = [ p.cmake p.pkg-config ];
+        buildInputs = [ p.opencascade-occt p.lib3mf p.libzip ];
         doCheck = true;
       };
     in {

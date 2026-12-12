@@ -80,8 +80,12 @@ pub fn file_color(path: &Path, ui: &egui::Ui) -> Color32 {
     let [r, g, b] = match (kind(path), dark) {
         (Some(Kind::Pdf), true) => [255, 162, 143],
         (Some(Kind::Pdf), false) => [158, 53, 38],
-        (Some(Kind::Cad(_) | Kind::Stl | Kind::Obj | Kind::Dxf), true) => [109, 223, 199],
-        (Some(Kind::Cad(_) | Kind::Stl | Kind::Obj | Kind::Dxf), false) => [12, 107, 89],
+        (Some(Kind::Cad(_) | Kind::Stl | Kind::Obj | Kind::ThreeMf | Kind::Dxf), true) => {
+            [109, 223, 199]
+        }
+        (Some(Kind::Cad(_) | Kind::Stl | Kind::Obj | Kind::ThreeMf | Kind::Dxf), false) => {
+            [12, 107, 89]
+        }
         (Some(Kind::Media), true) => [203, 169, 255],
         (Some(Kind::Media), false) => [105, 61, 166],
         (Some(Kind::Document(_)), true) => [144, 209, 146],
