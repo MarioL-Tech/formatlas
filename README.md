@@ -45,6 +45,8 @@ rim shows diameter and radius. A face starts a minimum-distance
 measurement; select a second face, rotating the model if needed.
 Use the menu next to **Measure** to choose a mode manually or see
 **Overall size** along the model's X, Y and Z axes.
+The viewport marks the measured edge, the radius and its rim or
+cross-section, the distance between faces, or the overall bounds.
 The measurements use the original CAD surfaces and curves, not the
 display mesh. Open Cascade calculates within model tolerances.
 STEP and IGES results are in millimeters; BREP results are in source

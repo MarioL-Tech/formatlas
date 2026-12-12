@@ -26,7 +26,6 @@
 #include <iostream>
 #include <limits>
 #include <locale>
-#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -165,7 +164,11 @@ private:
         Bnd_Box box;
         BRepBndLib::AddOptimal(shape_, box, false, false);
         if (box.IsVoid() || box.IsOpen()) throw std::runtime_error("The model has no finite dimensions.");
-        write_xyz(out, box.CornerMax().XYZ() - box.CornerMin().XYZ());
+        const auto min = box.CornerMin();
+        const auto max = box.CornerMax();
+        write_xyz(out, max.XYZ() - min.XYZ());
+        write_xyz(out, normalize(min));
+        write_xyz(out, normalize(max));
     }
 
     void faces(std::ostream& out, const FaceHit& first, const FaceHit& second) const {
@@ -212,30 +215,78 @@ private:
         write_length(out, GCPnts_AbscissaPoint::Length(curve, curve.FirstParameter(),
                                                       curve.LastParameter(), Precision::Confusion()));
         write_xyz(out, normalize(picked.point));
+        curve_guide(out, curve);
+    }
+
+    void curve_guide(std::ostream& out, const BRepAdaptor_Curve& curve) const {
+        // These bounded samples only draw the annotation. They never enter
+        // the length or radius calculation.
+        const int steps = curve.GetType() == GeomAbs_Line ? 1 : 48;
+        out << ' ' << steps + 1;
+        const double first = curve.FirstParameter(), last = curve.LastParameter();
+        for (int i = 0; i <= steps; ++i) {
+            const auto param = i == steps ? last : first + (last - first) * (double(i) / steps);
+            write_xyz(out, normalize(curve.Value(param)));
+        }
+    }
+
+    void rim_guide(std::ostream& out, const BRepAdaptor_Curve& curve, const gp_Pnt& point) const {
+        const auto circle = curve.Circle();
+        write_length(out, circle.Radius());
+        write_xyz(out, normalize(circle.Location()));
+        write_xyz(out, normalize(point));
+        curve_guide(out, curve);
+    }
+
+    void round_guide(std::ostream& out, double radius, const gp_Pnt& center,
+                     const gp_Pnt& point, gp_Vec tangent) const {
+        const gp_Vec radial = gp_Vec(center, point).Normalized() * radius;
+        tangent = tangent.Normalized() * radius;
+        write_length(out, radius);
+        write_xyz(out, normalize(center));
+        write_xyz(out, normalize(center.Translated(radial)));
+        constexpr int steps = 48;
+        const double turn = 2.0 * std::acos(-1.0);
+        out << ' ' << steps + 1;
+        for (int i = 0; i <= steps; ++i) {
+            const double angle = turn * i / steps;
+            write_xyz(out, normalize(center.Translated(radial * std::cos(angle) +
+                                                       tangent * std::sin(angle))));
+        }
     }
 
     void round(std::ostream& out, const FaceHit& hit, double snap) const {
         const auto rim = nearest_edge(hit, snap, true);
         if (!rim.edge.IsNull()) {
-            write_length(out, BRepAdaptor_Curve(rim.edge).Circle().Radius());
-            write_xyz(out, normalize(rim.point));
+            rim_guide(out, BRepAdaptor_Curve(rim.edge), rim.point);
             return;
         }
-        if (const auto radius = surface_radius(hit.face)) {
-            write_length(out, *radius);
-            write_xyz(out, normalize(hit.point));
-            return;
-        }
+        if (surface_guide(out, hit, "")) return;
         throw std::runtime_error("Pick a cylinder, sphere or circular edge.");
     }
 
-    std::optional<double> surface_radius(const TopoDS_Face& face) const {
-        const BRepAdaptor_Surface surface(face);
-        switch (surface.GetType()) {
-        case GeomAbs_Cylinder: return surface.Cylinder().Radius();
-        case GeomAbs_Sphere: return surface.Sphere().Radius();
-        default: return std::nullopt;
+    bool surface_guide(std::ostream& out, const FaceHit& hit, const char* prefix) const {
+        const BRepAdaptor_Surface surface(hit.face);
+        if (surface.GetType() == GeomAbs_Cylinder) {
+            const auto cylinder = surface.Cylinder();
+            const auto axis = cylinder.Axis();
+            const gp_Vec along(axis.Direction());
+            const gp_Pnt origin = axis.Location();
+            const gp_Pnt center = origin.Translated(along * gp_Vec(origin, hit.point).Dot(along));
+            out << prefix;
+            round_guide(out, cylinder.Radius(), center, hit.point,
+                        along.Crossed(gp_Vec(center, hit.point)));
+            return true;
         }
+        if (surface.GetType() == GeomAbs_Sphere) {
+            const auto sphere = surface.Sphere();
+            const gp_Pnt center = sphere.Location();
+            const gp_Ax2 plane(center, gp_Dir(gp_Vec(center, hit.point)));
+            out << prefix;
+            round_guide(out, sphere.Radius(), center, hit.point, gp_Vec(plane.XDirection()));
+            return true;
+        }
+        return false;
     }
 
     void automatic(std::ostream& out, const FaceHit& hit, double snap) const {
@@ -244,20 +295,14 @@ private:
             const BRepAdaptor_Curve curve(picked.edge);
             if (curve.GetType() == GeomAbs_Circle) {
                 out << " round";
-                write_length(out, curve.Circle().Radius());
-                write_xyz(out, normalize(picked.point));
+                rim_guide(out, curve, picked.point);
             } else {
                 out << " edge";
                 edge_length(out, picked);
             }
             return;
         }
-        if (const auto radius = surface_radius(hit.face)) {
-            out << " round";
-            write_length(out, *radius);
-            write_xyz(out, normalize(hit.point));
-            return;
-        }
+        if (surface_guide(out, hit, " round")) return;
         out << " face";
         write_xyz(out, normalize(hit.point));
     }
@@ -266,7 +311,7 @@ private:
 
 void measure_shape(const TopoDS_Shape& shape, const ModelFrame& frame) {
     Dimensions dimensions(shape, frame);
-    std::cout << "formatlas-dimensions-v2 " << std::setprecision(std::numeric_limits<double>::max_digits10)
+    std::cout << "formatlas-dimensions-v3 " << std::setprecision(std::numeric_limits<double>::max_digits10)
               << frame.units_per_normalized << '\n' << std::flush;
     std::string line;
     while (std::getline(std::cin, line)) {
