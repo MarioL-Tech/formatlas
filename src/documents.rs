@@ -25,6 +25,7 @@ pub enum DocumentKind {
     C,
     Cpp,
     Rust,
+    Nix,
     Json,
     Csv,
     Tsv,
@@ -39,6 +40,7 @@ impl DocumentKind {
             "c" | "h" => Self::C,
             "cpp" | "hpp" | "cc" | "hh" | "cxx" | "hxx" | "c++" | "h++" => Self::Cpp,
             "rs" => Self::Rust,
+            "nix" => Self::Nix,
             "json" => Self::Json,
             "csv" => Self::Csv,
             "tsv" => Self::Tsv,
@@ -582,6 +584,7 @@ mod tests {
             ("c++", DocumentKind::Cpp),
             ("h++", DocumentKind::Cpp),
             ("rs", DocumentKind::Rust),
+            ("nix", DocumentKind::Nix),
         ] {
             let mut path = dir.path().join(format!("source.{extension}"));
             let original = "\u{feff}/* Größe */\r\n";
