@@ -1,0 +1,55 @@
+%YAML 1.2
+---
+name: Nix
+file_extensions: [nix]
+scope: source.nix
+contexts:
+  main:
+    - include: expression
+  expression:
+    - match: /\*
+      scope: punctuation.definition.comment.begin.nix
+      push: comment
+    - match: '#[^\n]*'
+      scope: comment.line.number-sign.nix
+    - match: '"'
+      scope: punctuation.definition.string.begin.nix
+      push: string
+    - match: "''"
+      scope: punctuation.definition.string.begin.nix
+      push: indented-string
+    - match: '(?<![\w\x27-])(assert|else|if|in|inherit|let|or|rec|then|with)(?![\w\x27-])'
+      scope: keyword.control.nix
+    - match: '(?<![\w\x27-])(false|null|true)(?![\w\x27-])'
+      scope: constant.language.nix
+    - match: '\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b'
+      scope: constant.numeric.nix
+    - match: '\{'
+      push: braces
+  braces:
+    - match: '\}'
+      pop: true
+    - include: expression
+  comment:
+    - meta_scope: comment.block.nix
+    - match: '\*/'
+      scope: punctuation.definition.comment.end.nix
+      pop: true
+  string:
+    - meta_scope: string.quoted.double.nix
+    - match: '\\.'
+      scope: constant.character.escape.nix
+    - match: '\$\{'
+      push: braces
+    - match: '"'
+      scope: punctuation.definition.string.end.nix
+      pop: true
+  indented-string:
+    - meta_scope: string.quoted.other.nix
+    - match: "''(?:'|\\$|\\\\.)"
+      scope: constant.character.escape.nix
+    - match: '\$\{'
+      push: braces
+    - match: "''"
+      scope: punctuation.definition.string.end.nix
+      pop: true
