@@ -19,7 +19,8 @@ The prototype changes tools with the active file:
 | DXF | Pan and zoom model space, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
 | PDF | Scroll continuously, jump by page number or an internal link, and open web links by clicking. Use **Ctrl+wheel** to zoom, or export the page at the center of the view as PNG. | Read-only |
 | Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Use the centered play/pause and 10-second skip controls, seek on the timeline, or adjust volume on the right. Switching tabs pauses playback. Codec support depends on the GStreamer plugins installed. | Read-only |
-| PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, SVG | Pan, zoom, and fit a still preview. Animation and multi-image navigation aren't supported. | Read-only |
+| GIF | Pan, zoom, fit, and play or pause animated GIFs within the preview limits. Draw and export on the first frame. Larger GIFs fall back to a still preview. | Read-only |
+| PNG, JPEG, WebP, BMP, TIFF, ICO, SVG | Pan, zoom, and fit a still preview. Animation and multi-image navigation aren't supported. | Read-only |
 | Plain text (`.txt`) | Edit UTF-8 text with undo/redo and optional word wrap. | Read-write |
 | Markdown (`.md`, `.markdown`) | Edit UTF-8 source with highlighted comments, headings, links, and code, or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
 | Python (`.py`), C (`.c`, `.h`), C++ (`.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.hxx`, `.c++`, `.h++`), Rust (`.rs`) | Edit UTF-8 source with highlighted comments, strings, and keywords. Formatlas doesn't run code or follow references in source files. | Read-write |
