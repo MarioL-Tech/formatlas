@@ -14,6 +14,8 @@ mod new_file;
 mod orientation_cube;
 mod pdf;
 mod picture;
+mod print_page;
+mod printing;
 mod spacemouse;
 mod step;
 mod tab_groups;
@@ -194,6 +196,7 @@ struct Formatlas {
     browser: Browser,
     open_dialog: Option<Job<Vec<PathBuf>>>,
     new_file: Option<new_file::NewFile>,
+    printing: printing::Printing,
     tabs: Vec<Tab>,
     active: usize,
     group_dialog: Option<tab_groups::GroupDialog>,
@@ -221,6 +224,7 @@ enum FileAction {
     Save,
     SaveAs,
     Export,
+    Print,
     CloseTab,
     ToggleSidebar,
     Settings,
@@ -238,6 +242,7 @@ fn file_shortcut(ctx: &egui::Context) -> Option<FileAction> {
             (Modifiers::COMMAND, Key::N, FileAction::New),
             (Modifiers::COMMAND, Key::O, FileAction::Open),
             (Modifiers::COMMAND, Key::S, FileAction::Save),
+            (Modifiers::COMMAND, Key::P, FileAction::Print),
             (Modifiers::COMMAND, Key::W, FileAction::CloseTab),
         ]
         .into_iter()
@@ -263,6 +268,7 @@ impl Formatlas {
             browser: Browser::new(),
             open_dialog: None,
             new_file: None,
+            printing: printing::Printing::default(),
             tabs: Vec::new(),
             active: 0,
             group_dialog: None,
@@ -390,6 +396,13 @@ impl Formatlas {
         let can_save = active.is_some_and(Tab::dirty);
         let can_save_as = active.is_some_and(|tab| matches!(tab.view, View::Document(_)));
         let can_export = active.is_some_and(Tab::can_export);
+        let can_print = !self.printing.busy()
+            && active.is_some_and(|tab| match &tab.view {
+                View::Pdf(_) => true,
+                View::Picture(_) => matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)),
+                View::Model(model) => self.cad_renderer.is_ok() && model.can_print(),
+                _ => false,
+            });
         ui.menu_button("Files", |ui| {
             for (enabled, label, keys, action) in [
                 (
@@ -407,6 +420,7 @@ impl Formatlas {
                 (can_save, "Save", "Ctrl+S", FileAction::Save),
                 (can_save_as, "Save As…", "Ctrl+Shift+S", FileAction::SaveAs),
                 (can_export, "Export…", "", FileAction::Export),
+                (can_print, "Print…", "Ctrl+P", FileAction::Print),
                 (
                     active.is_some(),
                     "Close Tab",
@@ -474,6 +488,22 @@ impl Formatlas {
                     (FileAction::Save, View::Document(doc)) => doc.save_current(&tab.path),
                     (FileAction::SaveAs, View::Document(doc)) => doc.request_save_as(),
                     (FileAction::Export, _) => tab.request_export(),
+                    (FileAction::Print, View::Pdf(_)) => self.printing.pdf(ctx, tab.path.clone()),
+                    (FileAction::Print, View::Picture(_))
+                        if matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)) =>
+                    {
+                        self.printing.picture(ctx, tab.path.clone())
+                    }
+                    (FileAction::Print, View::Model(model))
+                        if !self.printing.busy() && model.can_print() =>
+                    {
+                        if let (Some(gl), Ok(renderer)) = (frame.gl(), &self.cad_renderer) {
+                            match model.print_view(gl, renderer) {
+                                Ok(image) => self.printing.snapshot(ctx, name(&tab.path), image),
+                                Err(error) => self.notice = Some(error),
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -695,6 +725,7 @@ impl eframe::App for Formatlas {
             }
         }
 
+        self.printing.show(ctx);
         egui::CentralPanel::default().show(ctx, |ui| {
             if !self.tabs.is_empty() {
                 self.show_tabs(ui);

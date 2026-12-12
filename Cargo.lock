@@ -1323,6 +1323,7 @@ name = "formatlas"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "ashpd",
  "bytemuck",
  "csv",
  "eframe",
@@ -1334,6 +1335,7 @@ dependencies = [
  "gstreamer-app",
  "gstreamer-video",
  "image",
+ "pollster",
  "resvg",
  "rfd",
  "serde",
