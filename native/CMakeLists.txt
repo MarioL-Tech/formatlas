@@ -9,6 +9,24 @@ target_include_directories(formatlas-step-mesh SYSTEM PRIVATE "${OpenCASCADE_INC
 target_link_libraries(formatlas-step-mesh PRIVATE TKDESTEP TKDEIGES TKMesh TKTopAlgo TKBRep)
 install(TARGETS formatlas-step-mesh RUNTIME DESTINATION bin)
 
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(LIB3MF QUIET IMPORTED_TARGET lib3mf>=2.4)
+    pkg_check_modules(LIBZIP QUIET IMPORTED_TARGET libzip)
+endif()
+if(LIB3MF_FOUND AND LIBZIP_FOUND)
+    find_path(LIB3MF_CPP_INCLUDE lib3mf_implicit.hpp
+        HINTS ${LIB3MF_INCLUDE_DIRS}
+        PATH_SUFFIXES Bindings/Cpp lib3mf/Bindings/Cpp)
+endif()
+if(LIB3MF_CPP_INCLUDE AND LIB3MF_FOUND AND LIBZIP_FOUND)
+    add_executable(formatlas-3mf-mesh three_mf.cpp)
+    target_compile_features(formatlas-3mf-mesh PRIVATE cxx_std_17)
+    target_include_directories(formatlas-3mf-mesh SYSTEM PRIVATE "${LIB3MF_CPP_INCLUDE}")
+    target_link_libraries(formatlas-3mf-mesh PRIVATE PkgConfig::LIB3MF PkgConfig::LIBZIP)
+    install(TARGETS formatlas-3mf-mesh RUNTIME DESTINATION bin)
+endif()
+
 if(BUILD_TESTING)
     add_executable(make-fixture make_fixture.cpp)
     target_compile_features(make-fixture PRIVATE cxx_std_17)
