@@ -2,7 +2,10 @@ use std::path::Path;
 
 use eframe::egui::{self, Color32, Rect, Sense, Vec2, vec2};
 
-use crate::export::{Export, ExportTarget};
+use crate::{
+    export::{Export, ExportTarget},
+    ink::Ink,
+};
 
 pub struct Picture {
     texture: egui::TextureHandle,
@@ -10,16 +13,25 @@ pub struct Picture {
     zoom: f32,
     pan: Vec2,
     export: Export,
+    ink: Ink,
+    drawing_allowed: bool,
 }
 
 impl Picture {
-    pub fn new(ctx: &egui::Context, image: egui::ColorImage, description: String) -> Self {
+    pub fn new(
+        ctx: &egui::Context,
+        image: egui::ColorImage,
+        description: String,
+        drawing_allowed: bool,
+    ) -> Self {
         Self {
             texture: ctx.load_texture("Picture", image, egui::TextureOptions::LINEAR),
             description,
             zoom: 1.0,
             pan: Vec2::ZERO,
             export: Export::default(),
+            ink: Ink::default(),
+            drawing_allowed,
         }
     }
 
@@ -38,14 +50,27 @@ impl Picture {
         ui.separator();
         ui.label(&self.description)
             .on_hover_text("Drag to pan · Wheel to zoom");
+        if self.drawing_allowed {
+            ui.separator();
+            self.ink.toolbar(ui, 0);
+        }
     }
 
     pub fn can_export(&self) -> bool {
-        self.export.available()
+        self.export.available() && (!self.drawing_allowed || self.ink.has_marks())
     }
 
     pub fn request_export(&mut self, path: &Path) {
-        self.export.request(path, ExportTarget::DxfModelSpace);
+        let target = if self.drawing_allowed {
+            ExportTarget::AnnotatedImage(self.ink.snapshot(0))
+        } else {
+            ExportTarget::DxfModelSpace
+        };
+        self.export.request(path, target);
+    }
+
+    pub fn has_marks(&self) -> bool {
+        self.ink.has_marks()
     }
 
     fn zoom_by(&mut self, scale: f32, anchor: Vec2) {
@@ -57,14 +82,22 @@ impl Picture {
     pub fn show(&mut self, ui: &mut egui::Ui, path: &Path) {
         self.export.show_dialog(ui, path);
         self.export.feedback(ui);
-        let (viewport, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
+        let sense = if self.ink.enabled {
+            Sense::hover()
+        } else {
+            Sense::drag()
+        };
+        let (viewport, response) = ui.allocate_exact_size(ui.available_size(), sense);
         if !viewport.is_positive() {
             return;
         }
         if response.dragged() {
             self.pan += crate::viewport_drag_delta(&response);
         }
-        if let Some(cursor) = response.hover_pos() {
+        if let Some(cursor) = ui
+            .input(|input| input.pointer.hover_pos())
+            .filter(|&p| viewport.contains(p))
+        {
             let wheel = ui.input(|input| input.smooth_scroll_delta.y);
             self.zoom_by((wheel * 0.003).exp(), cursor - viewport.center());
         }
@@ -81,5 +114,8 @@ impl Picture {
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             Color32::WHITE,
         );
+        self.ink
+            .record(ui, 0, image_rect, viewport.intersect(ui.clip_rect()));
+        self.ink.paint(&painter, 0, image_rect);
     }
 }

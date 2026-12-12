@@ -7,24 +7,31 @@ use crate::{
     loaders::{self, Job, LoadResult},
 };
 
-#[derive(Clone, Copy)]
 pub enum ExportTarget {
     PdfPage(usize),
+    AnnotatedPdf(usize, Vec<crate::ink::Stroke>),
+    AnnotatedImage(Vec<crate::ink::Stroke>),
     DxfModelSpace,
 }
 
 impl ExportTarget {
-    fn extension(self) -> &'static str {
+    fn extension(&self) -> &'static str {
         match self {
-            Self::PdfPage(_) => "png",
+            Self::PdfPage(_) | Self::AnnotatedPdf(..) | Self::AnnotatedImage(_) => "png",
             Self::DxfModelSpace => "svg",
         }
     }
 
-    fn description(self) -> String {
+    fn description(&self) -> String {
         match self {
             Self::PdfPage(page) => {
                 format!("Render page {page} as a PNG, up to 1800 pixels per side.")
+            }
+            Self::AnnotatedPdf(page, _) => {
+                format!("Export page {page} and its drawing as one PNG.")
+            }
+            Self::AnnotatedImage(_) => {
+                "Export the image preview and its drawing as one PNG.".into()
             }
             Self::DxfModelSpace => {
                 "Export the model-space preview as SVG, not editable CAD.".into()
@@ -32,13 +39,15 @@ impl ExportTarget {
         }
     }
 
-    fn suggested_name(self, source: &Path) -> String {
+    fn suggested_name(&self, source: &Path) -> String {
         let stem = source
             .file_stem()
             .unwrap_or(source.as_os_str())
             .to_string_lossy();
         match self {
             Self::PdfPage(page) => format!("{stem}-page-{page}.png"),
+            Self::AnnotatedPdf(page, _) => format!("{stem}-page-{page}-marked.png"),
+            Self::AnnotatedImage(_) => format!("{stem}-marked.png"),
             Self::DxfModelSpace => format!("{stem}.svg"),
         }
     }
@@ -53,6 +62,20 @@ impl ExportTarget {
         }
         let output = match self {
             Self::PdfPage(page) => loaders::pdf_png(source, page)?,
+            Self::AnnotatedPdf(page, ink) => {
+                crate::ink::flatten(loaders::pdf_page(source, page)?, &ink)?
+            }
+            Self::AnnotatedImage(ink) => {
+                let (image, _) = if source
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+                {
+                    loaders::svg(source)?
+                } else {
+                    loaders::image(source)?
+                };
+                crate::ink::flatten(image, &ink)?
+            }
             Self::DxfModelSpace => loaders::dxf_svg(source)?,
         };
         if output.is_empty() {
@@ -77,7 +100,8 @@ impl Export {
 
     pub fn request(&mut self, source: &Path, target: ExportTarget) {
         if self.available() {
-            self.draft = Some((target, target.suggested_name(source)));
+            let filename = target.suggested_name(source);
+            self.draft = Some((target, filename));
             self.focus_draft = true;
             self.status = None;
         }

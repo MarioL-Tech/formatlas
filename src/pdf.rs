@@ -5,6 +5,7 @@ use eframe::egui::{self, Rect, Vec2};
 use crate::{
     document_bar,
     export::{Export, ExportTarget},
+    ink::Ink,
     loaders::{self, Job, LoadResult},
 };
 
@@ -80,6 +81,7 @@ pub struct Pdf {
     cached: HashMap<usize, LoadResult<egui::TextureHandle>>,
     pending: Option<(usize, Job<egui::ColorImage>)>,
     export: Export,
+    ink: Ink,
 }
 
 impl Pdf {
@@ -93,6 +95,7 @@ impl Pdf {
             cached: HashMap::new(),
             pending: None,
             export: Export::default(),
+            ink: Ink::default(),
         }
     }
 
@@ -101,7 +104,17 @@ impl Pdf {
     }
 
     pub fn request_export(&mut self, path: &Path) {
-        self.export.request(path, ExportTarget::PdfPage(self.page));
+        let marks = self.ink.snapshot(self.page);
+        let target = if marks.is_empty() {
+            ExportTarget::PdfPage(self.page)
+        } else {
+            ExportTarget::AnnotatedPdf(self.page, marks)
+        };
+        self.export.request(path, target);
+    }
+
+    pub fn has_marks(&self) -> bool {
+        self.ink.has_marks()
     }
 
     pub fn toolbar(&mut self, ui: &mut egui::Ui, path: &Path) {
@@ -143,6 +156,8 @@ impl Pdf {
             if ui.button("Fit").clicked() {
                 self.zoom = 1.0;
             }
+            ui.separator();
+            self.ink.toolbar(ui, self.page);
         });
         self.export.show_dialog(ui, path);
     }
@@ -205,6 +220,10 @@ impl Pdf {
         }
         let output = egui::ScrollArea::both()
             .id_salt("pdf-pages")
+            .scroll_source(egui::scroll_area::ScrollSource {
+                drag: !self.ink.enabled,
+                ..Default::default()
+            })
             .auto_shrink(false)
             .min_scrolled_height(1.0)
             .min_scrolled_width(1.0)
@@ -234,8 +253,10 @@ impl Pdf {
                         Some(Ok(texture)) => {
                             let size = texture.size_vec2();
                             let fit = (slot.width() / size.x).min(slot.height() / size.y);
-                            egui::Image::new(texture)
-                                .paint_at(ui, Rect::from_center_size(center, size * fit));
+                            let rect = Rect::from_center_size(center, size * fit);
+                            egui::Image::new(texture).paint_at(ui, rect);
+                            self.ink.record(ui, page, rect, ui.clip_rect());
+                            self.ink.paint(ui.painter(), page, rect);
                         }
                         result => {
                             let text = match result {

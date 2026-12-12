@@ -53,6 +53,12 @@ Viewing and exporting never modify the source. Editable files get **Save**
 and **Save As**, and Formatlas warns before discarding unsaved changes.
 Exports create new files rather than overwriting existing ones.
 
+Toggle **Draw** in a PDF or image toolbar to add freehand marks. They stay
+on their page or image as you scroll and zoom. **Files → Export** writes a
+separate PNG with the marks on the current PDF page or image preview.
+It does not edit the PDF or image file. Unexported drawings are temporary,
+and Formatlas asks before closing a tab with drawings.
+
 Office documents and proprietary CAD such as Inventor and SolidWorks
 aren't supported yet. They are read-only targets; see the
 [format catalog](docs/formats.md) for other candidates.
