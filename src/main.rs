@@ -8,6 +8,7 @@ mod media;
 mod media_controls;
 mod mesh_files;
 mod model;
+mod new_file;
 mod orientation_cube;
 mod pdf;
 mod picture;
@@ -173,6 +174,7 @@ fn viewport_drag_delta(response: &egui::Response) -> egui::Vec2 {
 struct Formatlas {
     browser: Browser,
     open_dialog: Option<Job<Vec<PathBuf>>>,
+    new_file: Option<new_file::NewFile>,
     tabs: Vec<Tab>,
     active: usize,
     notice: Option<String>,
@@ -193,6 +195,7 @@ enum CloseRequest {
 }
 
 enum FileAction {
+    New,
     Open,
     Save,
     SaveAs,
@@ -211,6 +214,7 @@ fn file_shortcut(ctx: &egui::Context) -> Option<FileAction> {
                 Key::S,
                 FileAction::SaveAs,
             ),
+            (Modifiers::COMMAND, Key::N, FileAction::New),
             (Modifiers::COMMAND, Key::O, FileAction::Open),
             (Modifiers::COMMAND, Key::S, FileAction::Save),
             (Modifiers::COMMAND, Key::W, FileAction::CloseTab),
@@ -237,6 +241,7 @@ impl Formatlas {
         let mut app = Self {
             browser: Browser::new(),
             open_dialog: None,
+            new_file: None,
             tabs: Vec::new(),
             active: 0,
             notice: None,
@@ -345,6 +350,12 @@ impl Formatlas {
         ui.menu_button("Files", |ui| {
             for (enabled, label, keys, action) in [
                 (
+                    self.browser.folder.is_dir(),
+                    "New File…",
+                    "Ctrl+N",
+                    FileAction::New,
+                ),
+                (
                     self.open_dialog.is_none(),
                     "Open…",
                     "Ctrl+O",
@@ -395,6 +406,9 @@ impl Formatlas {
         frame: &eframe::Frame,
     ) {
         match action {
+            FileAction::New if self.browser.folder.is_dir() => {
+                self.new_file = Some(new_file::NewFile::new(self.browser.folder.clone()));
+            }
             FileAction::Open if self.open_dialog.is_none() => {
                 let mut dialog = rfd::FileDialog::new()
                     .set_title("Open files")
@@ -423,22 +437,24 @@ impl Formatlas {
         }
     }
 
+    fn open_paths(&mut self, ctx: &egui::Context, paths: impl IntoIterator<Item = PathBuf>) {
+        let mut notices = Vec::new();
+        for path in paths {
+            self.open(ctx, &path);
+            if let Some(notice) = self.notice.take() {
+                notices.push(notice);
+            }
+        }
+        if !notices.is_empty() {
+            self.notice = Some(notices.join("\n"));
+        }
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
         if let Some(result) = self.open_dialog.as_ref().and_then(Job::poll) {
             self.open_dialog = None;
             match result {
-                Ok(paths) => {
-                    let mut notices = Vec::new();
-                    for path in paths {
-                        self.open(ctx, &path);
-                        if let Some(notice) = self.notice.take() {
-                            notices.push(notice);
-                        }
-                    }
-                    if !notices.is_empty() {
-                        self.notice = Some(notices.join("\n"));
-                    }
-                }
+                Ok(paths) => self.open_paths(ctx, paths),
                 Err(error) => self.notice = Some(error),
             }
         }
@@ -553,17 +569,22 @@ impl eframe::App for Formatlas {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.settings_open = false;
+            self.new_file = None;
             self.close_request = Some(CloseRequest::Window);
         }
         self.poll(ctx);
-        let paths = ctx.input(|input| input.raw.dropped_files.clone());
-        for file in paths {
-            if let Some(path) = file.path {
-                self.open(ctx, &path);
-            }
-        }
+        let paths = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect::<Vec<_>>()
+        });
+        self.open_paths(ctx, paths);
         let shortcuts_allowed = self.close_request.is_none()
             && !self.settings_open
+            && self.new_file.is_none()
             && self.open_dialog.is_none()
             && ctx.memory(|memory| memory.top_modal_layer().is_none());
         if shortcuts_allowed && !self.tabs.is_empty() {
@@ -693,6 +714,7 @@ impl eframe::App for Formatlas {
                 matches!(tab.view, View::Model(_))
                     && self.cad_renderer.is_ok()
                     && !self.settings_open
+                    && self.new_file.is_none()
                     && self.close_request.is_none()
                     && self.open_dialog.is_none()
                     && ctx.input(|input| input.focused)
@@ -767,6 +789,32 @@ impl eframe::App for Formatlas {
                 }
             });
         });
+        if let Some(result) = self.new_file.as_mut().and_then(|dialog| dialog.show(ctx)) {
+            self.new_file = None;
+            if let Some(path) = result {
+                let _ = self.browser.browse(&self.browser.folder.clone());
+                self.open(ctx, &path);
+            }
+        }
+        if self.new_file.is_none() && ctx.input(|input| !input.raw.hovered_files.is_empty()) {
+            let rect = ctx.content_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("file-drop-hint"),
+            ));
+            painter.rect_filled(
+                rect,
+                0.0,
+                ctx.style().visuals.panel_fill.gamma_multiply(0.90),
+            );
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Drop to open in Formatlas",
+                egui::FontId::proportional(24.0),
+                ctx.style().visuals.text_color(),
+            );
+        }
         self.show_settings(ctx);
         self.ask_to_discard(ctx);
     }

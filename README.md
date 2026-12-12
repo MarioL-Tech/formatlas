@@ -23,6 +23,7 @@ The prototype changes tools with the active file:
 | Plain text (`.txt`) | Edit UTF-8 text with undo/redo and optional word wrap. | Read-write |
 | Markdown (`.md`, `.markdown`) | Edit UTF-8 source with highlighted comments, headings, links, and code, or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
 | Python (`.py`), C (`.c`, `.h`), C++ (`.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.hxx`, `.c++`, `.h++`), Rust (`.rs`) | Edit UTF-8 source with highlighted comments, strings, and keywords. Formatlas doesn't run code or follow references in source files. | Read-write |
+| Nix (`.nix`) | Edit UTF-8 Nix files as text. Formatlas does not evaluate them. | Read-write |
 | CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
 | JSON | Edit UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |
@@ -58,6 +59,10 @@ aren't supported yet. They are read-only targets; see the
 [format catalog](docs/formats.md) for other candidates.
 
 ## Folder browser
+
+Use **Files → New File** (**Ctrl+N**) to create an editable file in the
+Explorer's current folder. Pick a format or type a filename with its
+extension. Creating a file never overwrites an existing one.
 
 Use **Files → Open** (**Ctrl+O**) to choose files, or browse the Explorer on
 the left. Use its location bar, filter the current folder by filename, and
@@ -117,9 +122,12 @@ PATH="$PWD/build/native:$PWD/tools:$PWD/build/dxf-venv/bin:$PATH" \
 ```
 
 On Linux, **Files → Open** uses your desktop's XDG file chooser portal.
-Without a portal, you can still open files from the sidebar, pass paths at
-launch, or drop files onto the window. Use **Ctrl+Page Up / Page Down** to
-switch tabs.
+Without a portal, you can still open files from the sidebar or pass paths
+at launch. You can also drag local files into the window on X11. The
+current Wayland windowing backend does not deliver file drops; on a
+Wayland desktop with XWayland, launch with
+`env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET nix run .` to use X11 instead.
+Use **Ctrl+Page Up / Page Down** to switch tabs.
 
 ### SpaceMouse on Linux
 
