@@ -1,6 +1,9 @@
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Vec2, vec2};
+use eframe::{
+    egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Vec2, vec2},
+    glow,
+};
 use glam::{Mat3, Quat, Vec3};
 
 use crate::{
@@ -17,6 +20,7 @@ pub struct Model {
     turn: Option<ViewTurn>,
     offset: Vec2,
     zoom: f32,
+    viewport_size: Vec2,
     measurement: Option<Measurement>,
 }
 
@@ -144,6 +148,7 @@ impl Model {
             turn: None,
             offset: Vec2::ZERO,
             zoom: 1.0,
+            viewport_size: Vec2::ZERO,
             measurement: None,
         }
     }
@@ -223,6 +228,28 @@ impl Model {
         });
     }
 
+    pub fn can_print(&self) -> bool {
+        self.viewport_size.x > 0.0 && self.viewport_size.y > 0.0
+    }
+
+    pub fn print_view(
+        &self,
+        gl: &glow::Context,
+        renderer: &Mutex<CadRenderer>,
+    ) -> Result<image::RgbImage, String> {
+        if !self.can_print() {
+            return Err("The CAD viewport is not visible.".into());
+        }
+        renderer.lock().map_err(|error| error.to_string())?.capture(
+            gl,
+            &self.mesh,
+            self.viewport_size,
+            self.rotation,
+            self.offset,
+            self.zoom,
+        )
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -236,6 +263,7 @@ impl Model {
             Sense::drag()
         };
         let (rect, pointer) = ui.allocate_exact_size(ui.available_size(), sense);
+        self.viewport_size = rect.size();
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 8.0, ui.visuals().extreme_bg_color);
 

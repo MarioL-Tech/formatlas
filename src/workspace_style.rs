@@ -88,8 +88,8 @@ pub fn file_color(path: &Path, ui: &egui::Ui) -> Color32 {
         }
         (Some(Kind::Media), true) => [203, 169, 255],
         (Some(Kind::Media), false) => [105, 61, 166],
-        (Some(Kind::Document(_)), true) => [144, 209, 146],
-        (Some(Kind::Document(_)), false) => [51, 104, 51],
+        (Some(Kind::Document(_) | Kind::Docx), true) => [144, 209, 146],
+        (Some(Kind::Document(_) | Kind::Docx), false) => [51, 104, 51],
         (Some(Kind::Svg | Kind::Raster), _) => return ui.visuals().hyperlink_color,
         (None, _) => return ui.visuals().weak_text_color(),
     };

@@ -6,6 +6,7 @@ use crate::{Formatlas, Tab, workspace_style};
 
 pub(super) struct GroupDialog {
     path: PathBuf,
+    add_tab: bool,
     name: String,
     first_frame: bool,
 }
@@ -39,8 +40,18 @@ fn sections(tabs: &[Tab]) -> Vec<Section<'_>> {
 enum TabAction {
     Select(usize),
     Close(usize),
-    NewGroup(usize),
+    NewGroup(usize, bool),
     SetGroup(usize, Option<String>),
+    RemoveGroup(String),
+}
+
+fn create_group(groups: &mut Vec<String>, name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() || groups.iter().any(|existing| existing == name) {
+        return false;
+    }
+    groups.push(name.to_owned());
+    true
 }
 
 impl Formatlas {
@@ -61,35 +72,37 @@ impl Formatlas {
     pub(super) fn show_tabs(&mut self, ui: &mut egui::Ui) {
         let mut action = None;
         let sections = sections(&self.tabs);
-        let groups: Vec<_> = sections.iter().filter_map(|section| section.name).collect();
+        let groups: Vec<_> = self.tab_groups.iter().map(String::as_str).collect();
         ui.horizontal(|ui| {
             if ui
                 .button("New tab group…")
-                .on_hover_text(
-                    "Create a group with the active tab. Right-click any tab to group it.",
-                )
+                .on_hover_text("Create a named group. Right-click a tab to move it between groups.")
                 .clicked()
             {
-                action = Some(TabAction::NewGroup(self.active));
+                action = Some(TabAction::NewGroup(
+                    self.active,
+                    self.tabs[self.active].group.is_none(),
+                ));
             }
             egui::ScrollArea::horizontal()
                 .id_salt("tabs")
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         for section in &sections {
-                            let mut show_members = |ui: &mut egui::Ui| {
-                                for &index in &section.tabs {
-                                    if let Some(selected) = show_tab(
-                                        ui,
-                                        &self.tabs[index],
-                                        index,
-                                        index == self.active,
-                                        &groups,
-                                    ) {
-                                        action = Some(selected);
+                            let show_members =
+                                |ui: &mut egui::Ui, action: &mut Option<TabAction>| {
+                                    for &index in &section.tabs {
+                                        if let Some(selected) = show_tab(
+                                            ui,
+                                            &self.tabs[index],
+                                            index,
+                                            index == self.active,
+                                            &groups,
+                                        ) {
+                                            *action = Some(selected);
+                                        }
                                     }
-                                }
-                            };
+                                };
                             if let Some(name) = section.name {
                                 let accent = ui.visuals().hyperlink_color;
                                 egui::Frame::new()
@@ -98,14 +111,22 @@ impl Formatlas {
                                     .inner_margin(egui::Margin::symmetric(5, 3))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.label(
-                                                egui::RichText::new(name).strong().color(accent),
-                                            );
-                                            show_members(ui);
+                                            if let Some(remove) = group_label(ui, name, accent) {
+                                                action = Some(remove);
+                                            }
+                                            show_members(ui, &mut action);
                                         });
                                     });
                             } else {
-                                show_members(ui);
+                                show_members(ui, &mut action);
+                            }
+                        }
+                        for &name in &groups {
+                            if !sections.iter().any(|section| section.name == Some(name))
+                                && let Some(remove) =
+                                    group_label(ui, name, ui.visuals().hyperlink_color)
+                            {
+                                action = Some(remove);
                             }
                         }
                     });
@@ -114,14 +135,23 @@ impl Formatlas {
         match action {
             Some(TabAction::Select(index)) => self.active = index,
             Some(TabAction::Close(index)) => self.request_close_tab(index),
-            Some(TabAction::NewGroup(tab)) => {
+            Some(TabAction::NewGroup(tab, add_tab)) => {
                 self.group_dialog = Some(GroupDialog {
                     path: self.tabs[tab].path.clone(),
+                    add_tab,
                     name: String::new(),
                     first_frame: true,
                 });
             }
             Some(TabAction::SetGroup(index, group)) => self.tabs[index].group = group,
+            Some(TabAction::RemoveGroup(group)) => {
+                self.tab_groups.retain(|name| name != &group);
+                for tab in &mut self.tabs {
+                    if tab.group.as_ref() == Some(&group) {
+                        tab.group = None;
+                    }
+                }
+            }
             None => {}
         }
     }
@@ -140,11 +170,9 @@ impl Formatlas {
             if std::mem::take(&mut dialog.first_frame) {
                 field.request_focus();
             }
+            ui.checkbox(&mut dialog.add_tab, "Add this tab to the group");
             let name = dialog.name.trim();
-            let duplicate = self
-                .tabs
-                .iter()
-                .any(|tab| tab.group.as_deref() == Some(name));
+            let duplicate = self.tab_groups.iter().any(|group| group == name);
             if duplicate {
                 ui.label("A group with this name already exists.");
             }
@@ -164,7 +192,10 @@ impl Formatlas {
         });
         let dismiss = modal.inner.0 || modal.should_close();
         if let Some(name) = modal.inner.1 {
-            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.path == dialog.path) {
+            if create_group(&mut self.tab_groups, &name)
+                && dialog.add_tab
+                && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.path == dialog.path)
+            {
                 tab.group = Some(name);
             }
             self.group_dialog = None;
@@ -172,6 +203,21 @@ impl Formatlas {
             self.group_dialog = None;
         }
     }
+}
+
+fn group_label(ui: &mut egui::Ui, name: &str, accent: egui::Color32) -> Option<TabAction> {
+    let mut remove = false;
+    ui.add(
+        egui::Label::new(egui::RichText::new(name).strong().color(accent))
+            .sense(egui::Sense::click()),
+    )
+    .context_menu(|ui| {
+        if ui.button("Remove group").clicked() {
+            ui.close();
+            remove = true;
+        }
+    });
+    remove.then(|| TabAction::RemoveGroup(name.to_owned()))
 }
 
 fn show_tab(
@@ -210,7 +256,7 @@ fn show_tab(
                     button.context_menu(|ui| {
                         let current = tab.group.as_deref();
                         if ui.button("New tab group…").clicked() {
-                            action = Some(TabAction::NewGroup(index));
+                            action = Some(TabAction::NewGroup(index, true));
                             ui.close();
                         }
                         if groups.iter().any(|&name| Some(name) != current) {
@@ -250,6 +296,16 @@ fn show_tab(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_groups_have_independent_names() {
+        let mut groups = Vec::new();
+        assert!(create_group(&mut groups, "CAD"));
+        assert!(create_group(&mut groups, " Notes "));
+        assert!(!create_group(&mut groups, " Notes"));
+        assert!(!create_group(&mut groups, " "));
+        assert_eq!(groups, ["CAD", "Notes"]);
+    }
 
     #[test]
     fn groups_keep_the_order_of_first_occurrence() {

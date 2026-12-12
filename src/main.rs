@@ -2,7 +2,9 @@ mod browser;
 mod cad_renderer;
 mod controls;
 mod documents;
+mod docx;
 mod export;
+mod gif_preview;
 mod ink;
 mod loaders;
 mod media;
@@ -13,6 +15,8 @@ mod new_file;
 mod orientation_cube;
 mod pdf;
 mod picture;
+mod print_page;
+mod printing;
 mod spacemouse;
 mod step;
 mod tab_groups;
@@ -32,6 +36,7 @@ use browser::Browser;
 use cad_renderer::{CadMesh, CadRenderer};
 use controls::Controls;
 use documents::{Document, DocumentKind};
+use docx::Docx;
 use loaders::Job;
 use media::Media;
 use model::Model;
@@ -42,6 +47,7 @@ use picture::Picture;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Pdf,
+    Docx,
     Cad(step::Format),
     Stl,
     Obj,
@@ -57,6 +63,7 @@ fn kind(path: &Path) -> Option<Kind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
         "pdf" => Kind::Pdf,
+        "docx" => Kind::Docx,
         "step" | "stp" => Kind::Cad(step::Format::Step),
         "igs" | "iges" => Kind::Cad(step::Format::Iges),
         "brep" => Kind::Cad(step::Format::Brep),
@@ -81,8 +88,10 @@ fn name(path: &Path) -> String {
 
 enum Loaded {
     Pdf(usize),
+    Docx(Docx),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
+    Animation(gif_preview::Animation),
     Media(Box<Media>),
     Document(Box<Document>),
 }
@@ -90,6 +99,7 @@ enum Loaded {
 enum View {
     Loading(Job<Loaded>),
     Pdf(Pdf),
+    Docx(Docx),
     Model(Model),
     Picture(Picture),
     Media(Box<Media>),
@@ -192,9 +202,11 @@ struct Formatlas {
     browser: Browser,
     open_dialog: Option<Job<Vec<PathBuf>>>,
     new_file: Option<new_file::NewFile>,
+    printing: printing::Printing,
     tabs: Vec<Tab>,
     active: usize,
     group_dialog: Option<tab_groups::GroupDialog>,
+    tab_groups: Vec<String>,
     notice: Option<String>,
     cad_renderer: Result<Arc<Mutex<CadRenderer>>, String>,
     cube: OrientationCube,
@@ -218,6 +230,7 @@ enum FileAction {
     Save,
     SaveAs,
     Export,
+    Print,
     CloseTab,
     ToggleSidebar,
     Settings,
@@ -235,6 +248,7 @@ fn file_shortcut(ctx: &egui::Context) -> Option<FileAction> {
             (Modifiers::COMMAND, Key::N, FileAction::New),
             (Modifiers::COMMAND, Key::O, FileAction::Open),
             (Modifiers::COMMAND, Key::S, FileAction::Save),
+            (Modifiers::COMMAND, Key::P, FileAction::Print),
             (Modifiers::COMMAND, Key::W, FileAction::CloseTab),
         ]
         .into_iter()
@@ -260,9 +274,11 @@ impl Formatlas {
             browser: Browser::new(),
             open_dialog: None,
             new_file: None,
+            printing: printing::Printing::default(),
             tabs: Vec::new(),
             active: 0,
             group_dialog: None,
+            tab_groups: Vec::new(),
             notice: None,
             cad_renderer: cc
                 .gl
@@ -319,6 +335,7 @@ impl Formatlas {
         let media_ctx = ctx.clone();
         let view = View::Loading(Job::spawn(ctx, move || match kind {
             Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
+            Kind::Docx => Docx::open(&source).map(Loaded::Docx),
             Kind::Cad(format) => step::open(&source, format).map(|mesh| {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
@@ -332,6 +349,13 @@ impl Formatlas {
             Kind::Dxf => loaders::dxf(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Svg => loaders::svg(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Raster => {
+                if source
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
+                    && let Some(animation) = gif_preview::Animation::open(&source)
+                {
+                    return Ok(Loaded::Animation(animation));
+                }
                 loaders::image(&source).map(|(image, label)| Loaded::Picture(image, label))
             }
             Kind::Media => {
@@ -379,6 +403,13 @@ impl Formatlas {
         let can_save = active.is_some_and(Tab::dirty);
         let can_save_as = active.is_some_and(|tab| matches!(tab.view, View::Document(_)));
         let can_export = active.is_some_and(Tab::can_export);
+        let can_print = !self.printing.busy()
+            && active.is_some_and(|tab| match &tab.view {
+                View::Pdf(_) => true,
+                View::Picture(_) => matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)),
+                View::Model(model) => self.cad_renderer.is_ok() && model.can_print(),
+                _ => false,
+            });
         ui.menu_button("Files", |ui| {
             for (enabled, label, keys, action) in [
                 (
@@ -396,6 +427,7 @@ impl Formatlas {
                 (can_save, "Save", "Ctrl+S", FileAction::Save),
                 (can_save_as, "Save As…", "Ctrl+Shift+S", FileAction::SaveAs),
                 (can_export, "Export…", "", FileAction::Export),
+                (can_print, "Print…", "Ctrl+P", FileAction::Print),
                 (
                     active.is_some(),
                     "Close Tab",
@@ -463,6 +495,22 @@ impl Formatlas {
                     (FileAction::Save, View::Document(doc)) => doc.save_current(&tab.path),
                     (FileAction::SaveAs, View::Document(doc)) => doc.request_save_as(),
                     (FileAction::Export, _) => tab.request_export(),
+                    (FileAction::Print, View::Pdf(_)) => self.printing.pdf(ctx, tab.path.clone()),
+                    (FileAction::Print, View::Picture(_))
+                        if matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)) =>
+                    {
+                        self.printing.picture(ctx, tab.path.clone())
+                    }
+                    (FileAction::Print, View::Model(model))
+                        if !self.printing.busy() && model.can_print() =>
+                    {
+                        if let (Some(gl), Ok(renderer)) = (frame.gl(), &self.cad_renderer) {
+                            match model.print_view(gl, renderer) {
+                                Ok(image) => self.printing.snapshot(ctx, name(&tab.path), image),
+                                Err(error) => self.notice = Some(error),
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -496,6 +544,7 @@ impl Formatlas {
             {
                 tab.view = match result {
                     Ok(Loaded::Pdf(pages)) => View::Pdf(Pdf::new(pages)),
+                    Ok(Loaded::Docx(doc)) => View::Docx(doc),
                     Ok(Loaded::Model(mesh, description)) => {
                         View::Model(Model::new(mesh, description))
                     }
@@ -506,6 +555,9 @@ impl Formatlas {
                         matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)),
                     )),
                     Ok(Loaded::Media(media)) => View::Media(media),
+                    Ok(Loaded::Animation(animation)) => {
+                        View::Picture(Picture::animated(ctx, animation))
+                    }
                     Ok(Loaded::Document(doc)) => View::Document(doc),
                     Err(error) => View::Error(error),
                 };
@@ -681,6 +733,7 @@ impl eframe::App for Formatlas {
             }
         }
 
+        self.printing.show(ctx);
         egui::CentralPanel::default().show(ctx, |ui| {
             if !self.tabs.is_empty() {
                 self.show_tabs(ui);
@@ -690,10 +743,12 @@ impl eframe::App for Formatlas {
                 ui.colored_label(ui.visuals().error_fg_color, notice);
             }
             for (index, tab) in self.tabs.iter_mut().enumerate() {
-                if index != self.active
-                    && let View::Media(media) = &mut tab.view
-                {
-                    media.pause();
+                if index != self.active {
+                    match &mut tab.view {
+                        View::Media(media) => media.pause(),
+                        View::Picture(picture) => picture.pause_animation(),
+                        _ => {}
+                    }
                 }
             }
             let motion_target = self.tabs.get(self.active).filter(|tab| {
@@ -728,6 +783,9 @@ impl eframe::App for Formatlas {
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.toolbar(ui, &tab.path),
                     View::Document(doc) => doc.toolbar(ui, &mut tab.path),
+                    View::Docx(_) => document_bar(ui, &tab.path, |ui| {
+                        ui.weak("Text-focused preview · Read-only");
+                    }),
                     View::Picture(picture) => document_bar(ui, &tab.path, |ui| picture.toolbar(ui)),
                     View::Media(_) => document_bar(ui, &tab.path, |ui| {
                         ui.weak("Media playback · Read-only");
@@ -755,6 +813,7 @@ impl eframe::App for Formatlas {
                     View::Picture(picture) => picture.show(ui, &tab.path),
                     View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
+                    View::Docx(doc) => doc.show(ui),
                     View::Model(model) => match &self.cad_renderer {
                         Ok(renderer) => {
                             if let Some(axes) = motion {
