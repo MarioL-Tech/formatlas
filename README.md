@@ -39,6 +39,11 @@ angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
 
+Use **Measure** in STEP, IGES or BREP to click two points on the
+displayed surface. This gives an approximate 3D distance on the mesh,
+not an exact CAD dimension. STEP and IGES distances are in millimeters;
+BREP distances are in source units. Measurements are temporary.
+
 If a STEP, IGES, or BREP mesh exceeds the display budget (3 million triangles
 or 4.5 million vertices), Formatlas tries a coarser mesh and labels it
 **Coarse preview**. It doesn't drop components or modify the source file.
@@ -52,7 +57,7 @@ meshes or 512 MiB, whichever limit is reached first. Unchanged files reopen
 from the cache, even after opening another model or restarting Formatlas.
 The least recently used meshes are removed first. Formatlas caches the mesh,
 not a copy of the STEP source. To clear it, close Formatlas and delete the
-`step-v3*.cache` files in `$XDG_CACHE_HOME/formatlas` (default:
+`step-v*.cache` files in `$XDG_CACHE_HOME/formatlas` (default:
 `~/.cache/formatlas`).
 
 Viewing and exporting never modify the source. Editable files get **Save**

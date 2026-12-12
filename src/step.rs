@@ -8,7 +8,7 @@ use std::{
 
 use crate::loaders::{LoadResult, run};
 
-const MAGIC: &[u8] = b"formatlas-mesh-v3\n";
+const MAGIC: &[u8] = b"formatlas-mesh-v4\n";
 const TRIANGLE_LIMIT: usize = 3_000_000;
 const VERTEX_LIMIT: usize = 4_500_000;
 const VERTEX_BYTES: usize = 6 * size_of::<f32>();
@@ -17,13 +17,29 @@ const MAX_CACHE_BYTES: u64 =
     (VERTEX_LIMIT * VERTEX_BYTES + TRIANGLE_LIMIT * 3 * INDEX_BYTES + 128) as u64;
 const CACHE_BUDGET: u64 = 512 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 16;
-const LEGACY_CACHE: &str = "step-v3.cache";
-const CACHE_PREFIX: &str = "step-v3-";
+const CACHE_PREFIX: &str = "step-v4-";
 
 pub struct Geometry {
     pub vertices: Vec<[f32; 6]>,
     pub indices: Vec<u32>,
     pub coarse: bool,
+    pub units_per_normalized: f64,
+    pub length_unit: LengthUnit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LengthUnit {
+    Millimeters,
+    Source,
+}
+
+impl LengthUnit {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Millimeters => "mm",
+            Self::Source => "source units",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,7 +114,6 @@ fn open_with_cache(
     let stamp = cache.and_then(|_| source_stamp(path));
     if let Some((cache, stamp)) = cache.zip(stamp.as_ref())
         && let Some(mesh) = read_cache(&cache_entry(cache, stamp), stamp)
-            .or_else(|| read_cache(&cache.join(LEGACY_CACHE), stamp))
         && source_stamp(path).as_ref() == Some(stamp)
     {
         return Ok(mesh);
@@ -149,8 +164,8 @@ fn store_cache(
     limit: usize,
 ) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
-    // Serialize writes and eviction across windows. Reads don't need a lock:
-    // replacement is atomic and an open file remains readable after eviction.
+    // Serialize writes and eviction across windows, including older versions.
+    // Reads don't need a lock: replacement is atomic and an open file remains readable after eviction.
     let lock = OpenOptions::new()
         .write(true)
         .create(true)
@@ -170,7 +185,10 @@ fn evict_cache(dir: &Path, newest: &Path, budget: u64, limit: usize) -> std::io:
         .filter_map(Result::ok)
         .filter(|entry| {
             entry.file_name().to_str().is_some_and(|name| {
-                name == LEGACY_CACHE || (name.starts_with(CACHE_PREFIX) && name.ends_with(".cache"))
+                // Older meshes lack scale. Count them for eviction, never for reads.
+                name == "step-v3.cache"
+                    || (name.starts_with(CACHE_PREFIX) || name.starts_with("step-v3-"))
+                        && name.ends_with(".cache")
             }) && entry.file_type().is_ok_and(|kind| kind.is_file())
         })
         .filter_map(|entry| {
@@ -227,11 +245,21 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
     if triangles > TRIANGLE_LIMIT || vertices > VERTEX_LIMIT {
         return Err("This STEP mesh exceeds the viewer's mesh budget.".into());
     }
-    let coarse = match (fields.next(), fields.next()) {
-        (Some("detail"), None) => false,
-        (Some("preview"), None) => true,
+    let coarse = match fields.next() {
+        Some("detail") => false,
+        Some("preview") => true,
         _ => return Err("Invalid STEP mesh quality.".into()),
     };
+    let length_unit = match fields.next() {
+        Some("mm") => LengthUnit::Millimeters,
+        Some("source") => LengthUnit::Source,
+        _ => return Err("Invalid STEP mesh length unit.".into()),
+    };
+    let units_per_normalized = fields
+        .next()
+        .and_then(|field| field.parse::<f64>().ok())
+        .filter(|&value| value.is_finite() && value > 0.0 && fields.next().is_none())
+        .ok_or("Invalid STEP mesh length scale.")?;
     let vertex_bytes = vertices * VERTEX_BYTES;
     if payload.len() != vertex_bytes + triangles * 3 * INDEX_BYTES {
         return Err("Unexpected STEP mesh data length.".into());
@@ -260,6 +288,8 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
         vertices,
         indices,
         coarse,
+        units_per_normalized,
+        length_unit,
     })
 }
 
@@ -268,8 +298,10 @@ mod tests {
     use super::*;
     use glam::Vec3;
 
+    const TEST_HEADER: &[u8] = b"formatlas-mesh-v4\n1 3 preview mm 12.5\n";
+
     fn triangle() -> Vec<u8> {
-        let mut bytes = b"formatlas-mesh-v3\n1 3 preview\n".to_vec();
+        let mut bytes = TEST_HEADER.to_vec();
         for [x, y] in [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]] {
             for value in [x, y, 0.0, 0.0, 0.0, 1.0] {
                 bytes.extend(value.to_le_bytes());
@@ -288,19 +320,41 @@ mod tests {
         assert_eq!(mesh.vertices[1], [1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
         assert_eq!(mesh.indices, [0, 1, 2]);
         assert!(mesh.coarse);
+        assert_eq!(mesh.length_unit, LengthUnit::Millimeters);
+        assert_eq!(mesh.units_per_normalized, 12.5);
         assert!(decode(&bytes[..bytes.len() - 1]).is_err());
         *bytes.last_mut().unwrap() = 0xff;
         assert!(decode(&bytes).is_err());
         let mut bytes = triangle();
-        let start = b"formatlas-mesh-v3\n1 3 preview\n".len();
+        let start = TEST_HEADER.len();
         bytes[start..][..4].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(decode(&bytes).is_err());
         for (triangles, vertices) in [(TRIANGLE_LIMIT + 1, 3), (1, VERTEX_LIMIT + 1)] {
-            let header = format!("formatlas-mesh-v3\n{triangles} {vertices} detail\n");
+            let header = format!("formatlas-mesh-v4\n{triangles} {vertices} detail mm 1\n");
             assert_eq!(
                 decode(header.as_bytes()).err().unwrap(),
                 "This STEP mesh exceeds the viewer's mesh budget."
             );
+        }
+    }
+
+    #[test]
+    fn validates_mesh_length_metadata() {
+        let payload = triangle();
+        let encoded = |unit_and_scale| {
+            [
+                format!("formatlas-mesh-v4\n1 3 detail {unit_and_scale}\n").as_bytes(),
+                &payload[TEST_HEADER.len()..],
+            ]
+            .concat()
+        };
+        let mesh = decode(&encoded("source 5e-3")).unwrap();
+        assert_eq!(mesh.length_unit, LengthUnit::Source);
+        assert_eq!(mesh.units_per_normalized, 0.005);
+        for invalid in [
+            "", "mm", "mm NaN", "mm inf", "mm -1", "mm 0", "mm 1 2", "in 1",
+        ] {
+            assert!(decode(&encoded(invalid)).is_err(), "{invalid}");
         }
     }
 
@@ -388,16 +442,27 @@ mod tests {
     }
 
     #[test]
-    fn previous_single_file_cache_still_opens() {
+    fn previous_cache_payloads_are_never_reused() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("legacy.step");
         let cache = dir.path().join("cache");
         fs::write(&source, "a").unwrap();
         fs::create_dir(&cache).unwrap();
-        let mut bytes = source_stamp(&source).unwrap().into_bytes();
-        bytes.extend(triangle());
-        fs::write(cache.join(LEGACY_CACHE), bytes).unwrap();
-        open_with_cache(&source, Some(&cache), || panic!("ignored previous cache")).unwrap();
+        let stamp = source_stamp(&source).unwrap();
+        let old_mesh = [
+            b"formatlas-mesh-v3\n1 3 preview\n".as_slice(),
+            &triangle()[TEST_HEADER.len()..],
+        ]
+        .concat();
+        let bytes = [stamp.as_bytes(), &old_mesh].concat();
+        fs::write(cache.join("step-v3.cache"), &bytes).unwrap();
+        fs::write(cache_entry(&cache, &stamp), bytes).unwrap();
+        let old_helper = open_with_cache(&source, Some(&cache), || Ok(old_mesh));
+        assert!(old_helper.is_err());
+        open_with_cache(&source, Some(&cache), || Ok(triangle())).unwrap();
+        let cached =
+            open_with_cache(&source, Some(&cache), || panic!("missing new cache")).unwrap();
+        assert_eq!(cached.units_per_normalized, 12.5);
     }
 
     #[test]
@@ -406,6 +471,7 @@ mod tests {
         let path = fs::canonicalize("tests/fixtures/box.step").unwrap();
         let mesh = open_with_cache(&path, None, || run("formatlas-step-mesh", &[], &path)).unwrap();
         assert!(!mesh.coarse);
+        assert_eq!(mesh.length_unit, LengthUnit::Millimeters);
         assert_eq!(mesh.indices.len(), 36);
         assert_eq!(mesh.vertices.len(), 24);
         let position = |index: u32| Vec3::from_slice(&mesh.vertices[index as usize][..3]);
@@ -427,10 +493,20 @@ mod tests {
                 |(min, max), v| (min.min(v), max.max(v)),
             );
         assert!((bounds.0 + bounds.1).abs_diff_eq(Vec3::ZERO, 1e-5));
-        assert!(
-            (bounds.1 - bounds.0)
-                .normalize()
-                .abs_diff_eq(Vec3::new(20.0, 10.0, 6.0).normalize(), 1e-5)
-        );
+        let dimensions = (bounds.1 - bounds.0).as_dvec3() * mesh.units_per_normalized;
+        assert!(dimensions.abs_diff_eq(glam::DVec3::new(20.0, 10.0, 6.0), 1e-5));
+
+        let text = fs::read_to_string(path).unwrap();
+        let cm = tempfile::tempdir().unwrap();
+        let path = cm.path().join("centimeter.step");
+        fs::write(
+            &path,
+            text.replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT(.CENTI.,.METRE.)"),
+        )
+        .unwrap();
+        let mesh_cm =
+            open_with_cache(&path, None, || run("formatlas-step-mesh", &[], &path)).unwrap();
+        assert_eq!(mesh_cm.length_unit, LengthUnit::Millimeters);
+        assert!((mesh_cm.units_per_normalized - 10.0 * mesh.units_per_normalized).abs() < 1e-5);
     }
 }
