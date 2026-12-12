@@ -37,11 +37,13 @@ It doesn't drop components to fit the budget or modify the STEP file.
 Models still over budget at preview detail cannot be displayed.
 
 The first opening of a complex STEP file can take time while Open Cascade
-translates and repairs its geometry. Formatlas keeps one local mesh cache
-file for faster reopening of the same unchanged STEP file. It replaces that
-cache on the next successful import and doesn't copy the source. Delete
-`formatlas/step-v3.cache` under `$XDG_CACHE_HOME` (default: `~/.cache`)
-to remove the cached geometry.
+translates and repairs its geometry. Formatlas caches up to 16 recent STEP
+meshes or 512 MiB, whichever limit is reached first. Unchanged files reopen
+from the cache, even after opening another model or restarting Formatlas.
+The least recently used meshes are removed first. Formatlas caches the mesh,
+not a copy of the STEP source. To clear it, close Formatlas and delete the
+`step-v3*.cache` files in `$XDG_CACHE_HOME/formatlas` (default:
+`~/.cache/formatlas`).
 
 Viewing and exporting never modify the source. Editable files get **Save**
 and **Save As**, and Formatlas warns before discarding unsaved changes.
