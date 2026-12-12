@@ -1,0 +1,51 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Names << /Dests << /Names [(target) [4 0 R /Fit]] >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 480] /CropBox [20 40 340 440] /Annots [7 0 R 8 0 R 9 0 R] /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 480] /Contents 6 0 R >>
+endobj
+5 0 obj
+<< /Length 57 >>
+stream
+0 0.1 0.8 rg 0 0 360 480 re f 1 1 1 rg 50 340 120 40 re f
+endstream
+endobj
+6 0 obj
+<< /Length 31 >>
+stream
+0.8 0.3 0.1 rg 0 0 360 480 re f
+endstream
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Link /Rect [50 340 170 380] /Border [0 0 0] /A << /S /GoTo /D (target) >> >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Link /Rect [190 340 270 380] /Border [0 0 0] /A << /S /URI /URI (https://example.invalid/) >> >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Link /Rect [190 240 270 280] /Border [0 0 0] /A << /S /URI /URI (file:///tmp/not-opened) >> >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000115 00000 n 
+0000000178 00000 n 
+0000000318 00000 n 
+0000000405 00000 n 
+0000000512 00000 n 
+0000000593 00000 n 
+0000000711 00000 n 
+0000000849 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+985
+%%EOF

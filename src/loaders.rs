@@ -80,7 +80,16 @@ pub fn pdf_page_count(path: &Path) -> LoadResult<usize> {
 
 fn render_pdf(path: &Path, page: usize, png: bool) -> LoadResult<Vec<u8>> {
     let page = page.to_string();
-    let mut args = vec!["-f", &page, "-l", &page, "-scale-to", "1800", "-singlefile"];
+    let mut args = vec![
+        "-f",
+        &page,
+        "-l",
+        &page,
+        "-scale-to",
+        "1800",
+        "-singlefile",
+        "-cropbox",
+    ];
     if png {
         args.push("-png");
     }

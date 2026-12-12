@@ -3,6 +3,7 @@ mod cad_renderer;
 mod controls;
 mod documents;
 mod export;
+mod ink;
 mod loaders;
 mod media;
 mod media_controls;
@@ -116,10 +117,22 @@ impl Tab {
         }
     }
 
+    fn has_marks(&self) -> bool {
+        match &self.view {
+            View::Pdf(pdf) => pdf.has_marks(),
+            View::Picture(picture) => picture.has_marks(),
+            _ => false,
+        }
+    }
+
+    fn needs_close_confirmation(&self) -> bool {
+        self.dirty() || self.has_marks()
+    }
+
     fn can_export(&self) -> bool {
         match &self.view {
             View::Pdf(pdf) => pdf.can_export(),
-            View::Picture(picture) => kind(&self.path) == Some(Kind::Dxf) && picture.can_export(),
+            View::Picture(picture) => picture.can_export(),
             _ => false,
         }
     }
@@ -353,7 +366,7 @@ impl Formatlas {
 
     fn request_close_tab(&mut self, index: usize) {
         if let Some(tab) = self.tabs.get(index) {
-            if tab.dirty() {
+            if tab.needs_close_confirmation() {
                 self.close_request = Some(CloseRequest::Tab(index));
             } else {
                 self.close(index);
@@ -486,9 +499,12 @@ impl Formatlas {
                     Ok(Loaded::Model(mesh, description)) => {
                         View::Model(Model::new(mesh, description))
                     }
-                    Ok(Loaded::Picture(image, description)) => {
-                        View::Picture(Picture::new(ctx, image, description))
-                    }
+                    Ok(Loaded::Picture(image, description)) => View::Picture(Picture::new(
+                        ctx,
+                        image,
+                        description,
+                        matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)),
+                    )),
                     Ok(Loaded::Media(media)) => View::Media(media),
                     Ok(Loaded::Document(doc)) => View::Document(doc),
                     Err(error) => View::Error(error),
@@ -555,7 +571,9 @@ impl Formatlas {
                     .unwrap_or_default(),
                 CloseRequest::Window => "open files".into(),
             };
-            ui.label(format!("Discard unsaved changes in {target}?"));
+            ui.label(format!(
+                "Discard pending edits and in-tab drawings in {target}?"
+            ));
             ui.horizontal(|ui| {
                 (
                     ui.button("Keep editing").clicked(),
@@ -584,7 +602,7 @@ impl eframe::App for Formatlas {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if ctx.input(|input| input.viewport().close_requested())
             && !self.exit_confirmed
-            && self.tabs.iter().any(Tab::dirty)
+            && self.tabs.iter().any(Tab::needs_close_confirmation)
         {
             self.group_dialog = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
