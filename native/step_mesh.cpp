@@ -1,3 +1,5 @@
+#include "dimensions.hpp"
+
 #include <BRepBndLib.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
@@ -16,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -134,7 +137,8 @@ TopoDS_Shape read_brep(const char* path) {
     return shape;
 }
 
-void mesh_shape(const TopoDS_Shape& shape, std::string_view unit) {
+// The viewer and measurement rays must share this frame, before any meshing.
+ModelFrame model_frame(const TopoDS_Shape& shape) {
     Bnd_Box bounds;
     BRepBndLib::Add(shape, bounds, false);
     if (bounds.IsVoid() || bounds.IsOpen()) {
@@ -146,7 +150,11 @@ void mesh_shape(const TopoDS_Shape& shape, std::string_view unit) {
     if (!std::isfinite(diagonal) || diagonal <= 0.0) {
         throw std::runtime_error("The model has no usable dimensions.");
     }
-    const gp_Pnt center((low.XYZ() + high.XYZ()) * 0.5);
+    return {gp_Pnt((low.XYZ() + high.XYZ()) * 0.5), diagonal * 0.5};
+}
+
+void mesh_shape(const TopoDS_Shape& shape, const ModelFrame& frame, std::string_view unit) {
+    const double diagonal = frame.units_per_normalized * 2.0;
     for (const bool preview : {false, true}) {
         if (preview) {
             // OCCT reuses a finer mesh if it is still attached. Clean it before
@@ -157,7 +165,7 @@ void mesh_shape(const TopoDS_Shape& shape, std::string_view unit) {
                                         false, preview ? 0.35 : 0.20, true);
         const auto size = mesh_size(shape);
         if (size.triangles <= triangle_limit && size.vertices <= vertex_limit) {
-            write_binary_mesh(shape, size, preview, center, diagonal * 0.5, unit);
+            write_binary_mesh(shape, size, preview, frame.center, frame.units_per_normalized, unit);
             return;
         }
     }
@@ -166,21 +174,30 @@ void mesh_shape(const TopoDS_Shape& shape, std::string_view unit) {
 }
 
 int main(int argc, char** argv) {
-    const std::string_view option = argc == 3 ? argv[1] : "";
-    if (argc != 2 && option != "--iges" && option != "--brep") {
-        std::cerr << "Usage: formatlas-step-mesh FILE.step | --iges FILE.iges | --brep FILE.brep\n";
+    int arg = 1;
+    const bool measure = arg < argc && std::string_view(argv[arg]) == "--measure";
+    if (measure) ++arg;
+    const std::string_view option = argc - arg == 2 ? argv[arg++] : "";
+    if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep") ||
+        (measure && !std::filesystem::path(argv[arg]).is_absolute())) {
+        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep] FILE\n"
+                  << "       formatlas-step-mesh --measure [--iges|--brep] ABSOLUTE_FILE\n";
         return 2;
     }
     try {
         std::cout.imbue(std::locale::classic());
-        const char* path = argv[argc - 1];
+        const char* path = argv[arg];
+        TopoDS_Shape shape;
         if (option == "--iges") {
-            mesh_shape(read_exchange<IGESControl_Reader>(path, "Open Cascade could not read IGES geometry."), "mm");
+            shape = read_exchange<IGESControl_Reader>(path, "Open Cascade could not read IGES geometry.");
         } else if (option == "--brep") {
-            mesh_shape(read_brep(path), "source");
+            shape = read_brep(path);
         } else {
-            mesh_shape(read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry."), "mm");
+            shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.");
         }
+        const auto frame = model_frame(shape);
+        if (measure) measure_shape(shape, frame);
+        else mesh_shape(shape, frame, option == "--brep" ? "source" : "mm");
         return 0;
     } catch (const Standard_Failure& error) {
         std::cerr << "Open Cascade: " << error.GetMessageString() << '\n';

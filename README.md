@@ -39,10 +39,15 @@ angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
 
-Use **Measure** in STEP, IGES or BREP to click two points on the
-displayed surface. This gives an approximate 3D distance on the mesh,
-not an exact CAD dimension. STEP and IGES distances are in millimeters;
-BREP distances are in source units. Measurements are temporary.
+Use **Measure** in STEP, IGES or BREP for **Edge length**, minimum
+**Face distance**, **Diameter / radius**, or **Overall size** along
+the model's X, Y and Z axes. For face distances, select two faces;
+you can rotate the model between selections. For round features,
+click the cylindrical wall or just inside a circular rim.
+The measurements use the original CAD surfaces and curves, not the
+display mesh. Open Cascade calculates within model tolerances.
+STEP and IGES results are in millimeters; BREP results are in source
+units. Measurements are temporary and unavailable on mesh-only files.
 
 If a STEP, IGES, or BREP mesh exceeds the display budget (3 million triangles
 or 4.5 million vertices), Formatlas tries a coarser mesh and labels it

@@ -58,6 +58,10 @@ impl CadView {
             inverse * Vec3::new(0.0, 0.0, -4.0),
         )
     }
+
+    pub fn snap_distance(self, points: f32) -> f32 {
+        (points / self.points_per_unit).min(0.25)
+    }
 }
 
 const VERTEX_SHADER: &str = "

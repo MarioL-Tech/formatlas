@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use eframe::{
-    egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Vec2, vec2},
+    egui::{self, CursorIcon, Rect, Sense, Vec2, vec2},
     glow,
 };
 use glam::{Mat3, Quat, Vec3};
@@ -9,8 +9,8 @@ use glam::{Mat3, Quat, Vec3};
 use crate::{
     cad_renderer::{CadMesh, CadRenderer, CadView},
     controls::Controls,
+    dimensions::Dimensions,
     orientation_cube::{self, CubeAction, OrientationCube},
-    step::Geometry,
 };
 
 pub struct Model {
@@ -21,95 +21,7 @@ pub struct Model {
     offset: Vec2,
     zoom: f32,
     viewport_size: Vec2,
-    measurement: Option<Measurement>,
-}
-
-#[derive(Clone, Copy)]
-enum Measurement {
-    Start,
-    End(Vec3),
-    Complete(Vec3, Vec3),
-}
-
-impl Measurement {
-    fn pick(self, point: Vec3) -> Self {
-        match self {
-            Self::Start | Self::Complete(..) => Self::End(point),
-            Self::End(first) => Self::Complete(first, point),
-        }
-    }
-
-    fn paint(self, painter: &egui::Painter, view: CadView) {
-        let marker = |point: Pos2| {
-            painter.circle(point, 5.0, Color32::GOLD, Stroke::new(1.0, Color32::BLACK));
-        };
-        match self {
-            Self::Start => {}
-            Self::End(first) => marker(view.project(first)),
-            Self::Complete(first, second) => {
-                let points = [view.project(first), view.project(second)];
-                painter.line_segment(points, Stroke::new(3.0, Color32::BLACK));
-                painter.line_segment(points, Stroke::new(1.5, Color32::GOLD));
-                for point in points {
-                    marker(point);
-                }
-            }
-        }
-    }
-
-    fn status(self, geometry: &Geometry) -> String {
-        match self {
-            Self::Start => "Click the first point on the surface".into(),
-            Self::End(_) => "Click the second point on the surface".into(),
-            Self::Complete(first, second) => {
-                let distance =
-                    first.as_dvec3().distance(second.as_dvec3()) * geometry.units_per_normalized;
-                let value = if distance == 0.0 || (0.001..10_000.0).contains(&distance) {
-                    format!("{distance:.3}")
-                } else {
-                    format!("{distance:.3e}")
-                };
-                format!(
-                    "≈ {value} {} · Click to start again",
-                    geometry.length_unit.label()
-                )
-            }
-        }
-    }
-}
-
-fn surface_point(geometry: &Geometry, view: CadView, cursor: Pos2) -> Option<Vec3> {
-    let (origin, ray) = view.pick_ray(cursor);
-    let position = |index: u32| Vec3::from_slice(&geometry.vertices[index as usize][..3]);
-    let mut closest = 1.0;
-    let mut hit = None;
-    // Two-sided Möller–Trumbore intersections over the displayed triangles.
-    for triangle in geometry.indices.chunks_exact(3) {
-        let [a, b, c] = [triangle[0], triangle[1], triangle[2]].map(position);
-        let ab = b - a;
-        let ac = c - a;
-        let p = ray.cross(ac);
-        let determinant = ab.dot(p);
-        if determinant == 0.0 {
-            continue;
-        }
-        let from_a = origin - a;
-        let u = from_a.dot(p) / determinant;
-        if !(0.0..=1.0).contains(&u) {
-            continue;
-        }
-        let q = from_a.cross(ab);
-        let v = ray.dot(q) / determinant;
-        if v < 0.0 || u + v > 1.0 {
-            continue;
-        }
-        let t = ac.dot(q) / determinant;
-        if (0.0..closest).contains(&t) {
-            closest = t;
-            hit = Some(a + ab * u + ac * v);
-        }
-    }
-    hit
+    dimensions: Box<Dimensions>,
 }
 
 const ISO: Vec3 = Vec3::new(1.0, -1.0, 1.0);
@@ -149,7 +61,7 @@ impl Model {
             offset: Vec2::ZERO,
             zoom: 1.0,
             viewport_size: Vec2::ZERO,
-            measurement: None,
+            dimensions: Box::default(),
         }
     }
 
@@ -202,17 +114,10 @@ impl Model {
             self.zoom = 1.0;
         }
         ui.weak(self.description);
-        if let CadMesh::Step(geometry) = &*self.mesh {
-            if ui
-                .selectable_label(self.measurement.is_some(), "Measure")
-                .on_hover_text("Pick two points on the displayed mesh for an approximate distance.")
-                .clicked()
-            {
-                self.measurement = self.measurement.is_none().then_some(Measurement::Start);
-            }
-            if let Some(measurement) = self.measurement {
-                ui.label(measurement.status(geometry));
-            }
+        if let CadMesh::Step(geometry) = &*self.mesh
+            && let Some(source) = &geometry.measure_source
+        {
+            self.dimensions.toolbar(ui, source, geometry.length_unit);
         }
     }
 
@@ -257,7 +162,7 @@ impl Model {
         cube: &OrientationCube,
         controls: Controls,
     ) {
-        let sense = if self.measurement.is_some() {
+        let sense = if self.dimensions.picking() {
             Sense::click_and_drag()
         } else {
             Sense::drag()
@@ -293,24 +198,23 @@ impl Model {
         let view = CadView::new(rect, self.rotation, self.offset, self.zoom);
         let overlays_visible = rect.contains_rect(overlay);
         CadRenderer::draw(renderer, &painter, &self.mesh, view);
-        if let (Some(measurement), CadMesh::Step(geometry)) = (&mut self.measurement, &*self.mesh) {
+        if self.dimensions.picking()
+            && let CadMesh::Step(geometry) = &*self.mesh
+            && let Some(source) = &geometry.measure_source
+        {
             let can_pick =
                 |point| rect.is_positive() && (!overlays_visible || !overlay.contains(point));
             if pointer.hover_pos().is_some_and(can_pick) {
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
             }
             if pointer.clicked_by(egui::PointerButton::Primary)
-                && let Some(cursor) = pointer
-                    .interact_pointer_pos()
-                    .filter(|&point| can_pick(point))
-                && let Some(point) = surface_point(geometry, view, cursor)
+                && let Some(cursor) = pointer.interact_pointer_pos().filter(|&p| can_pick(p))
             {
-                *measurement = measurement.pick(point);
-                // The toolbar has already been laid out this frame.
-                ui.ctx().request_repaint();
+                self.dimensions
+                    .pick(ui, source, geometry.length_unit, view, cursor);
             }
-            measurement.paint(&painter, view);
         }
+        self.dimensions.paint(&painter, view);
         if overlays_visible {
             let mut view_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -336,67 +240,6 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::LengthUnit;
-    use egui::pos2;
-
-    fn geometry(triangles: &[[Vec3; 3]]) -> Geometry {
-        let vertices: Vec<_> = triangles
-            .iter()
-            .flatten()
-            .map(|&Vec3 { x, y, z }| [x, y, z, 0.0, 0.0, 1.0])
-            .collect();
-        Geometry {
-            indices: (0..vertices.len() as u32).collect(),
-            vertices,
-            coarse: false,
-            units_per_normalized: 25.0,
-            length_unit: LengthUnit::Millimeters,
-        }
-    }
-
-    #[test]
-    fn picks_nearest_visible_triangle_through_a_rotated_panned_zoomed_view() {
-        let rotation = camera(ISO);
-        let triangle = |depth| {
-            [(-0.5, -0.4), (0.6, -0.4), (-0.5, 0.7)]
-                .map(|(x, y)| rotation.conjugate() * Vec3::new(x, y, depth))
-        };
-        let [a, b, c] = triangle(0.6);
-        let geometry = geometry(&[triangle(-0.6), [a, c, b], triangle(2.2), [a; 3]]);
-        let rect = Rect::from_min_size(pos2(20.0, 40.0), vec2(400.0, 200.0));
-        let view = CadView::new(rect, rotation, vec2(30.0, -20.0), 1.5);
-        let cursor = pos2(230.2, 133.2); // view-space (-0.15, -0.1)
-        let expected = rotation.conjugate() * Vec3::new(-0.15, -0.1, 0.6);
-        let hit = surface_point(&geometry, view, cursor).unwrap();
-        assert!(hit.abs_diff_eq(expected, 1e-5));
-        assert!(view.project(hit).distance(cursor) < 1e-4);
-        // Inside the projected triangle bounds but outside the triangle itself.
-        assert!(surface_point(&geometry, view, pos2(316.0, 40.0)).is_none());
-    }
-
-    #[test]
-    fn two_surface_picks_report_scaled_three_dimensional_distance() {
-        let first = Vec3::new(0.0, 0.0, -0.3);
-        let second = Vec3::new(0.3, 0.0, 0.1);
-        let triangle = |point| {
-            [
-                Vec3::new(-0.1, -0.1, 0.0),
-                Vec3::new(0.1, -0.1, 0.0),
-                Vec3::Y * 0.1,
-            ]
-            .map(|offset| point + offset)
-        };
-        let geometry = geometry(&[triangle(first), triangle(second)]);
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 200.0));
-        let view = CadView::new(rect, Quat::IDENTITY, Vec2::ZERO, 1.0);
-        let pick = |point| surface_point(&geometry, view, view.project(point)).unwrap();
-        let measure = Measurement::Start.pick(pick(first)).pick(pick(second));
-        assert!(measure.status(&geometry).starts_with("≈ 12.500 mm"));
-        assert!(
-            matches!(measure.pick(pick(second)), Measurement::End(point) if point.abs_diff_eq(second, 1e-5))
-        );
-    }
-
     #[test]
     fn standard_views_face_the_camera() {
         for (_, dir) in orientation_cube::views() {
