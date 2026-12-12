@@ -16,7 +16,7 @@ TopoDS_Shape preview_fixture() {
     BRep_Builder builder;
     TopoDS_Compound assembly;
     builder.MakeCompound(assembly);
-    for (int i = 0; i < 3500; ++i) {
+    for (int i = 0; i < 14000; ++i) {
         gp_Trsf transform;
         transform.SetTranslation(gp_Vec(1.4 * (i % 80), 1.4 * (i / 80), 0.0));
         builder.Add(assembly, cylinder.Moved(TopLoc_Location(transform)));

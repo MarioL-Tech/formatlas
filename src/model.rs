@@ -4,14 +4,13 @@ use eframe::egui::{self, Rect, Sense, Vec2, vec2};
 use glam::{Mat3, Quat, Vec3};
 
 use crate::{
-    cad_renderer::CadRenderer,
+    cad_renderer::{CadMesh, CadRenderer},
     controls::Controls,
-    loaders::Mesh,
     orientation_cube::{self, CubeAction, OrientationCube},
 };
 
 pub struct Model {
-    mesh: Arc<Mesh>,
+    mesh: Arc<CadMesh>,
     description: &'static str,
     rotation: Quat,
     turn: Option<ViewTurn>,
@@ -47,7 +46,7 @@ fn camera(eye: Vec3) -> Quat {
 }
 
 impl Model {
-    pub fn new(mesh: Mesh, description: &'static str) -> Self {
+    pub fn new(mesh: CadMesh, description: &'static str) -> Self {
         Self {
             mesh: Arc::new(mesh),
             description,
@@ -177,7 +176,7 @@ mod tests {
 
     #[test]
     fn view_turn_passes_through_an_intermediate_rotation() {
-        let mut model = Model::new(Vec::new(), "Test");
+        let mut model = Model::new(CadMesh::Triangles(Vec::new()), "Test");
         let start = model.rotation;
         model.turn_to(Vec3::Z, 1.0);
         model.advance_turn(1.0);

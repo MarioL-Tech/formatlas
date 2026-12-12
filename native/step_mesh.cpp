@@ -1,4 +1,5 @@
 #include <BRepBndLib.hxx>
+#include <BRepLib_ToolTriangulatedShape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepTools.hxx>
@@ -9,7 +10,6 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -20,7 +20,8 @@
 #include <string>
 
 namespace {
-constexpr std::size_t triangle_limit = 300'000;
+constexpr std::size_t triangle_limit = 2'000'000;
+constexpr std::size_t vertex_limit = 3'000'000;
 
 template<class Visit>
 void for_each_face_mesh(const TopoDS_Shape& shape, Visit visit) {
@@ -31,44 +32,70 @@ void for_each_face_mesh(const TopoDS_Shape& shape, Visit visit) {
         if (triangulation.IsNull() || triangulation->NbTriangles() == 0) {
             throw std::runtime_error("A STEP face could not be triangulated.");
         }
-        visit(face, *triangulation, location.Transformation());
+        visit(face, triangulation, location.Transformation());
     }
 }
 
-std::size_t triangle_count(const TopoDS_Shape& shape) {
-    std::size_t count = 0;
+struct MeshSize { std::size_t triangles = 0, vertices = 0; };
+
+MeshSize mesh_size(const TopoDS_Shape& shape) {
+    MeshSize size;
     for_each_face_mesh(shape, [&](const auto&, const auto& mesh, const auto&) {
-        count += mesh.NbTriangles();
+        size.triangles += mesh->NbTriangles();
+        size.vertices += mesh->NbNodes();
     });
-    if (count == 0) throw std::runtime_error("No surfaces were found in this STEP file.");
-    return count;
+    if (size.triangles == 0) throw std::runtime_error("No surfaces were found in this STEP file.");
+    return size;
 }
 
-void write_binary_mesh(const TopoDS_Shape& shape, std::size_t count, bool preview,
-                       const gp_Pnt& center, double scale) {
+void write_u32(std::uint32_t value) {
+    const unsigned char bytes[] = {
+        static_cast<unsigned char>(value), static_cast<unsigned char>(value >> 8),
+        static_cast<unsigned char>(value >> 16), static_cast<unsigned char>(value >> 24),
+    };
+    std::cout.write(reinterpret_cast<const char*>(bytes), sizeof bytes);
+}
+
+void write_xyz(const gp_XYZ& xyz) {
     static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-    std::cout << "formatlas-mesh-v2\n" << count << (preview ? " preview\n" : " detail\n");
+    for (const double coordinate : {xyz.X(), xyz.Y(), xyz.Z()}) {
+        const auto value = static_cast<float>(coordinate);
+        std::uint32_t bits;
+        std::memcpy(&bits, &value, sizeof bits);
+        write_u32(bits);
+    }
+}
+
+void write_binary_mesh(const TopoDS_Shape& shape, MeshSize size, bool preview,
+                       const gp_Pnt& center, double scale) {
+    // Keep vertices shared within each CAD face, but not across sharp edges.
+    std::cout << "formatlas-mesh-v3\n" << size.triangles << ' ' << size.vertices
+              << (preview ? " preview\n" : " detail\n");
     for_each_face_mesh(shape, [&](const auto& face, const auto& mesh, const auto& transform) {
-        for (int i = 1; i <= mesh.NbTriangles(); ++i) {
-            int a, b, c;
-            mesh.Triangle(i).Get(a, b, c);
-            if (face.Orientation() == TopAbs_REVERSED) std::swap(b, c);
-            std::array<unsigned char, 36> bytes;
-            auto out = bytes.begin();
-            for (const int node : {a, b, c}) {
-                const auto point = mesh.Node(node).Transformed(transform);
-                const auto xyz = (point.XYZ() - center.XYZ()) * scale;
-                for (const double coordinate : {xyz.X(), xyz.Y(), xyz.Z()}) {
-                    const auto value = static_cast<float>(coordinate);
-                    std::uint32_t bits;
-                    std::memcpy(&bits, &value, sizeof bits);
-                    for (int shift = 0; shift < 32; shift += 8) {
-                        *out++ = static_cast<unsigned char>(bits >> shift);
-                    }
-                }
-            }
-            std::cout.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        const auto forward = TopoDS::Face(face.Located(TopLoc_Location()).Oriented(TopAbs_FORWARD));
+        if (mesh->HasUVNodes() && !BRep_Tool::Surface(forward).IsNull()) {
+            BRepLib_ToolTriangulatedShape::ComputeNormals(forward, mesh);
+        } else if (!mesh->HasNormals()) {
+            mesh->ComputeNormals();
         }
+        for (int i = 1; i <= mesh->NbNodes(); ++i) {
+            const auto point = mesh->Node(i).Transformed(transform);
+            auto normal = mesh->Normal(i).Transformed(transform);
+            if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+            write_xyz((point.XYZ() - center.XYZ()) * scale);
+            write_xyz(normal.XYZ());
+        }
+    });
+    std::uint32_t base = 0;
+    for_each_face_mesh(shape, [&](const auto& face, const auto& mesh, const auto& transform) {
+        for (int i = 1; i <= mesh->NbTriangles(); ++i) {
+            int a, b, c;
+            mesh->Triangle(i).Get(a, b, c);
+            if (face.Orientation() == TopAbs_REVERSED) std::swap(b, c);
+            if (transform.IsNegative()) std::swap(b, c);
+            for (const int node : {a, b, c}) write_u32(base + node - 1);
+        }
+        base += mesh->NbNodes();
     });
 }
 
@@ -97,16 +124,15 @@ void mesh_step(const char* path) {
             // remeshing, keeping triangulations on faces without exact geometry.
             BRepTools::Clean(shape);
         }
-        BRepMesh_IncrementalMesh mesher(shape, diagonal * (preview ? 0.005 : 0.001),
-                                        false, preview ? 0.75 : 0.35, true);
-        const auto count = triangle_count(shape);
-        if (count <= triangle_limit) {
-            write_binary_mesh(shape, count, preview, center, 2.0 / diagonal);
+        BRepMesh_IncrementalMesh mesher(shape, diagonal * (preview ? 0.001 : 0.0004),
+                                        false, preview ? 0.35 : 0.20, true);
+        const auto size = mesh_size(shape);
+        if (size.triangles <= triangle_limit && size.vertices <= vertex_limit) {
+            write_binary_mesh(shape, size, preview, center, 2.0 / diagonal);
             return;
         }
     }
-    throw std::runtime_error("This STEP model exceeds the viewer's "
-        + std::to_string(triangle_limit) + "-triangle limit even at preview detail.");
+    throw std::runtime_error("This STEP model exceeds the viewer's mesh budget even at preview detail.");
 }
 }
 

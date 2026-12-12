@@ -6,7 +6,6 @@ use image::ImageDecoder as _;
 
 pub type LoadResult<T> = Result<T, String>;
 pub type Mesh = Vec<[Vec3; 3]>;
-const STEP_TRIANGLE_LIMIT: usize = 300_000;
 const PICTURE_SIDE: u32 = 2400;
 
 pub fn read_bounded(path: &Path, limit: u64) -> LoadResult<Vec<u8>> {
@@ -49,7 +48,7 @@ impl<T: Send + 'static> Job<T> {
     }
 }
 
-fn run(program: &str, options: &[&str], path: &Path) -> LoadResult<Vec<u8>> {
+pub fn run(program: &str, options: &[&str], path: &Path) -> LoadResult<Vec<u8>> {
     let output = Command::new(program)
         .env("LC_ALL", "C")
         .args(options)
@@ -106,10 +105,6 @@ pub fn pdf_page(path: &Path, page: usize) -> LoadResult<egui::ColorImage> {
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
     ))
-}
-
-pub fn step_mesh(path: &Path) -> LoadResult<(Mesh, &'static str)> {
-    parse_step_mesh(&run("formatlas-step-mesh", &[], path)?)
 }
 
 pub fn image(path: &Path) -> LoadResult<(egui::ColorImage, String)> {
@@ -192,116 +187,9 @@ fn render_svg(bytes: &[u8]) -> LoadResult<egui::ColorImage> {
     ))
 }
 
-fn parse_step_mesh(bytes: &[u8]) -> LoadResult<(Mesh, &'static str)> {
-    const MAGIC: &[u8] = b"formatlas-mesh-v2\n";
-    const TRIANGLE_BYTES: usize = 9 * size_of::<f32>();
-    // OCCT may write diagnostics before the header. The payload after it is
-    // raw little-endian float32 positions, not text.
-    let start = bytes
-        .windows(MAGIC.len())
-        .position(|window| window == MAGIC)
-        .ok_or("No compatible STEP mesh received. Rebuild the Formatlas STEP helper.")?;
-    let mut parts = bytes[start + MAGIC.len()..].splitn(2, |&byte| byte == b'\n');
-    let (count, quality) = parts
-        .next()
-        .and_then(|line| str::from_utf8(line).ok())
-        .and_then(|line| line.split_once(' '))
-        .ok_or("Invalid STEP mesh header.")?;
-    let count = count
-        .parse::<usize>()
-        .ok()
-        .filter(|&count| count > 0)
-        .ok_or("Invalid mesh size.")?;
-    if count > STEP_TRIANGLE_LIMIT {
-        return Err(format!(
-            "This STEP model exceeds the viewer's {STEP_TRIANGLE_LIMIT}-triangle limit."
-        ));
-    }
-    let description = match quality {
-        "detail" => "STEP surfaces",
-        "preview" => "STEP · Coarse preview",
-        _ => return Err("Invalid STEP mesh quality.".into()),
-    };
-    let payload = parts
-        .next()
-        .filter(|data| data.len() == count * TRIANGLE_BYTES)
-        .ok_or("Unexpected STEP mesh data length.")?;
-    let mesh = payload
-        .chunks_exact(TRIANGLE_BYTES)
-        .map(|bytes| {
-            let coordinate = |index: usize| {
-                let start = index * size_of::<f32>();
-                f32::from_le_bytes(bytes[start..][..4].try_into().unwrap())
-            };
-            let points = std::array::from_fn(|i| {
-                Vec3::new(
-                    coordinate(3 * i),
-                    coordinate(3 * i + 1),
-                    coordinate(3 * i + 2),
-                )
-            });
-            if points.iter().any(|point| !point.is_finite()) {
-                return Err("Invalid mesh coordinate.");
-            }
-            Ok(points)
-        })
-        .collect::<Result<Mesh, _>>()?;
-    Ok((mesh, description))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn step_mesh_parser_checks_size_and_coordinates() {
-        let mut bytes = b"OCCT diagnostic\nformatlas-mesh-v2\n1 preview\n".to_vec();
-        let payload = bytes.len();
-        for coordinate in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
-            bytes.extend_from_slice(&coordinate.to_le_bytes());
-        }
-        let (mesh, description) = parse_step_mesh(&bytes).unwrap();
-        assert_eq!(mesh, vec![[Vec3::ZERO, Vec3::X, Vec3::Y]]);
-        assert_eq!(description, "STEP · Coarse preview");
-        assert!(parse_step_mesh(&bytes[..bytes.len() - 1]).is_err());
-        bytes.push(0);
-        assert!(parse_step_mesh(&bytes).is_err());
-        bytes.pop();
-        bytes[payload..][..4].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert!(parse_step_mesh(&bytes).is_err());
-    }
-
-    #[test]
-    fn step_mesh_parser_accepts_the_limit_and_rejects_larger_meshes() {
-        let mut mesh = format!("formatlas-mesh-v2\n{STEP_TRIANGLE_LIMIT} detail\n").into_bytes();
-        mesh.resize(mesh.len() + 36 * STEP_TRIANGLE_LIMIT, 0);
-        assert_eq!(parse_step_mesh(&mesh).unwrap().0.len(), STEP_TRIANGLE_LIMIT);
-
-        let oversized = format!("formatlas-mesh-v2\n{} preview\n", STEP_TRIANGLE_LIMIT + 1);
-        assert_eq!(
-            parse_step_mesh(oversized.as_bytes()).unwrap_err(),
-            format!("This STEP model exceeds the viewer's {STEP_TRIANGLE_LIMIT}-triangle limit.")
-        );
-    }
-
-    #[test]
-    #[ignore = "requires the native STEP helper on PATH"]
-    fn opens_real_step_with_the_native_helper() {
-        let path = std::fs::canonicalize("tests/fixtures/box.step").unwrap();
-        let (mesh, description) = step_mesh(&path).unwrap();
-        assert_eq!(description, "STEP surfaces");
-        assert_eq!(mesh.len(), 12);
-        let (min, max) = mesh.iter().flatten().fold(
-            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-            |(min, max), &v| (min.min(v), max.max(v)),
-        );
-        assert!((min + max).abs_diff_eq(Vec3::ZERO, 1e-5));
-        assert!(
-            (max - min)
-                .normalize()
-                .abs_diff_eq(Vec3::new(20.0, 10.0, 6.0).normalize(), 1e-5)
-        );
-    }
 
     #[test]
     fn decodes_raster_formats_with_correct_dimensions() {

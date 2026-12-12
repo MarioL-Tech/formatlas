@@ -15,7 +15,7 @@ The prototype changes tools with the active file:
 
 | Supported formats | What you can do | Access |
 | --- | --- | --- |
-| STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows triangulated surfaces, not an assembly tree, with a limit of 300,000 triangles; OBJ shows geometry without materials. | Read-only |
+| STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows finely tessellated surfaces with smooth curved shading, not an assembly tree; OBJ shows geometry without materials. | Read-only |
 | DXF | Pan and zoom model space, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
 | PDF | Navigate pages, use **Ctrl+wheel** to zoom, or export the current page as PNG. | Read-only |
 | Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Use the centered play/pause and 10-second skip controls, seek on the timeline, or adjust volume on the right. Switching tabs pauses playback. Codec support depends on the GStreamer plugins installed. | Read-only |
@@ -31,10 +31,17 @@ drag to pan, **Shift+middle drag** to orbit, and the wheel to zoom.
 You can always left-drag the orientation cube to orbit, regardless of the
 preset.
 
-If a STEP mesh exceeds 300,000 triangles, Formatlas tries a coarser mesh
-and labels it **Coarse preview**. This changes only the preview: it does
-not remove components or modify the STEP file. Models that still exceed
-the limit at preview detail cannot be displayed.
+If a STEP mesh exceeds the display budget (2 million triangles or 3 million
+vertices), Formatlas tries a coarser mesh and labels it **Coarse preview**.
+It doesn't drop components to fit the budget or modify the STEP file.
+Models still over budget at preview detail cannot be displayed.
+
+The first opening of a complex STEP file can take time while Open Cascade
+translates and repairs its geometry. Formatlas keeps one local mesh cache
+file for faster reopening of the same unchanged STEP file. It replaces that
+cache on the next successful import and doesn't copy the source. Delete
+`formatlas/step-v3.cache` under `$XDG_CACHE_HOME` (default: `~/.cache`)
+to remove the cached geometry.
 
 Viewing and exporting never modify the source. Editable files get **Save**
 and **Save As**, and Formatlas warns before discarding unsaved changes.
