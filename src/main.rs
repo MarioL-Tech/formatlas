@@ -13,6 +13,7 @@ mod pdf;
 mod picture;
 mod spacemouse;
 mod step;
+mod tab_groups;
 mod workspace_style;
 
 use std::{
@@ -95,6 +96,7 @@ enum View {
 struct Tab {
     path: PathBuf,
     view: View,
+    group: Option<String>,
 }
 
 impl Tab {
@@ -175,6 +177,7 @@ struct Formatlas {
     open_dialog: Option<Job<Vec<PathBuf>>>,
     tabs: Vec<Tab>,
     active: usize,
+    group_dialog: Option<tab_groups::GroupDialog>,
     notice: Option<String>,
     cad_renderer: Result<Arc<Mutex<CadRenderer>>, String>,
     cube: OrientationCube,
@@ -239,6 +242,7 @@ impl Formatlas {
             open_dialog: None,
             tabs: Vec::new(),
             active: 0,
+            group_dialog: None,
             notice: None,
             cad_renderer: cc
                 .gl
@@ -316,15 +320,26 @@ impl Formatlas {
             }
         }));
         self.active = self.tabs.len();
-        self.tabs.push(Tab { path, view });
+        self.tabs.push(Tab {
+            path,
+            view,
+            group: None,
+        });
     }
 
     fn close(&mut self, index: usize) {
+        let next_active = if index == self.active {
+            let order = self.tab_order();
+            let position = order.iter().position(|&i| i == index).unwrap();
+            order
+                .get(position + 1)
+                .or_else(|| order.get(position.checked_sub(1)?))
+                .copied()
+        } else {
+            Some(self.active)
+        };
         self.tabs.remove(index);
-        if index < self.active {
-            self.active -= 1;
-        }
-        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        self.active = next_active.map_or(0, |next| next - usize::from(next > index));
     }
 
     fn request_close_tab(&mut self, index: usize) {
@@ -553,6 +568,7 @@ impl eframe::App for Formatlas {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.settings_open = false;
+            self.group_dialog = None;
             self.close_request = Some(CloseRequest::Window);
         }
         self.poll(ctx);
@@ -564,15 +580,13 @@ impl eframe::App for Formatlas {
         }
         let shortcuts_allowed = self.close_request.is_none()
             && !self.settings_open
+            && self.group_dialog.is_none()
             && self.open_dialog.is_none()
             && ctx.memory(|memory| memory.top_modal_layer().is_none());
         if shortcuts_allowed && !self.tabs.is_empty() {
-            for (key, direction) in [
-                (egui::Key::PageDown, 1),
-                (egui::Key::PageUp, self.tabs.len() - 1),
-            ] {
+            for (key, forward) in [(egui::Key::PageDown, true), (egui::Key::PageUp, false)] {
                 if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, key)) {
-                    self.active = (self.active + direction) % self.tabs.len();
+                    self.step_tab(forward);
                 }
             }
         }
@@ -625,58 +639,8 @@ impl eframe::App for Formatlas {
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            let mut closed = None;
             if !self.tabs.is_empty() {
-                egui::ScrollArea::horizontal()
-                    .id_salt("tabs")
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for (index, tab) in self.tabs.iter().enumerate() {
-                                let active = index == self.active;
-                                let fill = if active {
-                                    ui.visuals().selection.bg_fill
-                                } else {
-                                    ui.visuals().faint_bg_color
-                                };
-                                let border = if active {
-                                    ui.visuals().hyperlink_color.gamma_multiply(0.65)
-                                } else {
-                                    ui.visuals().widgets.noninteractive.bg_stroke.color
-                                };
-                                egui::Frame::new()
-                                    .fill(fill)
-                                    .stroke(egui::Stroke::new(1.0, border))
-                                    .corner_radius(7)
-                                    .inner_margin(egui::Margin::symmetric(4, 2))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            workspace_style::tab_dot(ui, &tab.path);
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(tab.label())
-                                                        .frame(false)
-                                                        .selected(active),
-                                                )
-                                                .on_hover_text(tab.path.display().to_string())
-                                                .clicked()
-                                            {
-                                                self.active = index;
-                                            }
-                                            if ui
-                                                .add(egui::Button::new("×").frame(false).small())
-                                                .on_hover_text("Close tab")
-                                                .clicked()
-                                            {
-                                                closed = Some(index);
-                                            }
-                                        })
-                                    });
-                            }
-                        });
-                    });
-                if let Some(index) = closed {
-                    self.request_close_tab(index);
-                }
+                self.show_tabs(ui);
                 ui.separator();
             }
             if let Some(notice) = &self.notice {
@@ -694,6 +658,7 @@ impl eframe::App for Formatlas {
                     && self.cad_renderer.is_ok()
                     && !self.settings_open
                     && self.close_request.is_none()
+                    && self.group_dialog.is_none()
                     && self.open_dialog.is_none()
                     && ctx.input(|input| input.focused)
                     && ctx.memory(|memory| memory.top_modal_layer().is_none())
@@ -767,6 +732,7 @@ impl eframe::App for Formatlas {
                 }
             });
         });
+        self.show_group_dialog(ctx);
         self.show_settings(ctx);
         self.ask_to_discard(ctx);
     }
