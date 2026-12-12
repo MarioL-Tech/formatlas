@@ -3,7 +3,7 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
-use eframe::egui::{self, Color32, Stroke};
+use eframe::egui::{self, Color32, FontId, Pos2, Rect, Shape, Stroke, vec2};
 use glam::{DVec3, Vec3};
 
 use crate::{
@@ -57,8 +57,23 @@ impl std::fmt::Display for Ray {
 
 struct Reading {
     text: String,
-    markers: Vec<Vec3>,
-    first_face: bool,
+    label: Option<String>,
+    marks: Marks,
+}
+
+enum Marks {
+    FirstFace(Vec3),
+    Edge {
+        at: Vec3,
+        path: Vec<Vec3>,
+    },
+    Radius {
+        center: Vec3,
+        at: Vec3,
+        rim: Vec<Vec3>,
+    },
+    Between([Vec3; 2]),
+    Bounds([Vec3; 2]),
 }
 
 fn number(value: f64) -> String {
@@ -72,74 +87,134 @@ fn number(value: f64) -> String {
     }
 }
 
+const INVALID: &str = "Invalid dimension response from Open Cascade.";
+
+struct Fields<'a>(std::str::SplitAsciiWhitespace<'a>);
+
+impl Fields<'_> {
+    fn number(&mut self) -> LoadResult<f64> {
+        self.0
+            .next()
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| INVALID.into())
+    }
+
+    fn length(&mut self) -> LoadResult<f64> {
+        let value = self.number()?;
+        if value < 0.0 {
+            return Err(INVALID.into());
+        }
+        Ok(value)
+    }
+
+    fn point(&mut self) -> LoadResult<Vec3> {
+        let p = DVec3::new(self.number()?, self.number()?, self.number()?).as_vec3();
+        if !p.is_finite() {
+            return Err(INVALID.into());
+        }
+        Ok(p)
+    }
+
+    fn path(&mut self) -> LoadResult<Vec<Vec3>> {
+        let count = self
+            .0
+            .next()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|count| (2..=49).contains(count))
+            .ok_or(INVALID)?;
+        (0..count).map(|_| self.point()).collect()
+    }
+}
+
 fn parse(tool: Tool, line: &str, unit: LengthUnit) -> LoadResult<Reading> {
-    let bad = "Invalid dimension response from Open Cascade.";
     let label = unit.label();
-    let mut fields = line
-        .strip_prefix("ok ")
-        .ok_or(bad)?
-        .split_ascii_whitespace();
+    let mut fields = Fields(
+        line.strip_prefix("ok ")
+            .ok_or(INVALID)?
+            .split_ascii_whitespace(),
+    );
     let tool = if tool == Tool::Auto {
-        match fields.next() {
+        match fields.0.next() {
             Some("edge") => Tool::Edge,
             Some("round") => Tool::Round,
             Some("face") => Tool::Auto,
-            _ => return Err(bad.into()),
+            _ => return Err(INVALID.into()),
         }
     } else {
         tool
     };
-    let first_face = tool == Tool::Auto;
-    let mut next = || {
-        fields
-            .next()
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|x| x.is_finite())
-            .ok_or(bad)
-    };
-    let mut nonnegative = || next().and_then(|x| if x < 0.0 { Err(bad) } else { Ok(x) });
-    let text = if first_face {
-        Tool::Faces.prompt(true).into()
-    } else {
-        let x = nonnegative()?;
-        match tool {
-            Tool::Edge => format!("Length: {} {label}", number(x)),
-            Tool::Faces => format!("Minimum distance: {} {label}", number(x)),
-            Tool::Round if (x * 2.0).is_finite() => format!(
+    let (text, label, marks) = match tool {
+        Tool::Auto => (
+            Tool::Faces.prompt(true).into(),
+            None,
+            Marks::FirstFace(fields.point()?),
+        ),
+        Tool::Edge => {
+            let size = format!("{} {label}", number(fields.length()?));
+            let at = fields.point()?;
+            (
+                format!("Length: {size}"),
+                Some(size),
+                Marks::Edge {
+                    at,
+                    path: fields.path()?,
+                },
+            )
+        }
+        Tool::Faces => {
+            let size = format!("{} {label}", number(fields.length()?));
+            (
+                format!("Minimum distance: {size}"),
+                Some(size),
+                Marks::Between([fields.point()?, fields.point()?]),
+            )
+        }
+        Tool::Round => {
+            let radius = fields.length()?;
+            if !(radius * 2.0).is_finite() {
+                return Err(INVALID.into());
+            }
+            let text = format!(
                 "Diameter: {} {label} · Radius: {} {label}",
-                number(x * 2.0),
-                number(x)
-            ),
-            Tool::Round => return Err(bad.into()),
-            Tool::Bounds => format!(
-                "X {} × Y {} × Z {} {label}",
-                number(x),
-                number(nonnegative()?),
-                number(nonnegative()?)
-            ),
-            Tool::Auto => unreachable!(),
+                number(radius * 2.0),
+                number(radius)
+            );
+            let size = format!("R {} {label}", number(radius));
+            let center = fields.point()?;
+            let at = fields.point()?;
+            (
+                text,
+                Some(size),
+                Marks::Radius {
+                    center,
+                    at,
+                    rim: fields.path()?,
+                },
+            )
+        }
+        Tool::Bounds => {
+            let [x, y, z] = [
+                number(fields.length()?),
+                number(fields.length()?),
+                number(fields.length()?),
+            ];
+            let min = fields.point()?;
+            let max = fields.point()?;
+            if !min.cmple(max).all() {
+                return Err(INVALID.into());
+            }
+            (
+                format!("X {x} × Y {y} × Z {z} {label}"),
+                Some(format!("{x} × {y} × {z} {label}")),
+                Marks::Bounds([min, max]),
+            )
         }
     };
-    let mut markers = Vec::new();
-    for _ in 0..match tool {
-        Tool::Faces => 2,
-        Tool::Bounds => 0,
-        _ => 1,
-    } {
-        let point = DVec3::new(next()?, next()?, next()?).as_vec3();
-        if !point.is_finite() {
-            return Err(bad.into());
-        }
-        markers.push(point);
+    if fields.0.next().is_some() {
+        return Err(INVALID.into());
     }
-    if fields.next().is_some() {
-        return Err(bad.into());
-    }
-    Ok(Reading {
-        text,
-        markers,
-        first_face,
-    })
+    Ok(Reading { text, label, marks })
 }
 
 struct Session {
@@ -171,7 +246,7 @@ impl Session {
             if let Some(scale) = session
                 .line()?
                 .trim_end()
-                .strip_prefix("formatlas-dimensions-v2 ")
+                .strip_prefix("formatlas-dimensions-v3 ")
             {
                 let agrees = scale.parse::<f64>().is_ok_and(|scale| {
                     scale.is_finite() && (scale / source.scale - 1.0).abs() <= 1e-10
@@ -246,7 +321,10 @@ impl Dimensions {
             self.result = Some(match result {
                 Ok((session, result)) => {
                     self.session = Some(session);
-                    if result.as_ref().is_ok_and(|reading| reading.first_face) {
+                    if result
+                        .as_ref()
+                        .is_ok_and(|reading| matches!(reading.marks, Marks::FirstFace(_)))
+                    {
                         self.first = auto_ray;
                     }
                     result
@@ -384,19 +462,70 @@ impl Dimensions {
         let Some(Ok(reading)) = &self.result else {
             return;
         };
-        if let &[a, b] = reading.markers.as_slice() {
-            painter.line_segment(
-                [view.project(a), view.project(b)],
-                Stroke::new(1.5, Color32::GOLD),
-            );
-        }
-        for &point in &reading.markers {
+        let dot = |point| {
             painter.circle(
                 view.project(point),
-                5.0,
+                3.5,
                 Color32::GOLD,
                 Stroke::new(1.0, Color32::BLACK),
             );
+        };
+        let guide = |points: &[Vec3]| {
+            let path: Vec<Pos2> = points.iter().map(|&point| view.project(point)).collect();
+            painter.add(Shape::line(path.clone(), Stroke::new(4.0, Color32::BLACK)));
+            painter.add(Shape::line(path, Stroke::new(2.0, Color32::GOLD)));
+        };
+        let anchor = match &reading.marks {
+            Marks::FirstFace(at) => {
+                dot(*at);
+                return;
+            }
+            Marks::Edge { at, path } => {
+                guide(path);
+                dot(*at);
+                *at
+            }
+            Marks::Radius { center, at, rim } => {
+                guide(rim);
+                guide(&[*center, *at]);
+                dot(*center);
+                dot(*at);
+                (*center + *at) * 0.5
+            }
+            Marks::Between([a, b]) => {
+                guide(&[*a, *b]);
+                dot(*a);
+                dot(*b);
+                (*a + *b) * 0.5
+            }
+            Marks::Bounds([min, max]) => {
+                let corner = |mask| {
+                    Vec3::new(
+                        if mask & 1 == 0 { min.x } else { max.x },
+                        if mask & 2 == 0 { min.y } else { max.y },
+                        if mask & 4 == 0 { min.z } else { max.z },
+                    )
+                };
+                for mask in 0..8 {
+                    for bit in [1, 2, 4] {
+                        if mask & bit == 0 {
+                            guide(&[corner(mask), corner(mask | bit)]);
+                        }
+                    }
+                }
+                Vec3::new(min.x * 0.5 + max.x * 0.5, max.y, max.z)
+            }
+        };
+        if let Some(text) = &reading.label {
+            let galley =
+                painter.layout_no_wrap(text.clone(), FontId::proportional(13.0), Color32::GOLD);
+            let position = view.project(anchor) + vec2(8.0, -galley.size().y - 6.0);
+            painter.rect_filled(
+                Rect::from_min_size(position, galley.size()).expand2(vec2(5.0, 3.0)),
+                4.0,
+                Color32::from_rgba_unmultiplied(11, 16, 23, 235),
+            );
+            painter.galley(position, galley, Color32::GOLD);
         }
     }
 }
@@ -409,17 +538,21 @@ mod tests {
     fn displays_native_values_without_converting_from_mesh_units() {
         let unit = LengthUnit::Millimeters;
         assert_eq!(
-            parse(Tool::Bounds, "ok 20 10 6\n", unit).unwrap().text,
+            parse(Tool::Bounds, "ok 20 10 6 -1 -0.5 -0.3 1 0.5 0.3\n", unit)
+                .unwrap()
+                .text,
             "X 20 × Y 10 × Z 6 mm"
         );
         assert_eq!(
-            parse(Tool::Edge, "ok 20 0.08 0.1 0.2\n", unit)
+            parse(Tool::Edge, "ok 20 0 .1 .2 2 -1 .1 .2 1 .1 .2\n", unit)
                 .unwrap()
                 .text,
             "Length: 20 mm"
         );
         assert_eq!(
-            parse(Tool::Round, "ok 3 0 0 0\n", unit).unwrap().text,
+            parse(Tool::Round, "ok 3 0 0 0 .3 0 0 2 .3 0 0 0 .3 0\n", unit)
+                .unwrap()
+                .text,
             "Diameter: 6 mm · Radius: 3 mm"
         );
         assert_eq!(
@@ -431,12 +564,14 @@ mod tests {
             "ok -20 0 0 0\n",
             "ok 20 0 0\n",
             "ok 20 0 0 0 0\n",
+            "ok 20 0 0 0 50\n",
         ] {
             assert!(parse(Tool::Edge, line, unit).is_err());
         }
         let face = parse(Tool::Auto, "ok face 0 0 .25\n", unit).unwrap();
-        assert!(face.first_face);
-        assert_eq!(face.markers, [Vec3::new(0.0, 0.0, 0.25)]);
+        assert!(
+            matches!(face.marks, Marks::FirstFace(point) if point == Vec3::new(0.0, 0.0, 0.25))
+        );
         assert!(parse(Tool::Auto, "ok unknown 1 2 3\n", unit).is_err());
     }
 
@@ -475,13 +610,19 @@ mod tests {
         let edge = native.query("auto 0 .4264 2 0 0 -4 .04").unwrap();
         let edge = parse(Tool::Auto, &edge, geom.length_unit).unwrap();
         assert_eq!(edge.text, "Length: 20 mm");
-        assert!(!edge.first_face);
-        let face = native.query("auto 0 0 2 0 0 -4 .04").unwrap();
+        let Marks::Edge { at, path } = edge.marks else {
+            panic!("expected an edge guide");
+        };
+        assert_eq!(path.len(), 2);
         assert!(
-            parse(Tool::Auto, &face, geom.length_unit)
-                .unwrap()
-                .first_face
+            ((path[1] - path[0]).length() as f64 * geom.units_per_normalized - 20.0).abs() < 1e-5
         );
+        assert!((at - (path[0] + path[1]) * 0.5).length() < 1e-5);
+        let face = native.query("auto 0 0 2 0 0 -4 .04").unwrap();
+        assert!(matches!(
+            parse(Tool::Auto, &face, geom.length_unit).unwrap().marks,
+            Marks::FirstFace(_)
+        ));
         source.verify().unwrap();
     }
 
@@ -509,7 +650,17 @@ mod tests {
             let result = native.query(pick).unwrap();
             let reading = parse(Tool::Auto, &result, geometry.length_unit).unwrap();
             assert_eq!(reading.text, "Diameter: 4 mm · Radius: 2 mm");
-            assert!(!reading.first_face);
+            assert_eq!(reading.label.as_deref(), Some("R 2 mm"));
+            let Marks::Radius { center, at, rim } = reading.marks else {
+                panic!("expected a radius guide");
+            };
+            assert_eq!(rim.len(), 49);
+            for point in rim.into_iter().chain([at]) {
+                assert!(
+                    ((point - center).length() as f64 * geometry.units_per_normalized - 2.0).abs()
+                        < 1e-5
+                );
+            }
         }
         assert_eq!(std::fs::read(&path).unwrap(), fixture);
         std::fs::write(&path, b"external edit").unwrap();
