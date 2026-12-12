@@ -7,7 +7,12 @@ use eframe::{
 };
 use glam::{Mat3, Quat};
 
-use crate::loaders::Mesh;
+use crate::{loaders::Mesh, step};
+
+pub enum CadMesh {
+    Triangles(Mesh),
+    Step(step::Geometry),
+}
 
 const VERTEX_SHADER: &str = "
 in vec3 position;
@@ -15,28 +20,32 @@ in vec3 normal;
 uniform mat3 rotation;
 uniform vec2 scale;
 uniform vec2 offset;
-out float shade;
+out vec3 surface_normal;
 void main() {
     vec3 point = rotation * position;
     gl_Position = vec4(point.xy * scale + offset, -point.z * 0.5, 1.0);
-    vec3 light = normalize(vec3(0.25, 0.4, 0.88));
-    shade = 0.36 + 0.64 * abs(dot(rotation * normal, light));
+    surface_normal = rotation * normal;
 }";
 const FRAGMENT_SHADER: &str = "
-in float shade;
+in vec3 surface_normal;
 out vec4 color;
 void main() {
+    vec3 light = normalize(vec3(0.25, 0.4, 0.88));
+    float length_sq = dot(surface_normal, surface_normal);
+    vec3 normal = surface_normal * inversesqrt(max(length_sq, 1e-12));
+    float shade = 0.36 + 0.64 * abs(dot(normal, light));
     color = vec4(vec3(0.49, 0.74, 0.90) * shade, 1.0);
 }";
 
 pub struct CadRenderer {
     program: glow::Program,
     vertices: glow::Buffer,
+    indices: glow::Buffer,
     array: glow::VertexArray,
     rotation: Option<glow::UniformLocation>,
     scale: Option<glow::UniformLocation>,
     offset: Option<glow::UniformLocation>,
-    uploaded: Weak<Mesh>,
+    uploaded: Weak<CadMesh>,
 }
 
 impl CadRenderer {
@@ -55,7 +64,13 @@ impl CadRenderer {
                 gl.delete_vertex_array(array);
                 gl.delete_program(program);
             })?;
+            let indices = gl.create_buffer().inspect_err(|_| {
+                gl.delete_buffer(vertices);
+                gl.delete_vertex_array(array);
+                gl.delete_program(program);
+            })?;
             gl.bind_vertex_array(Some(array));
+            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(indices));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertices));
             for (index, offset) in [(0, 0), (1, 12)] {
                 gl.vertex_attrib_pointer_f32(index, 3, glow::FLOAT, false, 24, offset);
@@ -66,6 +81,7 @@ impl CadRenderer {
             Ok(Self {
                 program,
                 vertices,
+                indices,
                 array,
                 rotation: gl.get_uniform_location(program, "rotation"),
                 scale: gl.get_uniform_location(program, "scale"),
@@ -79,7 +95,7 @@ impl CadRenderer {
         renderer: &Arc<Mutex<Self>>,
         painter: &egui::Painter,
         rect: Rect,
-        mesh: &Arc<Mesh>,
+        mesh: &Arc<CadMesh>,
         rotation: Quat,
         pan: Vec2,
         zoom: f32,
@@ -105,7 +121,7 @@ impl CadRenderer {
     fn paint(
         &mut self,
         gl: &glow::Context,
-        mesh: &Arc<Mesh>,
+        mesh: &Arc<CadMesh>,
         rotation: &[f32; 9],
         [sx, sy]: [f32; 2],
         [ox, oy]: [f32; 2],
@@ -114,20 +130,38 @@ impl CadRenderer {
         // draw state afterwards. Clear only the depth under the CAD viewport.
         unsafe {
             let current = Arc::downgrade(mesh);
+            gl.bind_vertex_array(Some(self.array));
             if !self.uploaded.ptr_eq(&current) {
-                let packed: Vec<[f32; 6]> = mesh
-                    .iter()
-                    .flat_map(|&[a, b, c]| {
-                        let normal = (b - a).cross(c - a).normalize_or_zero();
-                        [a, b, c].map(|p| [p.x, p.y, p.z, normal.x, normal.y, normal.z])
-                    })
-                    .collect();
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vertices));
-                gl.buffer_data_u8_slice(
-                    glow::ARRAY_BUFFER,
-                    bytemuck::cast_slice(&packed),
-                    glow::STATIC_DRAW,
-                );
+                match &**mesh {
+                    CadMesh::Step(geometry) => {
+                        gl.buffer_data_u8_slice(
+                            glow::ARRAY_BUFFER,
+                            bytemuck::cast_slice(&geometry.vertices),
+                            glow::STATIC_DRAW,
+                        );
+                        gl.buffer_data_u8_slice(
+                            glow::ELEMENT_ARRAY_BUFFER,
+                            bytemuck::cast_slice(&geometry.indices),
+                            glow::STATIC_DRAW,
+                        );
+                    }
+                    CadMesh::Triangles(triangles) => {
+                        let packed: Vec<[f32; 6]> = triangles
+                            .iter()
+                            .flat_map(|&[a, b, c]| {
+                                let normal = (b - a).cross(c - a).normalize_or_zero();
+                                [a, b, c].map(|p| [p.x, p.y, p.z, normal.x, normal.y, normal.z])
+                            })
+                            .collect();
+                        gl.buffer_data_u8_slice(
+                            glow::ARRAY_BUFFER,
+                            bytemuck::cast_slice(&packed),
+                            glow::STATIC_DRAW,
+                        );
+                        gl.buffer_data_size(glow::ELEMENT_ARRAY_BUFFER, 0, glow::STATIC_DRAW);
+                    }
+                }
                 gl.bind_buffer(glow::ARRAY_BUFFER, None);
                 self.uploaded = current;
             }
@@ -141,8 +175,17 @@ impl CadRenderer {
             gl.uniform_matrix_3_f32_slice(self.rotation.as_ref(), false, rotation);
             gl.uniform_2_f32(self.scale.as_ref(), sx, sy);
             gl.uniform_2_f32(self.offset.as_ref(), ox, oy);
-            gl.bind_vertex_array(Some(self.array));
-            gl.draw_arrays(glow::TRIANGLES, 0, (mesh.len() * 3) as i32);
+            match &**mesh {
+                CadMesh::Step(geometry) => gl.draw_elements(
+                    glow::TRIANGLES,
+                    geometry.indices.len() as i32,
+                    glow::UNSIGNED_INT,
+                    0,
+                ),
+                CadMesh::Triangles(triangles) => {
+                    gl.draw_arrays(glow::TRIANGLES, 0, (triangles.len() * 3) as i32)
+                }
+            }
         }
     }
 
@@ -150,6 +193,7 @@ impl CadRenderer {
         // eframe calls on_exit while the context is still current.
         unsafe {
             gl.delete_buffer(self.vertices);
+            gl.delete_buffer(self.indices);
             gl.delete_vertex_array(self.array);
             gl.delete_program(self.program);
         }

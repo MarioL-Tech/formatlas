@@ -10,6 +10,7 @@ mod mesh_files;
 mod model;
 mod orientation_cube;
 mod picture;
+mod step;
 mod workspace_style;
 
 use std::{
@@ -23,7 +24,7 @@ use eframe::{
 };
 
 use browser::Browser;
-use cad_renderer::CadRenderer;
+use cad_renderer::{CadMesh, CadRenderer};
 use controls::Controls;
 use documents::{Document, DocumentKind};
 use export::{Export, ExportTarget};
@@ -71,7 +72,7 @@ fn name(path: &Path) -> String {
 
 enum Loaded {
     Pdf(usize, egui::ColorImage),
-    Model(loaders::Mesh, &'static str),
+    Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
     Media(Box<Media>),
     Document(Box<Document>),
@@ -418,13 +419,14 @@ impl Formatlas {
                 loaders::pdf_page_count(&source)?,
                 loaders::pdf_page(&source, 1)?,
             )),
-            Kind::Step => {
-                loaders::step_mesh(&source).map(|(mesh, label)| Loaded::Model(mesh, label))
-            }
-            Kind::Stl => mesh_files::stl(&source).map(|mesh| Loaded::Model(mesh, "STL mesh")),
-            Kind::Obj => {
-                mesh_files::obj(&source).map(|mesh| Loaded::Model(mesh, "OBJ geometry only"))
-            }
+            Kind::Step => step::open(&source).map(|mesh| {
+                let label = mesh.description;
+                Loaded::Model(CadMesh::Step(mesh), label)
+            }),
+            Kind::Stl => mesh_files::stl(&source)
+                .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "STL mesh")),
+            Kind::Obj => mesh_files::obj(&source)
+                .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "OBJ geometry only")),
             Kind::Dxf => loaders::dxf(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Svg => loaders::svg(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Raster => {
