@@ -10,6 +10,7 @@ mod mesh_files;
 mod model;
 mod orientation_cube;
 mod picture;
+mod spacemouse;
 mod step;
 mod workspace_style;
 
@@ -302,6 +303,7 @@ struct Formatlas {
     cad_renderer: Result<Arc<Mutex<CadRenderer>>, String>,
     cube: OrientationCube,
     controls: Controls,
+    spacemouse: spacemouse::SpaceMouse,
     dark_theme: Option<bool>,
     settings_open: bool,
     close_request: Option<CloseRequest>,
@@ -373,6 +375,7 @@ impl Formatlas {
                 .storage
                 .and_then(|storage| eframe::get_value(storage, "cad-controls"))
                 .unwrap_or_default(),
+            spacemouse: spacemouse::SpaceMouse::new(ctx),
             dark_theme,
             settings_open: false,
             close_request: None,
@@ -817,6 +820,18 @@ impl eframe::App for Formatlas {
                     media.pause();
                 }
             }
+            let motion_target = self.tabs.get(self.active).filter(|tab| {
+                matches!(tab.view, View::Model(_))
+                    && self.cad_renderer.is_ok()
+                    && !self.settings_open
+                    && self.close_request.is_none()
+                    && self.open_dialog.is_none()
+                    && ctx.input(|input| input.focused)
+                    && ctx.memory(|memory| memory.top_modal_layer().is_none())
+            });
+            let motion = self
+                .spacemouse
+                .take_motion(motion_target.map(|tab| tab.path.as_path()));
             let Some(tab) = self.tabs.get_mut(self.active) else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(60.0);
@@ -863,7 +878,12 @@ impl eframe::App for Formatlas {
                     View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
                     View::Model(model) => match &self.cad_renderer {
-                        Ok(renderer) => model.show(ui, renderer, &self.cube, self.controls),
+                        Ok(renderer) => {
+                            if let Some(axes) = motion {
+                                model.move_spacemouse(axes);
+                            }
+                            model.show(ui, renderer, &self.cube, self.controls);
+                        }
                         Err(error) => {
                             ui.colored_label(
                                 ui.visuals().error_fg_color,
