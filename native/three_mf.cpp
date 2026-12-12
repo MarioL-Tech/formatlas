@@ -133,8 +133,21 @@ int main(int argc, char** argv) {
         check_archive(argv[1]);
         Scene scene{Lib3MF::CWrapper::loadLibrary()->CreateModel(), {}};
         auto reader = scene.model->QueryReader("3mf");
-        reader->SetStrictModeActive(true);
+        // Lib3MF promotes optional vendor attributes and unknown metadata
+        // to errors in strict mode. Keep rejecting every other warning,
+        // including unsupported required extensions and missing resources.
+        reader->SetStrictModeActive(false);
         reader->ReadFromFile(argv[1]);
+        const auto warnings = reader->GetWarningCount();
+        for (Lib3MF_uint32 i = 0; i < warnings; ++i) {
+            Lib3MF_uint32 code = 0;
+            const auto description = reader->GetWarning(i, code);
+            constexpr Lib3MF_uint32 unknown_metadata = 0x80B2;
+            constexpr Lib3MF_uint32 optional_namespace_attribute = 0x80A7;
+            if (code != unknown_metadata && code != optional_namespace_attribute) {
+                throw std::runtime_error(description);
+            }
+        }
         auto items = scene.model->GetBuildItems();
         const Transform identity;
         while (items->MoveNext()) {
