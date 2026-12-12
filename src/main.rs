@@ -9,6 +9,7 @@ mod media_controls;
 mod mesh_files;
 mod model;
 mod orientation_cube;
+mod pdf;
 mod picture;
 mod step;
 mod workspace_style;
@@ -27,11 +28,11 @@ use browser::Browser;
 use cad_renderer::{CadMesh, CadRenderer};
 use controls::Controls;
 use documents::{Document, DocumentKind};
-use export::{Export, ExportTarget};
 use loaders::Job;
 use media::Media;
 use model::Model;
 use orientation_cube::OrientationCube;
+use pdf::Pdf;
 use picture::Picture;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,7 +72,7 @@ fn name(path: &Path) -> String {
 }
 
 enum Loaded {
-    Pdf(usize, egui::ColorImage),
+    Pdf(usize),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
     Media(Box<Media>),
@@ -109,7 +110,7 @@ impl Tab {
 
     fn can_export(&self) -> bool {
         match &self.view {
-            View::Pdf(pdf) => pdf.pending.is_none() && pdf.export.available(),
+            View::Pdf(pdf) => pdf.can_export(),
             View::Picture(picture) => kind(&self.path) == Some(Kind::Dxf) && picture.can_export(),
             _ => false,
         }
@@ -120,9 +121,7 @@ impl Tab {
             return;
         }
         match &mut self.view {
-            View::Pdf(pdf) => pdf
-                .export
-                .request(&self.path, ExportTarget::PdfPage(pdf.page)),
+            View::Pdf(pdf) => pdf.request_export(&self.path),
             View::Picture(picture) => picture.request_export(&self.path),
             _ => {}
         }
@@ -165,131 +164,6 @@ fn viewport_drag_delta(response: &egui::Response) -> egui::Vec2 {
         response.total_drag_delta().unwrap_or_default()
     } else {
         response.drag_delta()
-    }
-}
-
-struct Pdf {
-    pages: usize,
-    page: usize,
-    texture: egui::TextureHandle,
-    pending: Option<(usize, Job<egui::ColorImage>)>,
-    error: Option<String>,
-    zoom: f32,
-    export: Export,
-}
-
-impl Pdf {
-    fn new(ctx: &egui::Context, pages: usize, first: egui::ColorImage) -> Self {
-        Self {
-            pages,
-            page: 1,
-            texture: ctx.load_texture("PDF page", first, egui::TextureOptions::LINEAR),
-            pending: None,
-            error: None,
-            zoom: 1.0,
-            export: Export::default(),
-        }
-    }
-
-    fn poll(&mut self) {
-        if let Some((page, job)) = &self.pending
-            && let Some(result) = job.poll()
-        {
-            match result {
-                Ok(image) => {
-                    self.texture.set(image, egui::TextureOptions::LINEAR);
-                    self.page = *page;
-                }
-                Err(error) => self.error = Some(error),
-            }
-            self.pending = None;
-        }
-    }
-
-    fn toolbar(&mut self, ui: &mut egui::Ui, path: &Path) {
-        document_bar(ui, path, |ui| self.page_tools(ui, path));
-        self.export.show_dialog(ui, path);
-    }
-
-    fn page_tools(&mut self, ui: &mut egui::Ui, path: &Path) {
-        let ready = self.pending.is_none();
-        let mut page = self.page;
-        if ui
-            .add_enabled(ready && self.page > 1, egui::Button::new("‹"))
-            .on_hover_text("Previous page")
-            .clicked()
-        {
-            page -= 1;
-        }
-        ui.add_enabled(
-            ready,
-            egui::DragValue::new(&mut page)
-                .range(1..=self.pages)
-                .update_while_editing(false),
-        )
-        .on_hover_text("Click the page number to enter a page");
-        ui.label(format!("/ {}", self.pages));
-        if ui
-            .add_enabled(ready && self.page < self.pages, egui::Button::new("›"))
-            .on_hover_text("Next page")
-            .clicked()
-        {
-            page = self.page + 1;
-        }
-        if ready && page != self.page {
-            let path = path.to_owned();
-            self.error = None;
-            self.pending = Some((
-                page,
-                Job::spawn(ui.ctx(), move || loaders::pdf_page(&path, page)),
-            ));
-        }
-        ui.separator();
-        if ui.button("−").on_hover_text("Zoom out").clicked() {
-            self.zoom_by(1.0 / 1.25);
-        }
-        ui.monospace(format!("{:.0}%", self.zoom * 100.0))
-            .on_hover_text("Zoom relative to fit. Hold Ctrl and scroll over the PDF to zoom.");
-        if ui.button("+").on_hover_text("Zoom in").clicked() {
-            self.zoom_by(1.25);
-        }
-        if ui.button("Fit").clicked() {
-            self.zoom = 1.0;
-        }
-        if self.pending.is_some() {
-            ui.spinner();
-        }
-    }
-
-    fn zoom_by(&mut self, scale: f32) {
-        self.zoom = (self.zoom * scale).clamp(0.5, 5.0);
-    }
-
-    fn show(&mut self, ui: &mut egui::Ui) {
-        if let Some(error) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        }
-        self.export.feedback(ui);
-        let image_size = self.texture.size_vec2();
-        if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
-            // egui routes Ctrl+wheel to zoom_delta instead of the ordinary
-            // scroll delta. Only the active PDF viewport uses it.
-            self.zoom_by(ui.input(|input| input.zoom_delta()).sqrt());
-        }
-        let available = ui.available_size() - egui::vec2(16.0, 16.0);
-        let fit = (available.x / image_size.x)
-            .min(available.y / image_size.y)
-            .max(0.01);
-        let page_size = image_size * fit * self.zoom;
-        egui::ScrollArea::both()
-            .id_salt("pdf-page")
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                ui.set_min_width(page_size.x);
-                ui.vertical_centered(|ui| {
-                    ui.add(egui::Image::new(&self.texture).fit_to_exact_size(page_size));
-                });
-            });
     }
 }
 
@@ -415,10 +289,7 @@ impl Formatlas {
         let source = path.clone();
         let media_ctx = ctx.clone();
         let view = View::Loading(Job::spawn(ctx, move || match kind {
-            Kind::Pdf => Ok(Loaded::Pdf(
-                loaders::pdf_page_count(&source)?,
-                loaders::pdf_page(&source, 1)?,
-            )),
+            Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
             Kind::Step => step::open(&source).map(|mesh| {
                 let label = mesh.description;
                 Loaded::Model(CadMesh::Step(mesh), label)
@@ -567,25 +438,21 @@ impl Formatlas {
             }
         }
         for tab in &mut self.tabs {
-            match &mut tab.view {
-                View::Loading(job) => {
-                    if let Some(result) = job.poll() {
-                        tab.view = match result {
-                            Ok(Loaded::Pdf(pages, page)) => View::Pdf(Pdf::new(ctx, pages, page)),
-                            Ok(Loaded::Model(mesh, description)) => {
-                                View::Model(Model::new(mesh, description))
-                            }
-                            Ok(Loaded::Picture(image, description)) => {
-                                View::Picture(Picture::new(ctx, image, description))
-                            }
-                            Ok(Loaded::Media(media)) => View::Media(media),
-                            Ok(Loaded::Document(doc)) => View::Document(doc),
-                            Err(error) => View::Error(error),
-                        };
+            if let View::Loading(job) = &tab.view
+                && let Some(result) = job.poll()
+            {
+                tab.view = match result {
+                    Ok(Loaded::Pdf(pages)) => View::Pdf(Pdf::new(pages)),
+                    Ok(Loaded::Model(mesh, description)) => {
+                        View::Model(Model::new(mesh, description))
                     }
-                }
-                View::Pdf(pdf) => pdf.poll(),
-                _ => {}
+                    Ok(Loaded::Picture(image, description)) => {
+                        View::Picture(Picture::new(ctx, image, description))
+                    }
+                    Ok(Loaded::Media(media)) => View::Media(media),
+                    Ok(Loaded::Document(doc)) => View::Document(doc),
+                    Err(error) => View::Error(error),
+                };
             }
         }
     }
@@ -858,7 +725,7 @@ impl eframe::App for Formatlas {
                 }
                 ui.add_space(6.0);
                 match &mut tab.view {
-                    View::Pdf(pdf) => pdf.show(ui),
+                    View::Pdf(pdf) => pdf.show(ui, &tab.path),
                     View::Picture(picture) => picture.show(ui, &tab.path),
                     View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
