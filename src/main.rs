@@ -340,8 +340,7 @@ impl Formatlas {
     fn files_menu(&self, ui: &mut egui::Ui) -> Option<FileAction> {
         let active = self.tabs.get(self.active);
         let can_save = active.is_some_and(Tab::dirty);
-        let can_save_as =
-            active.is_some_and(|tab| matches!(&tab.view, View::Document(doc) if doc.editable()));
+        let can_save_as = active.is_some_and(|tab| matches!(tab.view, View::Document(_)));
         let can_export = active.is_some_and(Tab::can_export);
         ui.menu_button("Files", |ui| {
             for (enabled, label, keys, action) in [
