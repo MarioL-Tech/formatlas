@@ -4,6 +4,7 @@ use eframe::egui::{self, Color32, Rect, Sense, Vec2, vec2};
 
 use crate::{
     export::{Export, ExportTarget},
+    gif_preview::Animation,
     ink::Ink,
 };
 
@@ -15,12 +16,13 @@ pub struct Picture {
     export: Export,
     ink: Ink,
     drawing_allowed: bool,
+    animation: Option<Animation>,
 }
 
 impl Picture {
     pub fn new(
         ctx: &egui::Context,
-        image: egui::ColorImage,
+        image: impl Into<egui::ImageData>,
         description: String,
         drawing_allowed: bool,
     ) -> Self {
@@ -32,6 +34,21 @@ impl Picture {
             export: Export::default(),
             ink: Ink::default(),
             drawing_allowed,
+            animation: None,
+        }
+    }
+
+    pub fn animated(ctx: &egui::Context, animation: Animation) -> Self {
+        let first = animation.first();
+        let label = format!("{} × {} · GIF animation", first.width(), first.height());
+        let mut picture = Self::new(ctx, first, label, true);
+        picture.animation = Some(animation);
+        picture
+    }
+
+    pub fn pause_animation(&mut self) {
+        if let Some(animation) = &mut self.animation {
+            animation.pause();
         }
     }
 
@@ -53,6 +70,12 @@ impl Picture {
         if self.drawing_allowed {
             ui.separator();
             self.ink.toolbar(ui, 0);
+        }
+        if let Some(animation) = &mut self.animation {
+            animation.toolbar(ui, self.ink.enabled, &mut self.texture);
+            if self.ink.enabled {
+                ui.weak("Drawing on first frame");
+            }
         }
     }
 
@@ -90,6 +113,9 @@ impl Picture {
         let (viewport, response) = ui.allocate_exact_size(ui.available_size(), sense);
         if !viewport.is_positive() {
             return;
+        }
+        if let Some(animation) = &mut self.animation {
+            animation.show(ui, &mut self.texture);
         }
         if response.dragged() {
             self.pan += crate::viewport_drag_delta(&response);

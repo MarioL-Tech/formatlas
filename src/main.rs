@@ -3,6 +3,7 @@ mod cad_renderer;
 mod controls;
 mod documents;
 mod export;
+mod gif_preview;
 mod ink;
 mod loaders;
 mod media;
@@ -83,6 +84,7 @@ enum Loaded {
     Pdf(usize),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
+    Animation(gif_preview::Animation),
     Media(Box<Media>),
     Document(Box<Document>),
 }
@@ -332,6 +334,13 @@ impl Formatlas {
             Kind::Dxf => loaders::dxf(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Svg => loaders::svg(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Raster => {
+                if source
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
+                    && let Some(animation) = gif_preview::Animation::open(&source)
+                {
+                    return Ok(Loaded::Animation(animation));
+                }
                 loaders::image(&source).map(|(image, label)| Loaded::Picture(image, label))
             }
             Kind::Media => {
@@ -506,6 +515,9 @@ impl Formatlas {
                         matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)),
                     )),
                     Ok(Loaded::Media(media)) => View::Media(media),
+                    Ok(Loaded::Animation(animation)) => {
+                        View::Picture(Picture::animated(ctx, animation))
+                    }
                     Ok(Loaded::Document(doc)) => View::Document(doc),
                     Err(error) => View::Error(error),
                 };
@@ -690,10 +702,12 @@ impl eframe::App for Formatlas {
                 ui.colored_label(ui.visuals().error_fg_color, notice);
             }
             for (index, tab) in self.tabs.iter_mut().enumerate() {
-                if index != self.active
-                    && let View::Media(media) = &mut tab.view
-                {
-                    media.pause();
+                if index != self.active {
+                    match &mut tab.view {
+                        View::Media(media) => media.pause(),
+                        View::Picture(picture) => picture.pause_animation(),
+                        _ => {}
+                    }
                 }
             }
             let motion_target = self.tabs.get(self.active).filter(|tab| {
