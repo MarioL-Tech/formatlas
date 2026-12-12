@@ -1,10 +1,11 @@
 use std::{
     io::Write,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use eframe::egui::{self, RichText};
-use egui_extras::syntax_highlighting::{CodeTheme, highlight};
+use egui_extras::syntax_highlighting::{CodeTheme, SyntectSettings, highlight_with};
 use serde_json::Value;
 
 use crate::{
@@ -55,6 +56,8 @@ impl DocumentKind {
             Self::C => Some("C"),
             Self::Cpp => Some("C++"),
             Self::Rust => Some("Rust"),
+            Self::Nix => Some("Nix"),
+            Self::Json => Some("JSON"),
             _ => None,
         }
     }
@@ -465,6 +468,56 @@ impl Document {
     }
 }
 
+static SOURCE_HIGHLIGHT: LazyLock<SyntectSettings> = LazyLock::new(|| {
+    use syntect::{
+        highlighting::{Color, StyleModifier, ThemeItem},
+        parsing::SyntaxDefinition,
+    };
+
+    let mut settings = SyntectSettings::default();
+    let nix = SyntaxDefinition::load_from_str(include_str!("nix.sublime-syntax"), true, None)
+        .expect("bundled Nix grammar");
+    let mut syntaxes = settings.ps.into_builder();
+    syntaxes.add(nix);
+    settings.ps = syntaxes.build();
+    // Keep the existing syntax theme. Its stock gray comments were too muted
+    // against the workspace background, so override only the comment scopes.
+    for (name, (r, g, b)) in [
+        ("base16-mocha.dark", (143, 209, 157)),
+        ("Solarized (light)", (26, 105, 61)),
+    ] {
+        let theme = settings
+            .ts
+            .themes
+            .get_mut(name)
+            .expect("bundled source theme");
+        let is_comment = |scope: &syntect::parsing::Scope| {
+            let name = scope.build_string();
+            name == "comment"
+                || name.starts_with("comment.")
+                || name.starts_with("punctuation.definition.comment")
+        };
+        // Remove competing stock rules for comments, including compound
+        // selectors like "source.python comment" and comment delimiters.
+        for item in &mut theme.scopes {
+            item.scope
+                .selectors
+                .retain(|selector| !selector.path.scopes.iter().any(is_comment));
+        }
+        theme.scopes.retain(|item| !item.scope.selectors.is_empty());
+        theme.scopes.push(ThemeItem {
+            scope: "comment, punctuation.definition.comment"
+                .parse()
+                .expect("comment scope"),
+            style: StyleModifier {
+                foreground: Some(Color { r, g, b, a: 255 }),
+                ..Default::default()
+            },
+        });
+    }
+    settings
+});
+
 fn source_layout(ui: &egui::Ui, kind: DocumentKind, source: &str) -> egui::text::LayoutJob {
     if let Some(language) = kind.syntax() {
         let theme = if ui.visuals().dark_mode {
@@ -473,7 +526,14 @@ fn source_layout(ui: &egui::Ui, kind: DocumentKind, source: &str) -> egui::text:
             CodeTheme::light(14.0)
         };
         // egui_extras memoizes the lexer result by source, language and theme.
-        highlight(ui.ctx(), ui.style(), &theme, source, language)
+        highlight_with(
+            ui.ctx(),
+            ui.style(),
+            &theme,
+            source,
+            language,
+            &SOURCE_HIGHLIGHT,
+        )
     } else {
         egui::text::LayoutJob::simple(
             source.into(),
@@ -631,55 +691,117 @@ mod tests {
         assert!(open_by_path(&path).is_err());
     }
 
+    fn checked_source_layout(
+        ui: &egui::Ui,
+        kind: DocumentKind,
+        source: &str,
+    ) -> egui::text::LayoutJob {
+        let job = source_layout(ui, kind, source);
+        assert_eq!(job.text, source);
+        let mut end = 0;
+        for section in &job.sections {
+            assert_eq!(section.byte_range.start, end);
+            end = section.byte_range.end;
+            assert!(source.is_char_boundary(end));
+        }
+        assert_eq!(end, source.len());
+        job
+    }
+
+    fn foreground(job: &egui::text::LayoutJob, sample: &str) -> egui::Color32 {
+        let start = job.text.find(sample).unwrap();
+        let end = start + sample.len();
+        let mut colors = job
+            .sections
+            .iter()
+            .filter(|section| section.byte_range.start < end && section.byte_range.end > start)
+            .map(|section| section.format.color);
+        let first = colors.next().unwrap();
+        assert!(
+            colors.all(|color| color == first),
+            "mixed foregrounds for {sample:?} in {:?}",
+            job.text
+        );
+        first
+    }
+
     #[test]
-    fn source_styles_preserve_text_and_distinguish_syntax_in_both_themes() {
+    fn source_styles_color_comments_but_not_markers_inside_other_tokens() {
         use DocumentKind::*;
         for dark in [true, false] {
             egui::__run_test_ui(|ui| {
-                ui.style_mut().visuals = if dark {
-                    egui::Visuals::dark()
+                let (visuals, comment) = if dark {
+                    (
+                        egui::Visuals::dark(),
+                        egui::Color32::from_rgb(143, 209, 157),
+                    )
                 } else {
-                    egui::Visuals::light()
+                    (egui::Visuals::light(), egui::Color32::from_rgb(26, 105, 61))
                 };
-                for (kind, source, samples) in [
+                ui.style_mut().visuals = visuals;
+                for (kind, source, comments, other_tokens) in [
                     (
                         Python,
-                        "# Grüße\r\ndef π(): return 'résumé'",
-                        vec!["Grüße", "def", "résumé"],
+                        "# Grüße\r\ndef f(): return '# résumé' # trailing",
+                        &["# Grüße", "# trailing"][..],
+                        &["def", "# résumé"][..],
                     ),
-                    (C, "/* α\nβ */ return \"ç\";", vec!["β", "return", "ç"]),
-                    (Cpp, "// α\nreturn \"β\";", vec!["α", "return", "β"]),
-                    (Rust, "// α\nlet π = r#\"β\"#;", vec!["α", "let", "β"]),
+                    (
+                        C,
+                        "/* α\nβ */ return \"/* ç */\"; // trailing",
+                        &["/* α\nβ */", "// trailing"],
+                        &["return", "/* ç */"],
+                    ),
+                    (
+                        Cpp,
+                        "/// documentation\nreturn \"// β\";",
+                        &["/// documentation"],
+                        &["return", "// β"],
+                    ),
+                    (
+                        Rust,
+                        "// α\nlet value = r#\"// β\"#;",
+                        &["// α"],
+                        &["let", "// β"],
+                    ),
                     (
                         Markdown,
-                        "# Heading\n\n<!-- α\nβ -->\n\n`π` and [web](https://example.org)\n",
-                        vec!["Heading", "β", "π", "https"],
+                        "# Heading\n\n<!-- α\nβ -->\n\n`<!-- π -->` and [web](https://example.org)\n",
+                        &["<!-- α\nβ -->"],
+                        &["Heading", "<!-- π -->", "https", " and "],
+                    ),
+                    (
+                        Nix,
+                        concat!(
+                            "# außen\r\nlet value = \"# inside /* text */\";\r\n",
+                            "in /* α\nβ */ { n = 42; text = ''# still a string\n",
+                            "${/* interpolation */ value}''; }",
+                        ),
+                        &["# außen", "/* α\nβ */", "/* interpolation */"],
+                        &["let", "# inside /* text */", "42", "# still a string"],
                     ),
                 ] {
-                    let job = source_layout(ui, kind, source);
-                    assert_eq!(job.text, source);
-                    let mut end = 0;
-                    for section in &job.sections {
-                        assert_eq!(section.byte_range.start, end);
-                        end = section.byte_range.end;
-                        assert!(source.is_char_boundary(end));
+                    let job = checked_source_layout(ui, kind, source);
+                    for sample in comments {
+                        assert_eq!(foreground(&job, sample), comment, "{source:?}: {sample}");
                     }
-                    assert_eq!(end, source.len());
-                    let mut colors = std::collections::HashSet::new();
-                    for sample in samples {
-                        let offset = source.find(sample).unwrap();
-                        let style = &job
-                            .sections
-                            .iter()
-                            .find(|s| s.byte_range.contains(&offset))
-                            .unwrap()
-                            .format;
-                        assert!(
-                            colors.insert(style.color),
-                            "undifferentiated {sample} in {source:?} (dark: {dark})"
-                        );
+                    for sample in other_tokens {
+                        assert_ne!(foreground(&job, sample), comment, "{source:?}: {sample}");
                     }
+                    assert_ne!(
+                        foreground(&job, other_tokens[0]),
+                        foreground(&job, other_tokens[1])
+                    );
                 }
+
+                let json =
+                    checked_source_layout(ui, Json, "{\"café\": \"// text # /* */\", \"n\": 42}");
+                let value = foreground(&json, "// text # /* */");
+                assert_ne!(value, comment);
+                assert_ne!(value, foreground(&json, "42"));
+
+                let text = checked_source_layout(ui, Text, "# Grüße\nPlain <!-- text -->");
+                assert_eq!(foreground(&text, &text.text), ui.visuals().text_color());
             });
         }
     }

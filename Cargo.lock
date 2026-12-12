@@ -1342,6 +1342,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stl_io",
+ "syntect",
  "tempfile",
  "tobj",
  "url",

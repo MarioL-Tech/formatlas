@@ -23,11 +23,11 @@ The prototype changes tools with the active file:
 | GIF | Pan, zoom, fit, and play or pause animated GIFs within the preview limits. Draw and export on the first frame. Larger GIFs fall back to a still preview. | Read-only |
 | PNG, JPEG, WebP, BMP, TIFF, ICO, SVG | Pan, zoom, and fit a still preview. Animation and multi-image navigation aren't supported. | Read-only |
 | Plain text (`.txt`) | Edit UTF-8 text with undo/redo and optional word wrap. | Read-write |
-| Markdown (`.md`, `.markdown`) | Edit UTF-8 source with highlighted comments, headings, links, and code, or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
+| Markdown (`.md`, `.markdown`) | Edit UTF-8 source with green comments and highlighted headings, links and code, or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
 | Python (`.py`), C (`.c`, `.h`), C++ (`.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.hxx`, `.c++`, `.h++`), Rust (`.rs`) | Edit UTF-8 source with highlighted comments, strings, and keywords. Formatlas doesn't run code or follow references in source files. | Read-write |
-| Nix (`.nix`) | Edit UTF-8 Nix files as text. Formatlas does not evaluate them. | Read-write |
+| Nix (`.nix`) | Edit UTF-8 Nix with highlighted comments, strings and keywords. Formatlas does not evaluate files. | Read-write |
 | CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
-| JSON | Edit UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
+| JSON | Edit highlighted UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |
 | 3MF (`.3mf`) | Preview triangle build items and placed components. No materials, textures, slicing, or non-mesh geometry. | Read-only |
 
