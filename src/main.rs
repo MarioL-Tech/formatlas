@@ -195,6 +195,7 @@ struct Formatlas {
     tabs: Vec<Tab>,
     active: usize,
     group_dialog: Option<tab_groups::GroupDialog>,
+    tab_groups: Vec<String>,
     notice: Option<String>,
     cad_renderer: Result<Arc<Mutex<CadRenderer>>, String>,
     cube: OrientationCube,
@@ -263,6 +264,7 @@ impl Formatlas {
             tabs: Vec::new(),
             active: 0,
             group_dialog: None,
+            tab_groups: Vec::new(),
             notice: None,
             cad_renderer: cc
                 .gl
