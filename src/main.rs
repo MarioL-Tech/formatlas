@@ -2,6 +2,7 @@ mod browser;
 mod cad_renderer;
 mod controls;
 mod documents;
+mod docx;
 mod export;
 mod ink;
 mod loaders;
@@ -32,6 +33,7 @@ use browser::Browser;
 use cad_renderer::{CadMesh, CadRenderer};
 use controls::Controls;
 use documents::{Document, DocumentKind};
+use docx::Docx;
 use loaders::Job;
 use media::Media;
 use model::Model;
@@ -42,6 +44,7 @@ use picture::Picture;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Pdf,
+    Docx,
     Cad(step::Format),
     Stl,
     Obj,
@@ -57,6 +60,7 @@ fn kind(path: &Path) -> Option<Kind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
         "pdf" => Kind::Pdf,
+        "docx" => Kind::Docx,
         "step" | "stp" => Kind::Cad(step::Format::Step),
         "igs" | "iges" => Kind::Cad(step::Format::Iges),
         "brep" => Kind::Cad(step::Format::Brep),
@@ -81,6 +85,7 @@ fn name(path: &Path) -> String {
 
 enum Loaded {
     Pdf(usize),
+    Docx(Docx),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
     Media(Box<Media>),
@@ -90,6 +95,7 @@ enum Loaded {
 enum View {
     Loading(Job<Loaded>),
     Pdf(Pdf),
+    Docx(Docx),
     Model(Model),
     Picture(Picture),
     Media(Box<Media>),
@@ -319,6 +325,7 @@ impl Formatlas {
         let media_ctx = ctx.clone();
         let view = View::Loading(Job::spawn(ctx, move || match kind {
             Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
+            Kind::Docx => Docx::open(&source).map(Loaded::Docx),
             Kind::Cad(format) => step::open(&source, format).map(|mesh| {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
@@ -496,6 +503,7 @@ impl Formatlas {
             {
                 tab.view = match result {
                     Ok(Loaded::Pdf(pages)) => View::Pdf(Pdf::new(pages)),
+                    Ok(Loaded::Docx(doc)) => View::Docx(doc),
                     Ok(Loaded::Model(mesh, description)) => {
                         View::Model(Model::new(mesh, description))
                     }
@@ -728,6 +736,9 @@ impl eframe::App for Formatlas {
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.toolbar(ui, &tab.path),
                     View::Document(doc) => doc.toolbar(ui, &mut tab.path),
+                    View::Docx(_) => document_bar(ui, &tab.path, |ui| {
+                        ui.weak("Text-focused preview · Read-only");
+                    }),
                     View::Picture(picture) => document_bar(ui, &tab.path, |ui| picture.toolbar(ui)),
                     View::Media(_) => document_bar(ui, &tab.path, |ui| {
                         ui.weak("Media playback · Read-only");
@@ -755,6 +766,7 @@ impl eframe::App for Formatlas {
                     View::Picture(picture) => picture.show(ui, &tab.path),
                     View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
+                    View::Docx(doc) => doc.show(ui),
                     View::Model(model) => match &self.cad_renderer {
                         Ok(renderer) => {
                             if let Some(axes) = motion {
