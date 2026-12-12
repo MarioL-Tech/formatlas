@@ -39,11 +39,12 @@ angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
 
-Use **Measure** in STEP, IGES or BREP for **Edge length**, minimum
-**Face distance**, **Diameter / radius**, or **Overall size** along
-the model's X, Y and Z axes. For face distances, select two faces;
-you can rotate the model between selections. For round features,
-click the cylindrical wall or just inside a circular rim.
+Use **Measure** in STEP, IGES or BREP, then click the model.
+Near an edge it shows length; a cylindrical wall, sphere, or circular
+rim shows diameter and radius. A face starts a minimum-distance
+measurement; select a second face, rotating the model if needed.
+Use the menu next to **Measure** to choose a mode manually or see
+**Overall size** along the model's X, Y and Z axes.
 The measurements use the original CAD surfaces and curves, not the
 display mesh. Open Cascade calculates within model tolerances.
 STEP and IGES results are in millimeters; BREP results are in source
