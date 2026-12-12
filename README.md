@@ -144,8 +144,10 @@ Wayland desktop with XWayland, launch with
 Use **Ctrl+Page Up / Page Down** to switch tabs.
 
 Right-click a tab to create a named group, add the tab to an existing group,
-or remove it from its group. The **New tab group…** button groups the active
-tab. Groups are kept for the current session.
+or remove it from its group. **New tab group…** can also create an empty
+group without moving the active tab. Empty groups stay available, and
+right-clicking a group name lets you remove it without closing its tabs.
+Groups are kept for the current session.
 
 ### SpaceMouse on Linux
 
