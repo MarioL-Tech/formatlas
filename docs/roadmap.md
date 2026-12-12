@@ -25,7 +25,7 @@ NixOS and ordinary Linux. Windows is a later target.
 | Documents | PDF, plain text (`.txt`), Markdown (`.md`, `.markdown`) | EPUB, Office and OpenDocument files |
 | Images | PNG, JPEG, WebP, SVG, TIFF, GIF | HEIF/HEIC, AVIF, camera RAW |
 | Audio and video | MP3, WAV, FLAC, MP4, MKV, WebM | More containers and codecs |
-| Exchange CAD and meshes | STEP, STL, OBJ | IGES, glTF, 3MF, JT, PLY, IFC |
+| Exchange CAD and meshes | STEP, IGES, BREP, STL, OBJ | glTF, 3MF, JT, PLY, IFC |
 | Native 3D CAD | SolidCraft (`.sc`, legacy `.solidcraft`) | Inventor (`.ipt`, `.iam`), SOLIDWORKS (`.sldprt`, `.sldasm`), CATIA, Creo, NX, Solid Edge, Fusion 360, FreeCAD |
 | 2D CAD | DXF | DWG, DGN, native drawings such as SOLIDWORKS `.slddrw` and Inventor `.idw` |
 | Other data | CSV, JSON, XML | Archive browsing and other data viewers |

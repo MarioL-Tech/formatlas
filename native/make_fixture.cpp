@@ -1,6 +1,8 @@
 #include <BRep_Builder.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepTools.hxx>
+#include <IGESControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Shape.hxx>
@@ -26,9 +28,16 @@ TopoDS_Shape preview_fixture() {
 }
 
 int main(int argc, char** argv) {
-    const bool preview = argc == 3 && std::string_view(argv[2]) == "--preview";
-    if (argc != 2 && !preview) return 1;
-    const auto shape = preview ? preview_fixture() : BRepPrimAPI_MakeBox(20.0, 10.0, 6.0).Shape();
+    if (argc != 2 && argc != 3) return 1;
+    const std::string_view option = argc == 3 ? argv[2] : "";
+    if (option == "--iges" || option == "--brep") {
+        const auto shape = BRepPrimAPI_MakeCylinder(4.0, 12.0).Shape();
+        if (option == "--brep") return BRepTools::Write(shape, argv[1]) ? 0 : 1;
+        IGESControl_Writer writer("MM", 1);
+        return writer.AddShape(shape) && writer.Write(argv[1]) ? 0 : 1;
+    }
+    if (argc == 3 && option != "--preview") return 1;
+    const auto shape = option == "--preview" ? preview_fixture() : BRepPrimAPI_MakeBox(20.0, 10.0, 6.0).Shape();
     STEPControl_Writer writer;
     if (writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone) return 1;
     return writer.Write(argv[1]) == IFSelect_RetDone ? 0 : 1;

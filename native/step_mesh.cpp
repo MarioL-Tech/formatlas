@@ -1,9 +1,11 @@
 #include <BRepBndLib.hxx>
+#include <BRep_Builder.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
+#include <IGESControl_Reader.hxx>
 #include <Poly_Triangulation.hxx>
 #include <STEPControl_Reader.hxx>
 #include <Standard_Failure.hxx>
@@ -17,7 +19,7 @@
 #include <limits>
 #include <locale>
 #include <stdexcept>
-#include <string>
+#include <string_view>
 
 namespace {
 constexpr std::size_t triangle_limit = 2'000'000;
@@ -30,7 +32,7 @@ void for_each_face_mesh(const TopoDS_Shape& shape, Visit visit) {
         TopLoc_Location location;
         const auto triangulation = BRep_Tool::Triangulation(face, location);
         if (triangulation.IsNull() || triangulation->NbTriangles() == 0) {
-            throw std::runtime_error("A STEP face could not be triangulated.");
+            throw std::runtime_error("A CAD face could not be triangulated.");
         }
         visit(face, triangulation, location.Transformation());
     }
@@ -44,7 +46,7 @@ MeshSize mesh_size(const TopoDS_Shape& shape) {
         size.triangles += mesh->NbTriangles();
         size.vertices += mesh->NbNodes();
     });
-    if (size.triangles == 0) throw std::runtime_error("No surfaces were found in this STEP file.");
+    if (size.triangles == 0) throw std::runtime_error("No surfaces were found in this CAD file.");
     return size;
 }
 
@@ -99,13 +101,25 @@ void write_binary_mesh(const TopoDS_Shape& shape, MeshSize size, bool preview,
     });
 }
 
-void mesh_step(const char* path) {
-    STEPControl_Reader reader;
+template<class Reader>
+TopoDS_Shape read_exchange(const char* path, const char* error) {
+    Reader reader;
     if (reader.ReadFile(path) != IFSelect_RetDone || reader.TransferRoots() == 0) {
-        throw std::runtime_error("Open Cascade could not read STEP geometry.");
+        throw std::runtime_error(error);
     }
+    return reader.OneShape();
+}
 
-    const auto shape = reader.OneShape();
+TopoDS_Shape read_brep(const char* path) {
+    TopoDS_Shape shape;
+    BRep_Builder builder;
+    if (!BRepTools::Read(shape, path, builder) || shape.IsNull()) {
+        throw std::runtime_error("Open Cascade could not read BREP geometry.");
+    }
+    return shape;
+}
+
+void mesh_shape(const TopoDS_Shape& shape) {
     Bnd_Box bounds;
     BRepBndLib::Add(shape, bounds, false);
     if (bounds.IsVoid() || bounds.IsOpen()) {
@@ -132,18 +146,26 @@ void mesh_step(const char* path) {
             return;
         }
     }
-    throw std::runtime_error("This STEP model exceeds the viewer's mesh budget even at preview detail.");
+    throw std::runtime_error("This CAD model exceeds the viewer's mesh budget even at preview detail.");
 }
 }
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "Usage: formatlas-step-mesh FILE.step\n";
+    const std::string_view option = argc == 3 ? argv[1] : "";
+    if (argc != 2 && option != "--iges" && option != "--brep") {
+        std::cerr << "Usage: formatlas-step-mesh FILE.step | --iges FILE.iges | --brep FILE.brep\n";
         return 2;
     }
     try {
         std::cout.imbue(std::locale::classic());
-        mesh_step(argv[1]);
+        const char* path = argv[argc - 1];
+        if (option == "--iges") {
+            mesh_shape(read_exchange<IGESControl_Reader>(path, "Open Cascade could not read IGES geometry."));
+        } else if (option == "--brep") {
+            mesh_shape(read_brep(path));
+        } else {
+            mesh_shape(read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry."));
+        }
         return 0;
     } catch (const Standard_Failure& error) {
         std::cerr << "Open Cascade: " << error.GetMessageString() << '\n';

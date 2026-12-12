@@ -23,13 +23,44 @@ const CACHE_PREFIX: &str = "step-v3-";
 pub struct Geometry {
     pub vertices: Vec<[f32; 6]>,
     pub indices: Vec<u32>,
-    pub description: &'static str,
+    pub coarse: bool,
 }
 
-pub fn open(path: &Path) -> LoadResult<Geometry> {
-    let cache = cache_dir();
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Step,
+    Iges,
+    Brep,
+}
+
+impl Format {
+    pub fn label(self, coarse: bool) -> &'static str {
+        match (self, coarse) {
+            (Self::Step, false) => "STEP surfaces",
+            (Self::Step, true) => "STEP · Coarse preview",
+            (Self::Iges, false) => "IGES surfaces",
+            (Self::Iges, true) => "IGES · Coarse preview",
+            (Self::Brep, false) => "BREP surfaces",
+            (Self::Brep, true) => "BREP · Coarse preview",
+        }
+    }
+}
+
+pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
+    // Keep the existing STEP cache scoped to STEP. A hard-linked file can
+    // have aliases with different extensions and must not bypass parsing.
+    let cache = if format == Format::Step {
+        cache_dir()
+    } else {
+        None
+    };
+    let args: &[_] = match format {
+        Format::Step => &[],
+        Format::Iges => &["--iges"],
+        Format::Brep => &["--brep"],
+    };
     open_with_cache(path, cache.as_deref(), || {
-        run("formatlas-step-mesh", &[], path)
+        run("formatlas-step-mesh", args, path)
     })
 }
 
@@ -78,7 +109,7 @@ fn open_with_cache(
     let start = bytes
         .windows(MAGIC.len())
         .position(|window| window == MAGIC)
-        .ok_or("No compatible STEP mesh received. Rebuild the Formatlas STEP helper.")?;
+        .ok_or("No compatible CAD mesh received. Rebuild the Formatlas Open Cascade helper.")?;
     let encoded = &bytes[start..];
     let mesh = decode(encoded)?;
     if let Some((cache, stamp)) = cache.zip(stamp.as_ref())
@@ -196,9 +227,9 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
     if triangles > TRIANGLE_LIMIT || vertices > VERTEX_LIMIT {
         return Err("This STEP mesh exceeds the viewer's mesh budget.".into());
     }
-    let description = match (fields.next(), fields.next()) {
-        (Some("detail"), None) => "STEP surfaces",
-        (Some("preview"), None) => "STEP · Coarse preview",
+    let coarse = match (fields.next(), fields.next()) {
+        (Some("detail"), None) => false,
+        (Some("preview"), None) => true,
         _ => return Err("Invalid STEP mesh quality.".into()),
     };
     let vertex_bytes = vertices * VERTEX_BYTES;
@@ -228,7 +259,7 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
     Ok(Geometry {
         vertices,
         indices,
-        description,
+        coarse,
     })
 }
 
@@ -256,7 +287,7 @@ mod tests {
         let mesh = decode(&bytes).unwrap();
         assert_eq!(mesh.vertices[1], [1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
         assert_eq!(mesh.indices, [0, 1, 2]);
-        assert_eq!(mesh.description, "STEP · Coarse preview");
+        assert!(mesh.coarse);
         assert!(decode(&bytes[..bytes.len() - 1]).is_err());
         *bytes.last_mut().unwrap() = 0xff;
         assert!(decode(&bytes).is_err());
@@ -374,7 +405,7 @@ mod tests {
     fn opens_real_step_with_the_native_helper() {
         let path = fs::canonicalize("tests/fixtures/box.step").unwrap();
         let mesh = open_with_cache(&path, None, || run("formatlas-step-mesh", &[], &path)).unwrap();
-        assert_eq!(mesh.description, "STEP surfaces");
+        assert!(!mesh.coarse);
         assert_eq!(mesh.indices.len(), 36);
         assert_eq!(mesh.vertices.len(), 24);
         let position = |index: u32| Vec3::from_slice(&mesh.vertices[index as usize][..3]);
