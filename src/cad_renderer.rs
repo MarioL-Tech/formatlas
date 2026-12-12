@@ -105,9 +105,7 @@ impl CadRenderer {
         }
         let renderer = Arc::clone(renderer);
         let mesh = Arc::clone(mesh);
-        let scale = rect.width().min(rect.height()) * 0.88 * zoom;
-        let scale = [scale / rect.width(), scale / rect.height()];
-        let offset = [2.0 * pan.x / rect.width(), -2.0 * pan.y / rect.height()];
+        let (scale, offset) = projection(rect.size(), pan, zoom);
         let rotation = Mat3::from_quat(rotation).to_cols_array();
         painter.add(egui::PaintCallback {
             rect,
@@ -116,6 +114,97 @@ impl CadRenderer {
                 renderer.paint(painter.gl(), &mesh, &rotation, scale, offset);
             })),
         });
+    }
+
+    pub fn capture(
+        &mut self,
+        gl: &glow::Context,
+        mesh: &Arc<CadMesh>,
+        size: Vec2,
+        rotation: Quat,
+        pan: Vec2,
+        zoom: f32,
+    ) -> Result<image::RgbImage, String> {
+        let density = 1800.0 / size.x.max(size.y);
+        let width = (size.x * density).round().max(1.0) as i32;
+        let height = (size.y * density).round().max(1.0) as i32;
+        let (scale, offset) = projection(size, pan, zoom);
+        let rotation = Mat3::from_quat(rotation).to_cols_array();
+        let mut pixels = vec![0; (width * height * 3) as usize];
+
+        // The native Glow backend has the context current during App::update.
+        // Render into a separate color/depth target, never the UI framebuffer.
+        unsafe {
+            let target = gl.create_framebuffer()?;
+            let color = gl
+                .create_renderbuffer()
+                .inspect_err(|_| gl.delete_framebuffer(target))?;
+            let depth = gl.create_renderbuffer().inspect_err(|_| {
+                gl.delete_renderbuffer(color);
+                gl.delete_framebuffer(target);
+            })?;
+            let draw = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+            let read = gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING);
+            let buffer = gl.get_parameter_renderbuffer(glow::RENDERBUFFER_BINDING);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target));
+            for (id, format, attachment) in [
+                (color, glow::RGBA8, glow::COLOR_ATTACHMENT0),
+                (depth, glow::DEPTH_COMPONENT24, glow::DEPTH_ATTACHMENT),
+            ] {
+                gl.bind_renderbuffer(glow::RENDERBUFFER, Some(id));
+                gl.renderbuffer_storage(glow::RENDERBUFFER, format, width, height);
+                gl.framebuffer_renderbuffer(
+                    glow::FRAMEBUFFER,
+                    attachment,
+                    glow::RENDERBUFFER,
+                    Some(id),
+                );
+            }
+            let complete =
+                gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+            if complete {
+                // egui sets its own viewport and draw state before its next paint.
+                gl.viewport(0, 0, width, height);
+                gl.disable(glow::SCISSOR_TEST);
+                gl.clear_buffer_f32_slice(glow::COLOR, 0, &[1.0; 4]);
+                self.paint(gl, mesh, &rotation, scale, offset);
+                let alignment = gl.get_parameter_i32(glow::PACK_ALIGNMENT);
+                gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+                // RGBA/UNSIGNED_BYTE is the portable read format on GLES.
+                let mut rgba = vec![0; (width * height * 4) as usize];
+                gl.read_pixels(
+                    0,
+                    0,
+                    width,
+                    height,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut rgba)),
+                );
+                gl.pixel_store_i32(glow::PACK_ALIGNMENT, alignment);
+                let stride = width as usize;
+                for (src, dst) in rgba
+                    .chunks_exact(stride * 4)
+                    .rev()
+                    .zip(pixels.chunks_exact_mut(stride * 3))
+                {
+                    for (rgba, rgb) in src.chunks_exact(4).zip(dst.chunks_exact_mut(3)) {
+                        rgb.copy_from_slice(&rgba[..3]);
+                    }
+                }
+            }
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, draw);
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, read);
+            gl.bind_renderbuffer(glow::RENDERBUFFER, buffer);
+            gl.delete_renderbuffer(depth);
+            gl.delete_renderbuffer(color);
+            gl.delete_framebuffer(target);
+            if !complete {
+                return Err("Could not create an offscreen CAD print target.".into());
+            }
+        }
+        image::RgbImage::from_raw(width as u32, height as u32, pixels)
+            .ok_or_else(|| "Could not capture the CAD view.".into())
     }
 
     fn paint(
@@ -198,6 +287,14 @@ impl CadRenderer {
             gl.delete_program(self.program);
         }
     }
+}
+
+fn projection(size: Vec2, pan: Vec2, zoom: f32) -> ([f32; 2], [f32; 2]) {
+    let scale = size.x.min(size.y) * 0.88 * zoom;
+    (
+        [scale / size.x, scale / size.y],
+        [2.0 * pan.x / size.x, -2.0 * pan.y / size.y],
+    )
 }
 
 fn program(gl: &glow::Context, version: ShaderVersion) -> Result<glow::Program, String> {

@@ -57,6 +57,13 @@ Viewing and exporting never modify the source. Editable files get **Save**
 and **Save As**, and Formatlas warns before discarding unsaved changes.
 Exports create new files rather than overwriting existing ones.
 
+On Linux, use **Files → Print** (**Ctrl+P**) for PDFs, images and CAD
+models. The desktop print portal asks for confirmation before submitting
+anything. PDFs and images print without temporary drawings. CAD prints
+the current model view as a picture, without the toolbar, sidebar or
+view cube; it is not a scale drawing. A print-capable desktop portal is
+required.
+
 Toggle **Draw** in a PDF or image toolbar to add freehand marks. They stay
 on their page or image as you scroll and zoom. **Files → Export** writes a
 separate PNG with the marks on the current PDF page or image preview.
