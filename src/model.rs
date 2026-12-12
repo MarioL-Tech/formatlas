@@ -18,7 +18,7 @@ pub struct Model {
     zoom: f32,
 }
 
-const ISO: Vec3 = Vec3::new(1.0, -1.0, 0.85);
+const ISO: Vec3 = Vec3::new(1.0, -1.0, 1.0);
 const TURN_SECONDS: f64 = 0.32;
 
 struct ViewTurn {
@@ -90,23 +90,24 @@ impl Model {
             .normalize();
     }
 
-    pub fn toolbar(&mut self, ui: &mut egui::Ui, controls: &mut Controls) {
+    pub fn toolbar(&mut self, ui: &mut egui::Ui) {
         if ui.button("Fit").clicked() {
             self.offset = Vec2::ZERO;
             self.zoom = 1.0;
         }
+        ui.weak(self.description);
+    }
+
+    fn view_menu(&mut self, ui: &mut egui::Ui, time: f64) {
         ui.menu_button("View", |ui| {
             for (name, dir) in std::iter::once(("Isometric", ISO)).chain(orientation_cube::views())
             {
                 if ui.button(name).clicked() {
-                    self.turn_to(dir, ui.input(|input| input.time));
+                    self.turn_to(dir, time);
                     ui.close();
                 }
             }
         });
-        controls.edit(ui);
-        ui.weak(self.description);
-        ui.label(controls.hint());
     }
 
     pub fn show(
@@ -120,8 +121,12 @@ impl Model {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 8.0, ui.visuals().extreme_bg_color);
 
-        let cube_rect =
-            Rect::from_min_size(rect.right_top() + vec2(-124.0, 8.0), vec2(116.0, 108.0));
+        let view_rect = Rect::from_min_size(
+            rect.right_top() + vec2(-124.0, 8.0),
+            vec2(116.0, ui.spacing().interact_size.y),
+        );
+        let cube_rect = Rect::from_min_size(view_rect.left_bottom(), vec2(116.0, 108.0));
+        let overlay = view_rect.union(cube_rect);
         let (time, shift) = ui.input(|input| (input.time, input.modifiers.shift));
         let delta = crate::viewport_drag_delta(&pointer);
         self.advance_turn(time);
@@ -133,7 +138,7 @@ impl Model {
         if pointer.hovered()
             && pointer
                 .hover_pos()
-                .is_some_and(|point| !cube_rect.contains(point))
+                .is_some_and(|point| !overlay.contains(point))
         {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
             self.zoom = (self.zoom * (controls.zoom_delta(scroll) * 0.004).exp()).clamp(0.1, 25.0);
@@ -148,14 +153,21 @@ impl Model {
             self.offset,
             self.zoom,
         );
-        if rect.contains_rect(cube_rect)
-            && let Some(action) = cube.show(ui, &painter, cube_rect, self.rotation)
-        {
-            match action {
-                CubeAction::Orbit(delta) => self.orbit(delta),
-                CubeAction::Select(view) => self.turn_to(view, time),
+        if rect.contains_rect(overlay) {
+            let mut view_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("cad-view-menu")
+                    .max_rect(view_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Center)),
+            );
+            self.view_menu(&mut view_ui, time);
+            if let Some(action) = cube.show(ui, &painter, cube_rect, self.rotation) {
+                match action {
+                    CubeAction::Orbit(delta) => self.orbit(delta),
+                    CubeAction::Select(view) => self.turn_to(view, time),
+                }
+                ui.ctx().request_repaint();
             }
-            ui.ctx().request_repaint();
         }
         if self.turn.is_some() {
             ui.ctx().request_repaint();

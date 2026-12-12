@@ -49,8 +49,6 @@ pub struct Controls {
     orbit: Drag,
     pan: Drag,
     invert_wheel: bool,
-    #[serde(skip)]
-    editor_open: bool,
 }
 
 impl Default for Controls {
@@ -59,67 +57,39 @@ impl Default for Controls {
             orbit: Drag::ShiftMiddle,
             pan: Drag::Middle,
             invert_wheel: false,
-            editor_open: false,
         }
     }
 }
 
 impl Controls {
     pub fn edit(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Controls").clicked() {
-            self.editor_open = true;
-        }
-        if !self.editor_open {
-            return;
-        }
-        let dialog = egui::Modal::new(ui.id().with("cad-controls")).show(ui.ctx(), |ui| {
-            ui.heading("CAD controls");
-            ui.horizontal(|ui| {
-                if ui.button("Fusion 360 preset").clicked() {
-                    *self = Self {
-                        editor_open: true,
-                        ..Self::default()
-                    };
-                }
-                if ui.button("Formatlas original preset").clicked() {
-                    *self = Self {
-                        orbit: Drag::Left,
-                        pan: Drag::Right,
-                        invert_wheel: false,
-                        editor_open: true,
-                    };
-                }
-            });
-            ui.separator();
-            let orbit = pick(ui, "Orbit", self.orbit);
-            if orbit != self.orbit {
-                if orbit == self.pan {
-                    self.pan = self.orbit;
-                }
-                self.orbit = orbit;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Fusion 360 preset").clicked() {
+                *self = Self::default();
             }
-            let pan = pick(ui, "Pan", self.pan);
-            if pan != self.pan {
-                if pan == self.orbit {
-                    self.orbit = self.pan;
-                }
-                self.pan = pan;
+            if ui.button("Formatlas original preset").clicked() {
+                *self = Self {
+                    orbit: Drag::Left,
+                    pan: Drag::Right,
+                    invert_wheel: false,
+                };
             }
-            ui.checkbox(&mut self.invert_wheel, "Reverse wheel zoom");
-            ui.add_space(6.0);
-            ui.button("Done").clicked()
         });
-        if dialog.inner || dialog.should_close() {
-            self.editor_open = false;
+        let orbit = pick(ui, "Orbit", self.orbit);
+        if orbit != self.orbit {
+            if orbit == self.pan {
+                self.pan = self.orbit;
+            }
+            self.orbit = orbit;
         }
-    }
-
-    pub fn hint(self) -> String {
-        format!(
-            "{} to orbit · {} to pan · Wheel to zoom",
-            self.orbit.label(),
-            self.pan.label()
-        )
+        let pan = pick(ui, "Pan", self.pan);
+        if pan != self.pan {
+            if pan == self.orbit {
+                self.orbit = self.pan;
+            }
+            self.pan = pan;
+        }
+        ui.checkbox(&mut self.invert_wheel, "Reverse wheel zoom");
     }
 
     pub fn orbiting(self, response: &Response, shift: bool) -> bool {

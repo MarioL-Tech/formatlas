@@ -623,6 +623,9 @@ impl Formatlas {
                     });
                 }
             });
+            ui.separator();
+            ui.strong("CAD controls");
+            self.controls.edit(ui);
             ui.add_space(6.0);
             ui.button("Done").clicked()
         });
@@ -842,7 +845,7 @@ impl eframe::App for Formatlas {
                             ui.separator();
                             match &mut tab.view {
                                 View::Model(model) if self.cad_renderer.is_ok() => {
-                                    model.toolbar(ui, &mut self.controls)
+                                    model.toolbar(ui)
                                 }
                                 View::Loading(_) => {
                                     ui.spinner();
