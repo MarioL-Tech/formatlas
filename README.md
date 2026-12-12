@@ -33,12 +33,6 @@ angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
 
-On Linux, a SpaceMouse connected through the optional `spacenavd` service
-can pan, zoom and rotate the active 3D tab while Formatlas has focus. No
-daemon is needed for mouse and keyboard use. Formatlas uses
-`/var/run/spnav.sock` by default; set `SPNAV_SOCKET` for another socket.
-SpaceMouse buttons are not mapped.
-
 If a STEP mesh exceeds the display budget (2 million triangles or 3 million
 vertices), Formatlas tries a coarser mesh and labels it **Coarse preview**.
 It doesn't drop components to fit the budget or modify the STEP file.
@@ -124,6 +118,14 @@ On Linux, **Files → Open** uses your desktop's XDG file chooser portal.
 Without a portal, you can still open files from the sidebar, pass paths at
 launch, or drop files onto the window. Use **Ctrl+Page Up / Page Down** to
 switch tabs.
+
+### SpaceMouse on Linux
+
+A SpaceMouse connected through the optional `spacenavd` service can pan,
+zoom and rotate the active 3D tab while Formatlas has focus. No daemon is
+needed for mouse and keyboard use. Formatlas uses `/var/run/spnav.sock`
+by default; set `SPNAV_SOCKET` for another socket. SpaceMouse buttons are
+not mapped.
 
 ## Project documentation
 
