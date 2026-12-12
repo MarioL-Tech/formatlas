@@ -16,6 +16,19 @@
           export FORMATLAS_DXF_FONTS=${p.dejavu_fonts}/share/fonts
           exec ${python}/bin/python3 ${./tools/formatlas-dxf-svg} "$@"
         '';
+      pdfLinks = p: p.stdenv.mkDerivation {
+        name = "formatlas-pdf-links";
+        src = ./native/pdf_links.c;
+        dontUnpack = true;
+        nativeBuildInputs = [ p.pkg-config ];
+        buildInputs = [ p.poppler_gi p.glib ];
+        buildPhase = ''
+          $CC -std=c11 -O2 "$src" $(pkg-config --cflags --libs poppler-glib) -o formatlas-pdf-links
+        '';
+        installPhase = ''
+          install -Dm755 formatlas-pdf-links "$out/bin/formatlas-pdf-links"
+        '';
+      };
       step = p: p.stdenv.mkDerivation {
         pname = "formatlas-step-mesh";
         version = "0.1.0";
@@ -36,11 +49,11 @@
           buildInputs = graphics p ++ mediaDev p;
           env.GST_PLUGIN_SYSTEM_PATH_1_0 = mediaPath p;
           # Exercise the external readers as well as dependency-free tests.
-          nativeCheckInputs = [ p.poppler-utils (dxf p) (step p) ];
+          nativeCheckInputs = [ p.poppler-utils (dxf p) (step p) (pdfLinks p) ];
           cargoTestFlags = [ "--all-targets" "--" "--include-ignored" ];
           postInstall = ''
             wrapProgram "$out/bin/formatlas" \
-              --prefix PATH : ${p.lib.makeBinPath [ (step p) (dxf p) p.poppler-utils ]} \
+              --prefix PATH : ${p.lib.makeBinPath [ (step p) (dxf p) (pdfLinks p) p.poppler-utils ]} \
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${mediaPath p} \
               --prefix LD_LIBRARY_PATH : ${p.lib.makeLibraryPath (graphics p)}
           '';
@@ -50,7 +63,7 @@
 
       devShells = eachLinux (p: {
         default = p.mkShell {
-          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) (dxf p) p.gst_all_1.gstreamer ];
+          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) (dxf p) (pdfLinks p) p.gst_all_1.gstreamer ];
           buildInputs = graphics p ++ mediaDev p;
           GST_PLUGIN_SYSTEM_PATH_1_0 = mediaPath p;
           LD_LIBRARY_PATH = p.lib.makeLibraryPath (graphics p);

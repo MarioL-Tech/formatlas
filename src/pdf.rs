@@ -72,14 +72,112 @@ impl Layout {
     }
 }
 
+enum Destination {
+    Page(usize),
+    Web(String),
+}
+
+struct Link {
+    fractions: Rect,
+    destination: Destination,
+}
+
+struct RasterPage {
+    image: egui::ColorImage,
+    links: Vec<Link>,
+}
+
+fn links(path: &Path, page: usize) -> Vec<Link> {
+    let Ok(bytes) = loaders::run("formatlas-pdf-links", &[&page.to_string()], path) else {
+        return Vec::new();
+    };
+    let Ok(text) = str::from_utf8(&bytes) else {
+        return Vec::new();
+    };
+    text.lines().take(1024).filter_map(parse_link).collect()
+}
+
+fn parse_link(line: &str) -> Option<Link> {
+    let mut fields = line.split('\t');
+    let mut coordinate = || {
+        fields
+            .next()?
+            .parse::<f32>()
+            .ok()
+            .filter(|x| x.is_finite())
+            .map(|x| x.clamp(0.0, 1.0))
+    };
+    let min = egui::pos2(coordinate()?, coordinate()?);
+    let max = egui::pos2(coordinate()?, coordinate()?);
+    let fractions = Rect::from_min_max(min, max);
+    if !fractions.is_positive() {
+        return None;
+    }
+    let destination = match (fields.next()?, fields.next()?, fields.next()) {
+        ("page", number, None) => Destination::Page(number.parse().ok().filter(|&p| p > 0)?),
+        ("uri", uri, None)
+            if (uri.starts_with("https://") || uri.starts_with("http://"))
+                && uri.len() <= 4096
+                && !uri.chars().any(char::is_control) =>
+        {
+            Destination::Web(uri.to_owned())
+        }
+        _ => return None,
+    };
+    Some(Link {
+        fractions,
+        destination,
+    })
+}
+
+fn interact_links(ui: &egui::Ui, rect: Rect, page: usize, links: &[Link]) -> Option<usize> {
+    let mut target = None;
+    for (i, link) in links.iter().enumerate() {
+        let map = |point: egui::Pos2| rect.min + point.to_vec2() * rect.size();
+        let bounds = Rect::from_min_max(map(link.fractions.min), map(link.fractions.max))
+            .intersect(ui.clip_rect());
+        if !bounds.is_positive() {
+            continue;
+        }
+        let hit = ui
+            .interact(
+                bounds,
+                ui.id().with(("pdf-link", page, i)),
+                egui::Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if hit.hovered() || hit.has_focus() {
+            ui.painter().rect_stroke(
+                bounds,
+                0.0,
+                egui::Stroke::new(1.0, ui.visuals().hyperlink_color),
+                egui::StrokeKind::Inside,
+            );
+        }
+        match &link.destination {
+            Destination::Page(page) => {
+                if hit.on_hover_text(format!("Go to page {page}")).clicked() {
+                    target = Some(*page);
+                }
+            }
+            Destination::Web(url) => {
+                if hit.on_hover_text(url).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            }
+        }
+    }
+    target
+}
+
 pub struct Pdf {
     pages: usize,
     page: usize,
     jump: Option<usize>,
     center: Vec2,
     zoom: f32,
-    cached: HashMap<usize, LoadResult<egui::TextureHandle>>,
-    pending: Option<(usize, Job<egui::ColorImage>)>,
+    cached: HashMap<usize, LoadResult<(egui::TextureHandle, Vec<Link>)>>,
+    pending: Option<(usize, Job<RasterPage>)>,
     export: Export,
     ink: Ink,
 }
@@ -183,8 +281,11 @@ impl Pdf {
                 // Keep failures in the window too, rather than retrying every frame.
                 self.cached.insert(
                     *page,
-                    result.map(|image| {
-                        ctx.load_texture("PDF page", image, egui::TextureOptions::LINEAR)
+                    result.map(|page| {
+                        (
+                            ctx.load_texture("PDF page", page.image, egui::TextureOptions::LINEAR),
+                            page.links,
+                        )
                     }),
                 );
             }
@@ -200,7 +301,13 @@ impl Pdf {
             let path = path.to_owned();
             self.pending = Some((
                 page,
-                Job::spawn(ctx, move || loaders::pdf_page(&path, page)),
+                Job::spawn(ctx, move || {
+                    let image = loaders::pdf_page(&path, page)?;
+                    Ok(RasterPage {
+                        image,
+                        links: links(&path, page),
+                    })
+                }),
             ));
         }
     }
@@ -250,13 +357,20 @@ impl Pdf {
                         (layout.slot - Vec2::splat(12.0)).max(Vec2::splat(1.0)),
                     );
                     match self.cached.get(&page) {
-                        Some(Ok(texture)) => {
+                        Some(Ok((texture, links))) => {
                             let size = texture.size_vec2();
                             let fit = (slot.width() / size.x).min(slot.height() / size.y);
                             let rect = Rect::from_center_size(center, size * fit);
                             egui::Image::new(texture).paint_at(ui, rect);
                             self.ink.record(ui, page, rect, ui.clip_rect());
                             self.ink.paint(ui.painter(), page, rect);
+                            if !self.ink.enabled
+                                && let Some(target) = interact_links(ui, rect, page, links)
+                                    .filter(|&target| target <= self.pages)
+                            {
+                                self.jump = Some(target);
+                                ui.ctx().request_repaint();
+                            }
                         }
                         result => {
                             let text = match result {
@@ -286,6 +400,29 @@ impl Pdf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_records_accept_only_valid_rectangles_and_targets() {
+        let link = parse_link("0.1\t0.2\t0.5\t0.9\tpage\t2").unwrap();
+        assert!(matches!(link.destination, Destination::Page(2)));
+        assert!(parse_link("0\t0\t1\t1\turi\thttps://example.invalid").is_some());
+        assert!(parse_link("0\t0\t1\t1\turi\tfile:///tmp/no").is_none());
+        assert!(parse_link("nan\t0\t1\t1\tpage\t2").is_none());
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-pdf-links on PATH"]
+    fn resolves_real_pdf_links_relative_to_crop_box() {
+        let links = links(Path::new("tests/fixtures/page-links.pdf"), 1);
+        assert_eq!(links.len(), 2);
+        let jump = links
+            .iter()
+            .find(|link| matches!(link.destination, Destination::Page(2)))
+            .unwrap();
+        assert_eq!(jump.fractions.min, egui::pos2(0.09375, 0.15));
+        assert_eq!(jump.fractions.max, egui::pos2(0.46875, 0.25));
+        assert!(links.iter().any(|link| matches!(&link.destination, Destination::Web(url) if url == "https://example.invalid/")));
+    }
 
     #[test]
     fn jumps_reach_the_requested_page_and_only_visit_a_bounded_window() {
