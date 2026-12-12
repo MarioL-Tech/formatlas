@@ -69,6 +69,21 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires formatlas-3mf-mesh on PATH"]
+    fn optional_metadata_does_not_change_geometry_but_required_extensions_are_checked() {
+        let fixtures = Path::new("tests/fixtures");
+        let base = open(&fixtures.join("component-build.3mf")).unwrap();
+        for name in ["metadata.3mf", "attribute.3mf"] {
+            assert_eq!(open(&fixtures.join(name)).unwrap(), base);
+        }
+        assert!(
+            open(&fixtures.join("required.3mf"))
+                .unwrap_err()
+                .contains("required extension")
+        );
+    }
+
+    #[test]
     fn validates_triangle_payload() {
         let mut bytes = b"formatlas-3mf-v1\n1\n".to_vec();
         for value in [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
