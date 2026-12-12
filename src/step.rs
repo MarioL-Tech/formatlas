@@ -1,8 +1,9 @@
 use std::{
-    fs,
+    fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use crate::loaders::{LoadResult, run};
@@ -14,6 +15,10 @@ const VERTEX_BYTES: usize = 6 * size_of::<f32>();
 const INDEX_BYTES: usize = size_of::<u32>();
 const MAX_CACHE_BYTES: u64 =
     (VERTEX_LIMIT * VERTEX_BYTES + TRIANGLE_LIMIT * 3 * INDEX_BYTES + 128) as u64;
+const CACHE_BUDGET: u64 = 512 * 1024 * 1024;
+const CACHE_ENTRIES: usize = 16;
+const LEGACY_CACHE: &str = "step-v3.cache";
+const CACHE_PREFIX: &str = "step-v3-";
 
 pub struct Geometry {
     pub vertices: Vec<[f32; 6]>,
@@ -22,22 +27,22 @@ pub struct Geometry {
 }
 
 pub fn open(path: &Path) -> LoadResult<Geometry> {
-    let cache = cache_path();
+    let cache = cache_dir();
     open_with_cache(path, cache.as_deref(), || {
         run("formatlas-step-mesh", &[], path)
     })
 }
 
-fn cache_path() -> Option<PathBuf> {
+fn cache_dir() -> Option<PathBuf> {
     let root = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
-    Some(root.join("formatlas").join("step-v3.cache"))
+    Some(root.join("formatlas"))
 }
 
 fn source_stamp(path: &Path) -> Option<String> {
-    let meta = fs::File::open(path).ok()?.metadata().ok()?;
+    let meta = File::open(path).ok()?.metadata().ok()?;
     // ctime also detects replacement and in-place changes with restored mtime.
     Some(format!(
         "{} {} {} {} {}\n",
@@ -49,6 +54,11 @@ fn source_stamp(path: &Path) -> Option<String> {
     ))
 }
 
+fn cache_entry(dir: &Path, stamp: &str) -> PathBuf {
+    let key = stamp.trim_end().replace(' ', "-");
+    dir.join(format!("{CACHE_PREFIX}{key}.cache"))
+}
+
 fn open_with_cache(
     path: &Path,
     cache: Option<&Path>,
@@ -56,7 +66,8 @@ fn open_with_cache(
 ) -> LoadResult<Geometry> {
     let stamp = cache.and_then(|_| source_stamp(path));
     if let Some((cache, stamp)) = cache.zip(stamp.as_ref())
-        && let Some(mesh) = read_cache(cache, stamp)
+        && let Some(mesh) = read_cache(&cache_entry(cache, stamp), stamp)
+            .or_else(|| read_cache(&cache.join(LEGACY_CACHE), stamp))
         && source_stamp(path).as_ref() == Some(stamp)
     {
         return Ok(mesh);
@@ -73,35 +84,91 @@ fn open_with_cache(
     if let Some((cache, stamp)) = cache.zip(stamp.as_ref())
         && source_stamp(path).as_ref() == Some(stamp)
     {
-        let _ = write_cache(cache, stamp, encoded);
+        let _ = store_cache(cache, stamp, encoded, CACHE_BUDGET, CACHE_ENTRIES);
     }
     Ok(mesh)
 }
 
 fn read_cache(path: &Path, stamp: &str) -> Option<Geometry> {
-    let mut file = fs::File::open(path).ok()?;
+    let mut file = File::open(path).ok()?;
     let mut header = vec![0; stamp.len()];
     file.read_exact(&mut header).ok()?;
     if header != stamp.as_bytes() {
         return None;
     }
     let mut bytes = Vec::new();
-    file.take(MAX_CACHE_BYTES + 1)
+    (&mut file)
+        .take(MAX_CACHE_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
     if bytes.len() as u64 > MAX_CACHE_BYTES {
         return None;
     }
-    decode(&bytes).ok()
+    let mesh = decode(&bytes).ok()?;
+    // Use the opened file, not its path, in case another process replaces it.
+    let _ = file.set_modified(SystemTime::now());
+    Some(mesh)
 }
 
-fn write_cache(path: &Path, stamp: &str, encoded: &[u8]) -> std::io::Result<()> {
-    let parent = path.parent().expect("cache lives in a directory");
-    fs::create_dir_all(parent)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+fn store_cache(
+    dir: &Path,
+    stamp: &str,
+    encoded: &[u8],
+    budget: u64,
+    limit: usize,
+) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    // Serialize writes and eviction across windows. Reads don't need a lock:
+    // replacement is atomic and an open file remains readable after eviction.
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("step-v3.lock"))?;
+    lock.lock()?;
+    let path = cache_entry(dir, stamp);
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(stamp.as_bytes())?;
     file.write_all(encoded)?;
-    file.persist(path)?;
+    file.persist(&path)?;
+    evict_cache(dir, &path, budget, limit)
+}
+
+fn evict_cache(dir: &Path, newest: &Path, budget: u64, limit: usize) -> std::io::Result<()> {
+    let mut entries: Vec<_> = fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_name().to_str().is_some_and(|name| {
+                name == LEGACY_CACHE || (name.starts_with(CACHE_PREFIX) && name.ends_with(".cache"))
+            }) && entry.file_type().is_ok_and(|kind| kind.is_file())
+        })
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok()?;
+            let path = entry.path();
+            Some((
+                path == newest,
+                meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                path,
+                meta.len(),
+            ))
+        })
+        .collect();
+    // Keep the new entry over equally recent ones on coarse-timestamp filesystems.
+    entries.sort_unstable();
+    let mut total: u64 = entries.iter().map(|entry| entry.3).sum();
+    let mut count = entries.len();
+    for (_, _, path, size) in entries {
+        if total <= budget && count <= limit {
+            break;
+        }
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        total -= size;
+        count -= 1;
+    }
     Ok(())
 }
 
@@ -210,7 +277,7 @@ mod tests {
     fn cache_reuses_unchanged_sources_and_reimports_changed_or_invalid_data() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("model.step");
-        let cache = dir.path().join("cache").join("step");
+        let cache = dir.path().join("cache");
         fs::write(&source, "a").unwrap();
         let load = |import| open_with_cache(&source, Some(&cache), import).unwrap();
         let import = || Ok(triangle());
@@ -226,13 +293,80 @@ mod tests {
             import()
         })
         .unwrap();
-        fs::write(&cache, "truncated").unwrap();
+        fs::write(
+            cache_entry(&cache, &source_stamp(&source).unwrap()),
+            "truncated",
+        )
+        .unwrap();
         open_with_cache(&source, Some(&cache), || {
             imports += 1;
             import()
         })
         .unwrap();
         assert_eq!(imports, 2);
+    }
+
+    #[test]
+    fn alternating_step_files_does_not_repeat_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let a = dir.path().join("a.step");
+        let b = dir.path().join("b.stp");
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+
+        for (path, index) in [(&a, 1_u32), (&b, 2)] {
+            let mut mesh = triangle();
+            let end = mesh.len();
+            mesh[end - 4..].copy_from_slice(&index.to_le_bytes());
+            open_with_cache(path, Some(&cache), || Ok(mesh)).unwrap();
+        }
+        for (path, index) in [(&a, 1), (&b, 2), (&a, 1)] {
+            let mesh =
+                open_with_cache(path, Some(&cache), || panic!("existing mesh evicted")).unwrap();
+            assert_eq!(mesh.indices[2], index);
+        }
+    }
+
+    #[test]
+    fn eviction_enforces_size_and_count_and_keeps_recently_opened_meshes() {
+        use std::time::Duration;
+
+        let [a, b, c] = ["1 1 1 1 1\n", "1 2 1 1 1\n", "1 3 1 1 1\n"];
+        let mesh = triangle();
+        let bytes = (a.len() + mesh.len()) as u64;
+        // Exercise each limit independently.
+        for (budget, limit) in [(2 * bytes, 10), (10 * bytes, 2)] {
+            let dir = tempfile::tempdir().unwrap();
+            let cache = dir.path();
+            for (stamp, age) in [(a, 1), (b, 2)] {
+                store_cache(cache, stamp, &mesh, budget, limit).unwrap();
+                File::open(cache_entry(cache, stamp))
+                    .unwrap()
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(age))
+                    .unwrap();
+            }
+            assert!(read_cache(&cache_entry(cache, a), a).is_some());
+            fs::write(cache.join("unrelated.cache"), "keep").unwrap();
+            store_cache(cache, c, &mesh, budget, limit).unwrap();
+            assert!(cache_entry(cache, a).exists());
+            assert!(!cache_entry(cache, b).exists());
+            assert!(cache_entry(cache, c).exists());
+            assert_eq!(fs::read(cache.join("unrelated.cache")).unwrap(), b"keep");
+        }
+    }
+
+    #[test]
+    fn previous_single_file_cache_still_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("legacy.step");
+        let cache = dir.path().join("cache");
+        fs::write(&source, "a").unwrap();
+        fs::create_dir(&cache).unwrap();
+        let mut bytes = source_stamp(&source).unwrap().into_bytes();
+        bytes.extend(triangle());
+        fs::write(cache.join(LEGACY_CACHE), bytes).unwrap();
+        open_with_cache(&source, Some(&cache), || panic!("ignored previous cache")).unwrap();
     }
 
     #[test]
