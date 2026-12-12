@@ -78,32 +78,29 @@ pub fn pdf_page_count(path: &Path) -> LoadResult<usize> {
         .ok_or_else(|| "No readable pages were found in this PDF.".into())
 }
 
-pub fn pdf_png(path: &Path, page: usize) -> LoadResult<Vec<u8>> {
+fn render_pdf(path: &Path, page: usize, png: bool) -> LoadResult<Vec<u8>> {
     let page = page.to_string();
-    run(
-        "pdftoppm",
-        &[
-            "-f",
-            &page,
-            "-l",
-            &page,
-            "-scale-to",
-            "1800",
-            "-png",
-            "-singlefile",
-        ],
-        path,
-    )
+    let mut args = vec!["-f", &page, "-l", &page, "-scale-to", "1800", "-singlefile"];
+    if png {
+        args.push("-png");
+    }
+    run("pdftoppm", &args, path)
+}
+
+pub fn pdf_png(path: &Path, page: usize) -> LoadResult<Vec<u8>> {
+    render_pdf(path, page, true)
 }
 
 pub fn pdf_page(path: &Path, page: usize) -> LoadResult<egui::ColorImage> {
-    let bytes = pdf_png(path, page)?;
-    let rgba = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+    // PPM is Poppler's default: no reason to compress a display raster only
+    // to immediately decompress it. The separate PNG export stays lossless.
+    let bytes = render_pdf(path, page, false)?;
+    let rgb = image::load_from_memory_with_format(&bytes, image::ImageFormat::Pnm)
         .map_err(|error| format!("Could not read the rendered PDF page: {error}"))?
-        .into_rgba8();
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
-        [rgba.width() as usize, rgba.height() as usize],
-        rgba.as_raw(),
+        .into_rgb8();
+    Ok(egui::ColorImage::from_rgb(
+        [rgb.width() as usize, rgb.height() as usize],
+        rgb.as_raw(),
     ))
 }
 
@@ -281,6 +278,22 @@ mod tests {
         assert_eq!(first.size, second.size);
         assert_eq!(first.size.iter().max(), Some(&1800));
         assert_ne!(first.pixels, second.pixels);
+        let export = pdf_png(&path, 2).unwrap();
+        let rgb = image::load_from_memory_with_format(&export, image::ImageFormat::Png)
+            .unwrap()
+            .into_rgb8();
+        assert_eq!(
+            rgb.dimensions(),
+            (second.size[0] as u32, second.size[1] as u32)
+        );
+        assert!(
+            rgb.pixels()
+                .zip(&second.pixels)
+                .all(
+                    |(expected, actual)| expected.0 == [actual.r(), actual.g(), actual.b()]
+                        && actual.a() == 255
+                )
+        );
         // A decoded image alone is not enough: both pages must contain content.
         for page in [first, second] {
             assert!(
