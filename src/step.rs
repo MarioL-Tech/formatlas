@@ -9,8 +9,8 @@ use std::{
 use crate::loaders::{LoadResult, run};
 
 const MAGIC: &[u8] = b"formatlas-mesh-v3\n";
-const TRIANGLE_LIMIT: usize = 2_000_000;
-const VERTEX_LIMIT: usize = 3_000_000;
+const TRIANGLE_LIMIT: usize = 3_000_000;
+const VERTEX_LIMIT: usize = 4_500_000;
 const VERTEX_BYTES: usize = 6 * size_of::<f32>();
 const INDEX_BYTES: usize = size_of::<u32>();
 const MAX_CACHE_BYTES: u64 =
