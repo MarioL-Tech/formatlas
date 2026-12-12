@@ -36,10 +36,12 @@ angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
 
-If a STEP, IGES, or BREP mesh exceeds the display budget (2 million triangles
-or 3 million vertices), Formatlas tries a coarser mesh and labels it
+If a STEP, IGES, or BREP mesh exceeds the display budget (3 million triangles
+or 4.5 million vertices), Formatlas tries a coarser mesh and labels it
 **Coarse preview**. It doesn't drop components or modify the source file.
 Models still over budget at preview detail cannot be displayed.
+STL and OBJ can also display up to 3 million triangles, with input size
+limits of 192 MiB for STL and 64 MiB for OBJ. DXF uses a separate 2D renderer.
 
 The first opening of a complex STEP file can take time while Open Cascade
 translates and repairs its geometry. Formatlas caches up to 16 recent STEP

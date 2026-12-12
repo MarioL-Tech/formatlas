@@ -22,8 +22,8 @@
 #include <string_view>
 
 namespace {
-constexpr std::size_t triangle_limit = 2'000'000;
-constexpr std::size_t vertex_limit = 3'000'000;
+constexpr std::size_t triangle_limit = 3'000'000;
+constexpr std::size_t vertex_limit = 4'500'000;
 
 template<class Visit>
 void for_each_face_mesh(const TopoDS_Shape& shape, Visit visit) {

@@ -1,16 +1,43 @@
-use std::{io::Cursor, path::Path};
+use std::{
+    fs::File,
+    io::{BufReader, Cursor, Read},
+    path::Path,
+};
 
 use glam::{DVec3, Vec3};
 
 use crate::loaders::{LoadResult, Mesh, read_bounded};
 
-const INPUT_LIMIT: u64 = 32 * 1024 * 1024;
-const FACE_LIMIT: usize = 300_000;
+const STL_INPUT_LIMIT: u64 = 192 * 1024 * 1024;
+const OBJ_INPUT_LIMIT: u64 = 64 * 1024 * 1024;
+const FACE_LIMIT: usize = 3_000_000;
 
 pub fn stl(path: &Path) -> LoadResult<Mesh> {
-    let mut input = Cursor::new(read_bounded(path, INPUT_LIMIT)?);
+    // At 50 bytes per triangle, a dense binary STL can be much larger than
+    // an OBJ with the same triangle count. Read it without a second file-sized buffer.
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    let length = file.metadata().map_err(|error| error.to_string())?.len();
+    if length > STL_INPUT_LIMIT {
+        return Err("This STL exceeds the viewer's 192 MiB input limit.".into());
+    }
+    let mut input = BufReader::new(file);
+    // Check the declared binary count before decoding, using the same
+    // exact-size discriminator as stl_io for headers that start with "solid".
+    let mut header = [0; 84];
+    let binary = input.read_exact(&mut header).is_ok();
+    use std::io::Seek as _;
+    input.rewind().map_err(|error| error.to_string())?;
+    let declared = u32::from_le_bytes(header[80..].try_into().unwrap());
+    let count = if binary && length == 84 + 50 * u64::from(declared) {
+        declared as usize
+    } else {
+        0
+    };
+    if count > FACE_LIMIT {
+        return Err(triangle_limit_error());
+    }
     let reader = stl_io::create_stl_reader(&mut input).map_err(|error| error.to_string())?;
-    let mut triangles = Mesh::new();
+    let mut triangles = Mesh::with_capacity(count);
     for triangle in reader {
         let triangle = triangle.map_err(|error| error.to_string())?;
         push(
@@ -22,7 +49,9 @@ pub fn stl(path: &Path) -> LoadResult<Mesh> {
 }
 
 pub fn obj(path: &Path) -> LoadResult<Mesh> {
-    let mut input = Cursor::new(read_bounded(path, INPUT_LIMIT)?);
+    let bytes = read_bounded(path, OBJ_INPUT_LIMIT)?;
+    check_obj_faces(&bytes)?;
+    let mut input = Cursor::new(bytes);
     let options = tobj::LoadOptions {
         triangulate: true,
         single_index: true,
@@ -55,9 +84,30 @@ pub fn obj(path: &Path) -> LoadResult<Mesh> {
     normalize(triangles)
 }
 
+fn check_obj_faces(bytes: &[u8]) -> LoadResult<()> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "Only UTF-8 OBJ files are supported.")?;
+    let mut triangles = 0;
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        if matches!(words.next(), Some("f" | "l")) {
+            // tobj triangulates face and line statements with three or more
+            // indices before returning anything to the caller.
+            triangles += words.count().saturating_sub(2);
+            if triangles > FACE_LIMIT {
+                return Err(triangle_limit_error());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn triangle_limit_error() -> String {
+    format!("This mesh exceeds the viewer's {FACE_LIMIT}-triangle limit.")
+}
+
 fn push(mesh: &mut Mesh, triangle: [Vec3; 3]) -> LoadResult<()> {
     if mesh.len() == FACE_LIMIT {
-        return Err("This mesh exceeds the viewer's triangle limit.".into());
+        return Err(triangle_limit_error());
     }
     if !triangle.iter().all(|point| point.is_finite()) {
         return Err("The mesh has an invalid coordinate.".into());
@@ -90,6 +140,37 @@ fn normalize(mut mesh: Mesh) -> LoadResult<Mesh> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loads_an_stl_over_both_previous_limits() {
+        use std::{io::BufWriter, iter};
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("large.stl");
+        let triangle = stl_io::Triangle {
+            normal: stl_io::Vector([0.0, 0.0, 1.0]),
+            vertices: [[0.0; 3], [5.0, 0.0, 0.0], [0.0, 8.0, 0.0]].map(stl_io::Vector),
+        };
+        let count = 680_000;
+        {
+            let mut output = BufWriter::new(File::create(&source).unwrap());
+            stl_io::write_stl(&mut output, iter::repeat_n(&triangle, count)).unwrap();
+        }
+        assert!(source.metadata().unwrap().len() > 32 * 1024 * 1024);
+        assert_eq!(stl(&source).unwrap().len(), count);
+    }
+
+    #[test]
+    fn rejects_an_over_budget_binary_stl_before_reading_triangles() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("oversized.stl");
+        let count = (FACE_LIMIT + 1) as u32;
+        let mut file = File::create(&source).unwrap();
+        file.write_all(&[0; 80]).unwrap();
+        file.write_all(&count.to_le_bytes()).unwrap();
+        file.set_len(84 + u64::from(count) * 50).unwrap();
+        assert_eq!(stl(&source).unwrap_err(), triangle_limit_error());
+    }
 
     #[test]
     fn loads_ascii_and_binary_stl() {
