@@ -89,7 +89,8 @@ public:
             const auto second = read_ray(in);
             end_args(in);
             faces(out, pick(first), pick(second));
-        } else if (command == "edge" || command == "round" || command == "auto") {
+        } else if (command == "edge" || command == "round" || command == "auto" ||
+                   command == "angle") {
             const auto ray = read_ray(in);
             double snap;
             if (!(in >> snap) || !std::isfinite(snap) || snap < 0.0) {
@@ -101,6 +102,7 @@ public:
             const auto hit = pick(ray);
             if (command == "edge") edge(out, hit, snap);
             else if (command == "round") round(out, hit, snap);
+            else if (command == "angle") angle_reference(out, hit, snap);
             else automatic(out, hit, snap);
         } else {
             throw std::runtime_error("Unknown measurement command.");
@@ -289,6 +291,28 @@ private:
         return false;
     }
 
+    void angle_reference(std::ostream& out, const FaceHit& hit, double snap) const {
+        const auto picked = nearest_edge(hit, snap, false, true);
+        if (!picked.edge.IsNull()) {
+            const BRepAdaptor_Curve curve(picked.edge);
+            if (curve.GetType() == GeomAbs_Line) {
+                out << " edge";
+                write_xyz(out, normalize(picked.point));
+                write_xyz(out, curve.Line().Direction().XYZ());
+                write_xyz(out, normalize(curve.Value(curve.FirstParameter())));
+                write_xyz(out, normalize(curve.Value(curve.LastParameter())));
+                return;
+            }
+        }
+        const BRepAdaptor_Surface surface(hit.face);
+        if (surface.GetType() != GeomAbs_Plane) {
+            throw std::runtime_error("Pick a flat face or a straight edge to measure an angle.");
+        }
+        out << " plane";
+        write_xyz(out, normalize(hit.point));
+        write_xyz(out, surface.Plane().Axis().Direction().XYZ());
+    }
+
     void automatic(std::ostream& out, const FaceHit& hit, double snap) const {
         const auto picked = nearest_edge(hit, snap, false, true);
         if (!picked.edge.IsNull()) {
@@ -311,7 +335,7 @@ private:
 
 void measure_shape(const TopoDS_Shape& shape, const ModelFrame& frame) {
     Dimensions dimensions(shape, frame);
-    std::cout << "formatlas-dimensions-v3 " << std::setprecision(std::numeric_limits<double>::max_digits10)
+    std::cout << "formatlas-dimensions-v4 " << std::setprecision(std::numeric_limits<double>::max_digits10)
               << frame.units_per_normalized << '\n' << std::flush;
     std::string line;
     while (std::getline(std::cin, line)) {
