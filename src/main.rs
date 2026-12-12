@@ -1,6 +1,7 @@
 mod browser;
 mod cad_renderer;
 mod controls;
+mod dimensions;
 mod documents;
 mod docx;
 mod export;

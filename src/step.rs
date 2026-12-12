@@ -25,6 +25,24 @@ pub struct Geometry {
     pub coarse: bool,
     pub units_per_normalized: f64,
     pub length_unit: LengthUnit,
+    pub measure_source: Option<MeasureSource>,
+}
+
+#[derive(Clone)]
+pub struct MeasureSource {
+    pub path: PathBuf,
+    pub format: Format,
+    pub scale: f64,
+    stamp: String,
+}
+
+impl MeasureSource {
+    pub fn verify(&self) -> LoadResult<()> {
+        if source_stamp(&self.path).as_ref() != Some(&self.stamp) {
+            return Err("The CAD file changed. Reopen it before measuring.".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +68,14 @@ pub enum Format {
 }
 
 impl Format {
+    pub fn options(self) -> &'static [&'static str] {
+        match self {
+            Self::Step => &[],
+            Self::Iges => &["--iges"],
+            Self::Brep => &["--brep"],
+        }
+    }
+
     pub fn label(self, coarse: bool) -> &'static str {
         match (self, coarse) {
             (Self::Step, false) => "STEP surfaces",
@@ -70,14 +96,19 @@ pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
     } else {
         None
     };
-    let args: &[_] = match format {
-        Format::Step => &[],
-        Format::Iges => &["--iges"],
-        Format::Brep => &["--brep"],
-    };
-    open_with_cache(path, cache.as_deref(), || {
-        run("formatlas-step-mesh", args, path)
-    })
+    let before = source_stamp(path);
+    let mut mesh = open_with_cache(path, cache.as_deref(), || {
+        run("formatlas-step-mesh", format.options(), path)
+    })?;
+    if let Some(stamp) = before.filter(|stamp| source_stamp(path).as_ref() == Some(stamp)) {
+        mesh.measure_source = Some(MeasureSource {
+            path: std::path::absolute(path).map_err(|error| error.to_string())?,
+            format,
+            scale: mesh.units_per_normalized,
+            stamp,
+        });
+    }
+    Ok(mesh)
 }
 
 fn cache_dir() -> Option<PathBuf> {
@@ -290,6 +321,7 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
         coarse,
         units_per_normalized,
         length_unit,
+        measure_source: None,
     })
 }
 

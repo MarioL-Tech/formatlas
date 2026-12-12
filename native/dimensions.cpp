@@ -1,0 +1,243 @@
+#include "dimensions.hpp"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
+#include <Precision.hxx>
+#include <Standard_Failure.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Vertex.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Lin.hxx>
+
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <locale>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+namespace {
+struct Ray {
+    gp_Lin line;
+    double extent;
+};
+
+struct FaceHit {
+    TopoDS_Face face;
+    gp_Pnt point;
+};
+
+struct EdgeHit {
+    TopoDS_Edge edge;
+    gp_Pnt point;
+    double distance = std::numeric_limits<double>::infinity();
+};
+
+bool finite(const gp_XYZ& xyz) {
+    return std::isfinite(xyz.X()) && std::isfinite(xyz.Y()) && std::isfinite(xyz.Z());
+}
+
+void write_xyz(std::ostream& out, const gp_XYZ& xyz) {
+    if (!finite(xyz)) throw std::runtime_error("Measurement returned a non-finite point.");
+    out << ' ' << xyz.X() << ' ' << xyz.Y() << ' ' << xyz.Z();
+}
+
+void write_length(std::ostream& out, double length) {
+    if (!std::isfinite(length) || length < 0.0) {
+        throw std::runtime_error("Measurement returned an invalid length.");
+    }
+    out << ' ' << length;
+}
+
+void end_args(std::istream& in) {
+    in >> std::ws;
+    if (!in.eof()) throw std::runtime_error("Unexpected measurement arguments.");
+}
+
+bool has_curve(const TopoDS_Edge& edge) {
+    TopLoc_Location location;
+    double first, last;
+    return !BRep_Tool::Curve(edge, location, first, last).IsNull();
+}
+
+class Dimensions {
+public:
+    Dimensions(const TopoDS_Shape& shape, const ModelFrame& frame) : shape_(shape), frame_(frame) {}
+
+    void command(std::istream& in, std::ostream& out) {
+        std::string command;
+        in >> command;
+        if (command == "bounds") {
+            end_args(in);
+            bounds(out);
+        } else if (command == "faces") {
+            const auto first = read_ray(in);
+            const auto second = read_ray(in);
+            end_args(in);
+            faces(out, pick(first), pick(second));
+        } else if (command == "edge" || command == "round") {
+            const auto ray = read_ray(in);
+            double snap;
+            if (!(in >> snap) || !std::isfinite(snap) || snap < 0.0) {
+                throw std::runtime_error("Expected a finite nonnegative snap distance.");
+            }
+            end_args(in);
+            snap *= frame_.units_per_normalized;
+            if (!std::isfinite(snap)) throw std::runtime_error("Snap distance is too large.");
+            const auto hit = pick(ray);
+            if (command == "edge") edge(out, hit, snap);
+            else round(out, hit, snap);
+        } else {
+            throw std::runtime_error("Unknown measurement command.");
+        }
+    }
+
+private:
+    const TopoDS_Shape& shape_;
+    const ModelFrame& frame_;
+    IntCurvesFace_ShapeIntersector intersector_;
+    bool loaded_ = false;
+
+    Ray read_ray(std::istream& in) const {
+        double ox, oy, oz, dx, dy, dz;
+        if (!(in >> ox >> oy >> oz >> dx >> dy >> dz)) {
+            throw std::runtime_error("Expected a finite ray origin and direction.");
+        }
+        const auto origin = frame_.center.XYZ() + gp_XYZ(ox, oy, oz) * frame_.units_per_normalized;
+        const auto length = std::hypot(dx, dy, dz);
+        const auto extent = length * frame_.units_per_normalized;
+        if (!finite(origin) || !std::isfinite(extent) || extent <= 0.0) {
+            throw std::runtime_error("Invalid measurement ray.");
+        }
+        return {gp_Lin(gp_Pnt(origin), gp_Dir(dx / length, dy / length, dz / length)), extent};
+    }
+
+    gp_XYZ normalize(const gp_Pnt& point) const {
+        return (point.XYZ() - frame_.center.XYZ()) / frame_.units_per_normalized;
+    }
+
+    void check_surfaces() const {
+        for (TopExp_Explorer explorer(shape_, TopAbs_FACE); explorer.More(); explorer.Next()) {
+            TopLoc_Location location;
+            if (BRep_Tool::Surface(TopoDS::Face(explorer.Current()), location).IsNull()) {
+                throw std::runtime_error("This model has faces without exact CAD surfaces.");
+            }
+        }
+    }
+
+    FaceHit pick(const Ray& ray) {
+        if (!loaded_) {
+            check_surfaces();
+            intersector_.Load(shape_, Precision::Confusion());
+            loaded_ = true;
+        }
+        intersector_.PerformNearest(ray.line, 0.0, ray.extent);
+        if (!intersector_.IsDone()) throw std::runtime_error("Open Cascade could not intersect this ray.");
+        if (intersector_.NbPnt() == 0) throw std::runtime_error("No visible CAD face at this pick.");
+        // Results are sorted by the parameter along the ray, starting at its near end.
+        return {intersector_.Face(1), intersector_.Pnt(1)};
+    }
+
+    void bounds(std::ostream& out) const {
+        check_surfaces();
+        for (TopExp_Explorer explorer(shape_, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+            const auto& edge = TopoDS::Edge(explorer.Current());
+            if (!BRep_Tool::Degenerated(edge) && !has_curve(edge)) {
+                throw std::runtime_error("This model has edges without exact 3D CAD curves.");
+            }
+        }
+        Bnd_Box box;
+        BRepBndLib::AddOptimal(shape_, box, false, false);
+        if (box.IsVoid() || box.IsOpen()) throw std::runtime_error("The model has no finite dimensions.");
+        write_xyz(out, box.CornerMax().XYZ() - box.CornerMin().XYZ());
+    }
+
+    void faces(std::ostream& out, const FaceHit& first, const FaceHit& second) const {
+        if (first.face.IsSame(second.face)) throw std::runtime_error("Pick two different faces.");
+        const BRepExtrema_DistShapeShape distance(first.face, second.face);
+        if (!distance.IsDone() || distance.NbSolution() == 0) {
+            throw std::runtime_error("Open Cascade could not compute a distance between these faces.");
+        }
+        write_length(out, distance.Value());
+        write_xyz(out, normalize(distance.PointOnShape1(1)));
+        write_xyz(out, normalize(distance.PointOnShape2(1)));
+    }
+
+    EdgeHit nearest_edge(const FaceHit& hit, double snap, bool circle_only) const {
+        const TopoDS_Vertex vertex = BRepBuilderAPI_MakeVertex(hit.point);
+        EdgeHit nearest;
+        for (TopExp_Explorer explorer(hit.face, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+            const auto& edge = TopoDS::Edge(explorer.Current());
+            if (BRep_Tool::Degenerated(edge) || !has_curve(edge)) continue;
+            if (circle_only && BRepAdaptor_Curve(edge).GetType() != GeomAbs_Circle) continue;
+            const BRepExtrema_DistShapeShape distance(vertex, edge);
+            if (!distance.IsDone() || distance.NbSolution() == 0) continue;
+            const double tolerance = std::max({Precision::Confusion(), BRep_Tool::Tolerance(edge),
+                                               BRep_Tool::Tolerance(hit.face)});
+            if (distance.Value() - tolerance <= snap && distance.Value() < nearest.distance) {
+                nearest = {edge, distance.PointOnShape2(1), distance.Value()};
+            }
+        }
+        return nearest;
+    }
+
+    void edge(std::ostream& out, const FaceHit& hit, double snap) const {
+        const auto picked = nearest_edge(hit, snap, false);
+        if (picked.edge.IsNull()) throw std::runtime_error("No exact CAD edge within snap distance.");
+        const BRepAdaptor_Curve curve(picked.edge);
+        write_length(out, GCPnts_AbscissaPoint::Length(curve, curve.FirstParameter(),
+                                                      curve.LastParameter(), Precision::Confusion()));
+        write_xyz(out, normalize(picked.point));
+    }
+
+    void round(std::ostream& out, const FaceHit& hit, double snap) const {
+        const auto rim = nearest_edge(hit, snap, true);
+        if (!rim.edge.IsNull()) {
+            write_length(out, BRepAdaptor_Curve(rim.edge).Circle().Radius());
+            write_xyz(out, normalize(rim.point));
+            return;
+        }
+        const BRepAdaptor_Surface surface(hit.face);
+        if (surface.GetType() != GeomAbs_Cylinder) {
+            throw std::runtime_error("Pick a cylindrical face or near a circular edge.");
+        }
+        write_length(out, surface.Cylinder().Radius());
+        write_xyz(out, normalize(hit.point));
+    }
+};
+}
+
+void measure_shape(const TopoDS_Shape& shape, const ModelFrame& frame) {
+    Dimensions dimensions(shape, frame);
+    std::cout << "formatlas-dimensions-v1 " << std::setprecision(std::numeric_limits<double>::max_digits10)
+              << frame.units_per_normalized << '\n' << std::flush;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        try {
+            std::istringstream input(line);
+            input.imbue(std::locale::classic());
+            std::ostringstream result;
+            result.imbue(std::locale::classic());
+            result << "ok" << std::setprecision(std::numeric_limits<double>::max_digits10);
+            dimensions.command(input, result);
+            std::cout << result.str() << '\n' << std::flush;
+        } catch (const Standard_Failure&) {
+            std::cout << "error Open Cascade could not compute this measurement.\n" << std::flush;
+        } catch (const std::exception& error) {
+            std::cout << "error " << error.what() << '\n' << std::flush;
+        }
+    }
+}

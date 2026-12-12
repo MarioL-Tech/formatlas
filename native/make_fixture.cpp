@@ -1,4 +1,5 @@
 #include <BRep_Builder.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepTools.hxx>
@@ -7,6 +8,7 @@
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Trsf.hxx>
+#include <gp_Ax2.hxx>
 
 #include <string_view>
 
@@ -37,8 +39,15 @@ int main(int argc, char** argv) {
         IGESControl_Writer writer("INCH", 1);
         return writer.AddShape(shape) && writer.Write(argv[1]) ? 0 : 1;
     }
-    if (argc == 3 && option != "--preview") return 1;
-    const auto shape = option == "--preview" ? preview_fixture() : BRepPrimAPI_MakeBox(20.0, 10.0, 6.0).Shape();
+    if (argc == 3 && option != "--preview" && option != "--hole") return 1;
+    auto shape = option == "--preview" ? preview_fixture() : BRepPrimAPI_MakeBox(20.0, 10.0, 6.0).Shape();
+    if (option == "--hole") {
+        const auto drill = BRepPrimAPI_MakeCylinder(
+            gp_Ax2(gp_Pnt(10.0, 5.0, -1.0), gp::DZ()), 2.0, 8.0).Shape();
+        BRepAlgoAPI_Cut cut(shape, drill);
+        if (!cut.IsDone()) return 1;
+        shape = cut.Shape();
+    }
     STEPControl_Writer writer;
     if (writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone) return 1;
     return writer.Write(argv[1]) == IFSelect_RetDone ? 0 : 1;
