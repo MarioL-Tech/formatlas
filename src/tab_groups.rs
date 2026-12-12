@@ -1,12 +1,13 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 use eframe::egui;
 
 use crate::{Formatlas, Tab, workspace_style};
 
 pub(super) struct GroupDialog {
-    tab: usize,
+    path: PathBuf,
     name: String,
+    first_frame: bool,
 }
 
 struct Section<'a> {
@@ -115,10 +116,10 @@ impl Formatlas {
             Some(TabAction::Close(index)) => self.request_close_tab(index),
             Some(TabAction::NewGroup(tab)) => {
                 self.group_dialog = Some(GroupDialog {
-                    tab,
+                    path: self.tabs[tab].path.clone(),
                     name: String::new(),
+                    first_frame: true,
                 });
-                ui.memory_mut(|memory| memory.request_focus(group_name_id()));
             }
             Some(TabAction::SetGroup(index, group)) => self.tabs[index].group = group,
             None => {}
@@ -133,10 +134,12 @@ impl Formatlas {
             ui.heading("New tab group");
             let field = ui.add(
                 egui::TextEdit::singleline(&mut dialog.name)
-                    .id(group_name_id())
                     .char_limit(60)
                     .hint_text("Group name"),
             );
+            if std::mem::take(&mut dialog.first_frame) {
+                field.request_focus();
+            }
             let name = dialog.name.trim();
             let duplicate = self
                 .tabs
@@ -161,16 +164,14 @@ impl Formatlas {
         });
         let dismiss = modal.inner.0 || modal.should_close();
         if let Some(name) = modal.inner.1 {
-            self.tabs[dialog.tab].group = Some(name);
+            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.path == dialog.path) {
+                tab.group = Some(name);
+            }
             self.group_dialog = None;
         } else if dismiss {
             self.group_dialog = None;
         }
     }
-}
-
-fn group_name_id() -> egui::Id {
-    egui::Id::new("tab-group-name")
 }
 
 fn show_tab(
@@ -244,4 +245,34 @@ fn show_tab(
             });
     });
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_keep_the_order_of_first_occurrence() {
+        let tabs: Vec<_> = [Some("CAD"), None, Some("Notes"), Some("CAD"), Some("Notes")]
+            .into_iter()
+            .enumerate()
+            .map(|(i, group)| Tab {
+                path: PathBuf::from(i.to_string()),
+                view: crate::View::Error(String::new()),
+                group: group.map(str::to_owned),
+            })
+            .collect();
+        let groups: Vec<_> = sections(&tabs)
+            .into_iter()
+            .map(|s| (s.name, s.tabs))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                (Some("CAD"), vec![0, 3]),
+                (None, vec![1]),
+                (Some("Notes"), vec![2, 4])
+            ]
+        );
+    }
 }

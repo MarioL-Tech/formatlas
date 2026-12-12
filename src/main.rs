@@ -566,9 +566,9 @@ impl eframe::App for Formatlas {
             && !self.exit_confirmed
             && self.tabs.iter().any(Tab::dirty)
         {
+            self.group_dialog = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.settings_open = false;
-            self.group_dialog = None;
             self.close_request = Some(CloseRequest::Window);
         }
         self.poll(ctx);
@@ -580,9 +580,9 @@ impl eframe::App for Formatlas {
         }
         let shortcuts_allowed = self.close_request.is_none()
             && !self.settings_open
-            && self.group_dialog.is_none()
             && self.open_dialog.is_none()
-            && ctx.memory(|memory| memory.top_modal_layer().is_none());
+            && ctx.memory(|memory| memory.top_modal_layer().is_none())
+            && self.group_dialog.is_none();
         if shortcuts_allowed && !self.tabs.is_empty() {
             for (key, forward) in [(egui::Key::PageDown, true), (egui::Key::PageUp, false)] {
                 if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, key)) {
@@ -732,8 +732,8 @@ impl eframe::App for Formatlas {
                 }
             });
         });
-        self.show_group_dialog(ctx);
         self.show_settings(ctx);
+        self.show_group_dialog(ctx);
         self.ask_to_discard(ctx);
     }
 

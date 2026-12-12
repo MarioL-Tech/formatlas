@@ -121,6 +121,10 @@ Without a portal, you can still open files from the sidebar, pass paths at
 launch, or drop files onto the window. Use **Ctrl+Page Up / Page Down** to
 switch tabs.
 
+Right-click a tab to create a named group, add the tab to an existing group,
+or remove it from its group. The **New tab group…** button groups the active
+tab. Groups are kept for the current session.
+
 ### SpaceMouse on Linux
 
 A SpaceMouse connected through the optional `spacenavd` service can pan,
