@@ -22,7 +22,7 @@ The prototype changes tools with the active file:
 | PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, SVG | Pan, zoom, and fit a still preview. Animation and multi-image navigation aren't supported. | Read-only |
 | Plain text (`.txt`) | Edit UTF-8 text with undo/redo and optional word wrap. | Read-write |
 | Markdown (`.md`, `.markdown`) | Edit UTF-8 source with highlighted comments, headings, links, and code, or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
-| Python (`.py`), C (`.c`, `.h`), C++ (`.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.hxx`, `.c++`, `.h++`), Rust (`.rs`) | View and copy UTF-8 source with highlighted comments, strings, and keywords. Formatlas doesn't run code or follow references in source files. | Read-only |
+| Python (`.py`), C (`.c`, `.h`), C++ (`.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.hxx`, `.c++`, `.h++`), Rust (`.rs`) | Edit UTF-8 source with highlighted comments, strings, and keywords. Formatlas doesn't run code or follow references in source files. | Read-write |
 | CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
 | JSON | Edit UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |

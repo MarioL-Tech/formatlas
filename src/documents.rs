@@ -46,13 +46,6 @@ impl DocumentKind {
         })
     }
 
-    fn editable(self) -> bool {
-        matches!(
-            self,
-            Self::Text | Self::Markdown | Self::Json | Self::Csv | Self::Tsv
-        )
-    }
-
     fn syntax(self) -> Option<&'static str> {
         match self {
             Self::Markdown => Some("Markdown"),
@@ -245,14 +238,7 @@ impl Document {
         })
     }
 
-    pub fn editable(&self) -> bool {
-        self.kind.editable()
-    }
-
     pub fn dirty(&self) -> bool {
-        if !self.editable() {
-            return false;
-        }
         match &self.body {
             Body::Source(source) => {
                 source.as_bytes() != &self.original[if self.bom { 3 } else { 0 }..]
@@ -292,9 +278,6 @@ impl Document {
     }
 
     fn save(&mut self, path: &Path, as_copy: bool) -> LoadResult<()> {
-        if !self.editable() {
-            return Err("This format is read-only.".into());
-        }
         let data = self.encoded()?;
         write_document(path, &data, (!as_copy).then_some(self.original.as_slice()))?;
         self.original = data;
@@ -337,9 +320,6 @@ impl Document {
     }
 
     pub fn request_save_as(&mut self) {
-        if !self.editable() {
-            return;
-        }
         self.save_as = Some(String::new());
         self.focus_save_as = true;
         self.status = None;
@@ -347,9 +327,6 @@ impl Document {
 
     pub fn toolbar(&mut self, ui: &mut egui::Ui, path: &mut PathBuf) {
         document_bar(ui, path, |ui| {
-            if !self.editable() {
-                ui.label("Read-only");
-            }
             if matches!(self.body, Body::Source(_)) {
                 ui.checkbox(&mut self.wrap, "Wrap");
             }
@@ -465,19 +442,6 @@ impl Document {
                     egui::ScrollArea::both()
                 };
                 scroll.id_salt("source").auto_shrink(false).show(ui, |ui| {
-                    if !kind.editable() {
-                        let job = source_layout(ui, kind, source.as_str());
-                        ui.add(
-                            egui::Label::new(job)
-                                .wrap_mode(if wrap {
-                                    egui::TextWrapMode::Wrap
-                                } else {
-                                    egui::TextWrapMode::Extend
-                                })
-                                .selectable(true),
-                        );
-                        return;
-                    }
                     let mut layout = |ui: &egui::Ui, source: &dyn egui::TextBuffer, width: f32| {
                         let width = if wrap { width } else { f32::INFINITY };
                         let mut job = source_layout(ui, kind, source.as_str());
@@ -603,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn source_files_open_as_read_only_and_refuse_save_actions() {
+    fn source_files_save_explicitly_and_keep_utf8_and_bom() {
         let dir = tempfile::tempdir().unwrap();
         for (extension, kind) in [
             ("py", DocumentKind::Python),
@@ -623,18 +587,31 @@ mod tests {
             let original = "\u{feff}/* Größe */\r\n";
             std::fs::write(&path, original).unwrap();
             let mut doc = open_by_path(&path).unwrap();
-            assert!(doc.kind == kind && !doc.editable());
+            assert!(doc.kind == kind && !doc.dirty());
             assert!(matches!(&doc.body, Body::Source(text) if text == "/* Größe */\r\n"));
-            set_text(&mut doc, "simulate a stray edit");
-            assert!(!doc.dirty());
-            doc.request_save_as();
-            assert!(doc.save_as.is_none());
-            doc.save_current(&path);
-            assert!(doc.save(&path, false).is_err());
+            let edited = "/* Geänderte Quelle */\r\n";
+            set_text(&mut doc, edited);
+            assert!(doc.dirty());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+            let mut active = path.clone();
             let copy = format!("copy.{extension}");
-            assert!(doc.save_copy(&mut path, &copy).is_err());
-            assert!(!dir.path().join(copy).exists());
-            assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+            doc.save_copy(&mut active, &copy).unwrap();
+            assert!(!doc.dirty());
+            assert_eq!(active, dir.path().join(copy));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+            assert_eq!(
+                std::fs::read_to_string(&active).unwrap(),
+                format!("\u{feff}{edited}")
+            );
+            path = active;
+            let final_text = "/* Noch eine Änderung */\r\n";
+            set_text(&mut doc, final_text);
+            doc.save_current(&path);
+            assert!(!doc.dirty());
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                format!("\u{feff}{final_text}")
+            );
         }
     }
 
