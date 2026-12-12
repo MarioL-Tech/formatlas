@@ -17,6 +17,16 @@ const TEXT_LIMIT: u64 = 4 * 1024 * 1024;
 const MAX_ROWS: usize = 10_000;
 const MAX_COLUMNS: usize = 128;
 const MAX_CELLS: usize = 100_000;
+const TEXT_MARGIN: egui::Margin = egui::Margin {
+    left: 16,
+    right: 12,
+    top: 8,
+    bottom: 8,
+};
+
+pub fn text_preview_frame() -> egui::Frame {
+    egui::Frame::new().inner_margin(TEXT_MARGIN)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DocumentKind {
@@ -419,11 +429,13 @@ impl Document {
                     .id_salt("markdown")
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        egui_commonmark::CommonMarkViewer::new().show(
-                            ui,
-                            self.cache.get_or_insert_with(Default::default),
-                            source,
-                        );
+                        text_preview_frame().show(ui, |ui| {
+                            egui_commonmark::CommonMarkViewer::new().show(
+                                ui,
+                                self.cache.get_or_insert_with(Default::default),
+                                source,
+                            );
+                        });
                     });
             }
             (_, Some(Preview::Json(Ok(value)))) => {
@@ -431,7 +443,9 @@ impl Document {
                     .id_salt("json-tree")
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        json_tree(ui, "Root", value, &mut 600);
+                        text_preview_frame().show(ui, |ui| {
+                            json_tree(ui, "Root", value, &mut 600);
+                        });
                     });
             }
             (_, Some(Preview::Json(Err(error)))) => {
@@ -456,6 +470,7 @@ impl Document {
                     let editor = egui::TextEdit::multiline(source)
                         .id(editor_id)
                         .code_editor()
+                        .margin(TEXT_MARGIN)
                         .desired_width(f32::INFINITY)
                         .desired_rows(12)
                         .layouter(&mut layout);

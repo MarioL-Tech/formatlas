@@ -201,44 +201,48 @@ impl Docx {
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
-                if self.paragraphs.iter().all(Vec::is_empty) {
-                    ui.weak("No readable body text.");
-                }
-                for (index, paragraph) in self.paragraphs.iter().enumerate() {
-                    let row = ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        if paragraph.is_empty() {
-                            ui.label(" ");
-                        }
-                        for span in paragraph {
-                            match &span.link {
-                                Some(Link::Web(url)) => {
-                                    ui.hyperlink_to(&span.text, url.as_ref());
-                                }
-                                Some(Link::Bookmark(name)) if self.bookmarks.contains_key(name) => {
-                                    let link = RichText::new(&span.text)
-                                        .color(ui.visuals().hyperlink_color)
-                                        .underline();
-                                    if ui
-                                        .add(egui::Label::new(link).sense(egui::Sense::click()))
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .on_hover_text(format!("Jump to bookmark: {name}"))
-                                        .clicked()
+                crate::documents::text_preview_frame().show(ui, |ui| {
+                    if self.paragraphs.iter().all(Vec::is_empty) {
+                        ui.weak("No readable body text.");
+                    }
+                    for (index, paragraph) in self.paragraphs.iter().enumerate() {
+                        let row = ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            if paragraph.is_empty() {
+                                ui.label(" ");
+                            }
+                            for span in paragraph {
+                                match &span.link {
+                                    Some(Link::Web(url)) => {
+                                        ui.hyperlink_to(&span.text, url.as_ref());
+                                    }
+                                    Some(Link::Bookmark(name))
+                                        if self.bookmarks.contains_key(name) =>
                                     {
-                                        self.pending_jump = self.bookmarks.get(name).copied();
-                                        ui.ctx().request_repaint();
+                                        let link = RichText::new(&span.text)
+                                            .color(ui.visuals().hyperlink_color)
+                                            .underline();
+                                        if ui
+                                            .add(egui::Label::new(link).sense(egui::Sense::click()))
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(format!("Jump to bookmark: {name}"))
+                                            .clicked()
+                                        {
+                                            self.pending_jump = self.bookmarks.get(name).copied();
+                                            ui.ctx().request_repaint();
+                                        }
+                                    }
+                                    _ => {
+                                        ui.label(&span.text);
                                     }
                                 }
-                                _ => {
-                                    ui.label(&span.text);
-                                }
                             }
+                        });
+                        if jump == Some(index) {
+                            row.response.scroll_to_me(Some(egui::Align::TOP));
                         }
-                    });
-                    if jump == Some(index) {
-                        row.response.scroll_to_me(Some(egui::Align::TOP));
                     }
-                }
+                })
             });
     }
 }
