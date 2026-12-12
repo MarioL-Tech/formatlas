@@ -38,7 +38,7 @@ use picture::Picture;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Pdf,
-    Step,
+    Cad(step::Format),
     Stl,
     Obj,
     Dxf,
@@ -52,7 +52,9 @@ fn kind(path: &Path) -> Option<Kind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
         "pdf" => Kind::Pdf,
-        "step" | "stp" => Kind::Step,
+        "step" | "stp" => Kind::Cad(step::Format::Step),
+        "igs" | "iges" => Kind::Cad(step::Format::Iges),
+        "brep" => Kind::Cad(step::Format::Brep),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
         "dxf" => Kind::Dxf,
@@ -290,8 +292,8 @@ impl Formatlas {
         let media_ctx = ctx.clone();
         let view = View::Loading(Job::spawn(ctx, move || match kind {
             Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
-            Kind::Step => step::open(&source).map(|mesh| {
-                let label = mesh.description;
+            Kind::Cad(format) => step::open(&source, format).map(|mesh| {
+                let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
             Kind::Stl => mesh_files::stl(&source)

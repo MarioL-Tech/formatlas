@@ -24,6 +24,7 @@ The prototype changes tools with the active file:
 | Markdown (`.md`, `.markdown`) | Edit UTF-8 source or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
 | CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
 | JSON | Edit UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
+| IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |
 
 Use **Files → Settings → CAD controls** to choose a preset or set your
 orbit and pan buttons and wheel direction. The default **Fusion 360** preset uses middle
@@ -33,9 +34,9 @@ angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
 
-If a STEP mesh exceeds the display budget (2 million triangles or 3 million
-vertices), Formatlas tries a coarser mesh and labels it **Coarse preview**.
-It doesn't drop components to fit the budget or modify the STEP file.
+If a STEP, IGES, or BREP mesh exceeds the display budget (2 million triangles
+or 3 million vertices), Formatlas tries a coarser mesh and labels it
+**Coarse preview**. It doesn't drop components or modify the source file.
 Models still over budget at preview detail cannot be displayed.
 
 The first opening of a complex STEP file can take time while Open Cascade
