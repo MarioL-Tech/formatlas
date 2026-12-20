@@ -5,6 +5,7 @@ mod dimensions;
 mod documents;
 mod docx;
 mod export;
+mod freecad;
 mod gif_preview;
 mod ink;
 mod loaders;
@@ -67,6 +68,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "docx" => Kind::Docx,
         "step" | "stp" => Kind::Cad(step::Format::Step),
         "igs" | "iges" => Kind::Cad(step::Format::Iges),
+        "fcstd" => Kind::Cad(step::Format::FreeCad),
         "brep" => Kind::Cad(step::Format::Brep),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
