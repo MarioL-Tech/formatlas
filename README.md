@@ -31,6 +31,7 @@ The prototype changes tools with the active file:
 | CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
 | JSON | Edit highlighted UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |
+| FreeCAD (`.FCStd`, experimental) | Orbit, pan and zoom one visible saved Part shape or Part Design body. No recompute, assembly links, groups, materials or measurements. | Read-only |
 | 3MF (`.3mf`) | Preview triangle build items and placed components. No materials, textures, slicing, or non-mesh geometry. | Read-only |
 
 Use **Files → Settings → CAD controls** to choose a preset or set your
@@ -88,6 +89,12 @@ If a STEP, IGES, or BREP mesh exceeds the display budget (3 million triangles
 or 4.5 million vertices), Formatlas tries a coarser mesh and labels it
 **Coarse preview**. It doesn't drop components or modify the source file.
 Models still over budget at preview detail cannot be displayed.
+FreeCAD previews use the saved text BREP in a schema 4 document. Formatlas
+does not launch FreeCAD, evaluate expressions, run Python or load external
+parts. A saved shape may be out of date. The archive and shape are each
+limited to 128 MiB, with up to 4,096 entries and 4 MiB per XML descriptor.
+Export STEP from FreeCAD if a preview is refused.
+
 STL and OBJ can also display up to 3 million triangles, with input size
 limits of 192 MiB for STL and 64 MiB for OBJ. DXF uses a separate 2D renderer.
 

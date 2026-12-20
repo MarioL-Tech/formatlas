@@ -75,6 +75,7 @@ pub enum Format {
     Step,
     Iges,
     Brep,
+    FreeCad,
 }
 
 impl Format {
@@ -82,7 +83,7 @@ impl Format {
         match self {
             Self::Step => &[],
             Self::Iges => &["--iges"],
-            Self::Brep => &["--brep"],
+            Self::Brep | Self::FreeCad => &["--brep"],
         }
     }
 
@@ -94,11 +95,21 @@ impl Format {
             (Self::Iges, true) => "IGES · Coarse preview",
             (Self::Brep, false) => "BREP surfaces",
             (Self::Brep, true) => "BREP · Coarse preview",
+            (Self::FreeCad, false) => "FreeCAD · Saved shape preview",
+            (Self::FreeCad, true) => "FreeCAD · Coarse saved shape preview",
         }
     }
 }
 
 pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
+    if format == Format::FreeCad {
+        // The helper sees a temporary BREP, never the FreeCAD package. Do not
+        // attach a measurement session or cache entry to either file.
+        let shape = crate::freecad::saved_brep(path)?;
+        return open_with_cache(path, None, || {
+            run("formatlas-step-mesh", format.options(), shape.path())
+        });
+    }
     // Keep the existing STEP cache scoped to STEP. A hard-linked file can
     // have aliases with different extensions and must not bypass parsing.
     let cache = if format == Format::Step {
