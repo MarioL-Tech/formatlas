@@ -8,6 +8,7 @@ const FORMATS: &[(&str, &str)] = &[
     ("Plain text", "txt"),
     ("Markdown", "md"),
     ("JSON", "json"),
+    ("INI", "ini"),
     ("CSV", "csv"),
     ("TSV", "tsv"),
     ("Python", "py"),
@@ -159,6 +160,14 @@ mod tests {
         assert_eq!(blank, dir.path().join("notes.md"));
         let json = create(dir.path(), "settings.JSON", "txt").unwrap();
         assert_eq!(std::fs::read(&json).unwrap(), b"{}\n");
+        let ini = create(dir.path(), "settings", "ini").unwrap();
+        assert_eq!(ini, dir.path().join("settings.ini"));
+        assert!(std::fs::read(&ini).unwrap().is_empty());
+        let typed = create(dir.path(), "display.INI", "txt").unwrap();
+        assert!(matches!(
+            kind(&typed),
+            Some(Kind::Document(DocumentKind::Ini))
+        ));
         std::fs::write(&blank, b"keep").unwrap();
         assert!(create(dir.path(), "notes.md", "txt").is_err());
         assert_eq!(std::fs::read(&blank).unwrap(), b"keep");

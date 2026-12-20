@@ -6,6 +6,7 @@ mod documents;
 mod docx;
 mod dxf_measure;
 mod export;
+mod freecad;
 mod gif_preview;
 mod ink;
 mod loaders;
@@ -52,9 +53,11 @@ enum Kind {
     Pdf,
     Docx,
     Cad(step::Format),
+    Converted(step::Preview),
     Stl,
     Obj,
     ThreeMf,
+    Gltf,
     Dxf,
     Svg,
     Raster,
@@ -69,10 +72,15 @@ fn kind(path: &Path) -> Option<Kind> {
         "docx" => Kind::Docx,
         "step" | "stp" => Kind::Cad(step::Format::Step),
         "igs" | "iges" => Kind::Cad(step::Format::Iges),
+        "fcstd" => Kind::Cad(step::Format::FreeCad),
         "brep" => Kind::Cad(step::Format::Brep),
+        "f3d" => Kind::Converted(step::Preview::Fusion),
+        "ipt" => Kind::Converted(step::Preview::Inventor),
+        "sc" | "solidcraft" => Kind::Converted(step::Preview::SolidCraft),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
         "3mf" => Kind::ThreeMf,
+        "glb" | "gltf" => Kind::Gltf,
         "dxf" => Kind::Dxf,
         "svg" => Kind::Svg,
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico" => Kind::Raster,
@@ -337,11 +345,15 @@ impl Formatlas {
         };
         let source = path.clone();
         let media_ctx = ctx.clone();
-        let view = View::Loading(Job::spawn(ctx, move || match kind {
+        let load = move |stdin| match kind {
             Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
             Kind::Docx => Docx::open(&source).map(Loaded::Docx),
             Kind::Cad(format) => step::open(&source, format).map(|mesh| {
                 let label = format.label(mesh.coarse);
+                Loaded::Model(CadMesh::Step(mesh), label)
+            }),
+            Kind::Converted(preview) => step::converted(&source, stdin).map(|mesh| {
+                let label = preview.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
             Kind::Stl => mesh_files::stl(&source)
@@ -350,6 +362,8 @@ impl Formatlas {
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "OBJ geometry only")),
             Kind::ThreeMf => mesh_files::three_mf::open(&source)
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "3MF geometry only")),
+            Kind::Gltf => mesh_files::gltf::open(&source)
+                .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "glTF · Static mesh only")),
             Kind::Dxf => {
                 loaders::dxf(&source).map(|(image, geometry)| Loaded::Dxf(image, geometry))
             }
@@ -370,7 +384,8 @@ impl Formatlas {
             Kind::Document(kind) => {
                 Document::open(&source, kind).map(|doc| Loaded::Document(Box::new(doc)))
             }
-        }));
+        };
+        let view = View::Loading(Job::file(ctx, matches!(kind, Kind::Converted(_)), load));
         self.active = self.tabs.len();
         self.tabs.push(Tab {
             path,

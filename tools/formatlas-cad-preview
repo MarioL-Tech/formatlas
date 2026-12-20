@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Convert a supported CAD part to a display mesh in a private Linux namespace."""
+
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import shutil
+import subprocess
+import sys
+import threading
+import zipfile
+
+MIB = 1024 * 1024
+UNSUPPORTED = "Could not verify the part geometry. Assemblies are unsupported. Export STEP from the original application instead."
+
+# Unknown diagnostics are not safe to ignore: even missing bodies can be warnings.
+DECODE = {
+    ("f3d", "sketch.curve-unprofiled-selected", "info"),
+    ("f3d", "sketch.name-composed-from-feature-ordinal", "warning"),
+    ("f3d", "design.sketch-derivation-source-native", "warning"),
+    ("f3d", "assembly.operation-table-pose-native", "info"),
+    ("f3d", "scene.visibility-native", "warning"),
+    ("f3d", "feature.pattern-optimized-compute-assumed", "info"),
+    ("f3d", "geometry.nurbs-surface-carrier", "info"),
+    ("f3d", "geometry.nurbs-curve-carrier", "info"),
+    ("f3d", "sketch.curve-region-boundary", "info"),
+    ("f3d", "sketch.curve-unprofiled", "warning"),
+    ("f3d", "design.sketch-derivation-mode-native", "warning"),
+    ("f3d", "design.sketch-relation-native", "warning"),
+    ("f3d", "feature.construction-name-composed", "warning"),
+    ("f3d", "feature.chamfer-reference-face-assumed", "warning"),
+    # These affect feature reconstruction, not the stored solid bodies.
+    ("f3d", "feature.edge-recipe-one-side-zero-based-assumed", "warning"),
+    ("f3d", "feature.extrude-sketch-text-skipped", "warning"),
+    ("f3d", "feature.profile-coincident-direction-assumed", "warning"),
+    ("f3d", "feature.scope-payload-uninterpreted", "warning"),
+    ("f3d", "feature.design-operand-native", "warning"),
+    ("f3d", "feature.design-operand-omitted", "warning"),
+    ("f3d", "feature.align-motion-assumed", "warning"),
+    ("f3d", "feature.definition-incomplete", "warning"),
+    ("f3d", "sketch.relation-native", "warning"),
+    ("f3d", "sketch.text-unprojected", "warning"),
+    ("f3d", "work-plane.offset-parent-inferred", "warning"),
+}
+EXPORT = {
+    ("step", "design.parametric-records-omitted", "info"),
+    ("step", "appearance.reduced-to-base-color", "info"),
+    ("step", "appearance.binding-metadata-reduced", "info"),
+    ("step", "attribute.source-record-not-written", "info"),
+    ("step", "geometry.construction-carrier-not-written", "info"),
+    ("step", "geometry.procedural-reduced-to-carrier", "info"),
+    ("step", "pcurve.coedge-native-metadata", "info"),
+    ("step", "pcurve.use-native-metadata", "info"),
+    ("export", "evaluation.missing", "warning", "parametric_record_omitted"),
+    ("export", "arena.omitted", "warning", "physics_not_transferred"),
+    ("export", "native.records-omitted", "warning", "passthrough_record_omitted"),
+}
+
+
+INVENTOR_DECODE = {
+    ("inventor", "rse.auxiliary-section-untyped", "warning"),
+    ("inventor", "rse.segment-pair-untyped", "warning"),
+    ("inventor", "parameter.scope-unresolved", "warning"),
+    ("inventor", "sketch.curve-native", "warning"),
+    ("inventor", "pmi.leader-native", "warning"),
+}
+INVENTOR_EXPORT = EXPORT | {
+    ("step", "pmi.annotation-not-written", "warning"),
+    ("step", "asset.document-omitted", "info"),
+    ("step", "product.bom-property-omitted", "info"),
+}
+SOLIDCRAFT_DECODE = {
+    ("solidcraft", "document.section-undecoded", "info"),
+    ("solidcraft", "container.entry-retained", "info"),
+    ("solidcraft", "cache.model-undecoded", "warning"),
+    ("solidcraft", "geometry.pcurve-omitted", "info"),
+}
+SOLIDCRAFT_EXPORT = {
+    ("step", "pcurve.use-native-metadata", "info"),
+    ("step", "topology.metadata-not-represented", "info"),
+    ("step", "design.parametric-records-omitted", "info"),
+}
+
+
+def auxiliary_surfaces(message):
+    # cadmpeg 0.7.11 lists omitted geometry only in text. Accept named
+    # construction inputs of solved procedural surfaces, never a face itself.
+    prefix, _, names = message.partition(" geometry carrier(s) were not written: ")
+    items = names.split(", ")
+    return prefix == str(len(items)) and all(re.fullmatch(
+        r"'f3d:brep:procedural_surface#\d+:(directrix|spine|(native|variable)_(slice|side[01]:surface))'",
+        item) for item in items)
+
+
+def allowed(losses, policy):
+    if not isinstance(losses, list):
+        return False
+    for loss in losses:
+        code = loss["code"]["value"]
+        key = (code["namespace"], code["code"], loss["severity"])
+        if (policy is DECODE and key == ("decode", "record.undecoded", "warning")
+                and loss["message"].startswith("part parameter-frame ")
+                and loss["message"].endswith("dropped=[]")):
+            continue
+        if policy is EXPORT and key == ("step", "geometry.carrier-not-written", "warning"):
+            if not auxiliary_surfaces(loss.get("message", "")):
+                return False
+            continue
+        if code["namespace"] == "export":
+            key += (code["kind"],)
+        if key not in policy:
+            return False
+    return True
+
+
+def inventor_part(coverage):
+    return (
+        coverage["active_kernel_carriers"] == 1
+        and coverage["ufrx_model_states"] <= 1
+        and all(coverage[key] == 0 for key in (
+            "assembly_occurrences", "assembly_placements", "assembly_record_issues",
+            "ufrx_occurrences", "design_unproduced_bodies", "external_references",
+            "embedded_references", "kernel_unknown_records", "kernel_unknown_surface_faces",
+        ))
+    )
+
+
+def solidcraft_cache(path):
+    # cadmpeg checks document and payload hashes. Also verify the cache
+    # producer and final state: older states can contain different bodies.
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        if len(names) > 4096 or len(names) != len(set(names)):
+            return None
+        with archive.open("cache/model.json") as entry:
+            data = entry.read(4 * MIB + 1)
+    if len(data) > 4 * MIB:
+        return None
+    cache = json.loads(data)
+    if (cache["format"] != "solidcraft-model-cache/10" or cache["kernel"] != "solidcore"
+            or not cache["bodies"] or len(cache["bodies"][-1]) != 1):
+        return None
+    return cache["app"]
+
+
+def supported(report, extension="f3d", cache_app=None):
+    source = report["decode_report"]
+    primary = source["identity"]["dialects"]["primary"]
+    check = report["check_report"]
+    model = check["entity_counts"]
+    export = report["export"]
+    step = export["census"]["counts"]
+    coverage = source["coverage"]
+    admission = "admitted"
+    if extension == "sc":
+        declared = primary.get("declared", {})
+        if (declared.get("container_format") != "solidcraft-container/1"
+                or "format_pending" in declared or check["findings"] != []):
+            return False
+        version = (cache_app, declared["document_format"], primary["dialect"])
+        decode_policy = SOLIDCRAFT_DECODE
+        if version == ("0.61.0", "solidcraft/88", "solidcraft:unknown"):
+            # 0.7.11 predates v88. Only the tested v10 saved cache is used;
+            # this is not general support for unknown document versions.
+            admission = "residual"
+            decode_policy = decode_policy | {("solidcraft", "source.dialect-unverified", "warning")}
+        elif version != ("0.44.1", "solidcraft/57", "solidcraft:container-1-v57"):
+            return False
+        export_policy = SOLIDCRAFT_EXPORT
+        bodies, poles = 1, 0
+    elif extension == "ipt":
+        if (primary["dialect"] != "inventor:cfb3-rse31-meta8"
+                or not inventor_part(coverage) or check["findings"] != []):
+            return False
+        bodies = 1
+        decode_policy, export_policy = INVENTOR_DECODE, INVENTOR_EXPORT
+        # STEP can represent a degenerate pole of a cone by a vertex loop
+        # instead of an edge loop with one zero-length edge.
+        poles = step.get("VERTEX_LOOP", 0)
+        if not 0 <= poles <= step.get("CONICAL_SURFACE", 0):
+            return False
+    elif extension == "f3d":
+        if (primary["dialect"] != "f3d:manifest-3-2-0-0"
+                or coverage["f3d/source.mesh-bodies"] != 0
+                or not isinstance(check["findings"], list)
+                or not all(f["check"] == "native_links" and f["severity"] == "warning"
+                           and f["rule"] == "f3d/validate.operand-unread" for f in check["findings"])):
+            return False
+        bodies = coverage["f3d/source.brep-bodies"]
+        decode_policy, export_policy = DECODE, EXPORT
+        poles = 0
+    else:
+        return False
+    return (
+        report["generator"].split("+")[0] == "cadmpeg 0.7.11"
+        and report["status"] == "ok" and report["refusal"] is None
+        and primary["admission"]["kind"] == admission
+        and source["transfer"]["geometry_transferred"] is True
+        and 1 <= bodies <= 64
+        and model["product_definitions"] == 1
+        and model["bodies"] == model["regions"] == model["shells"] == bodies
+        and model["occurrences"] == model["articulations"] == model["tessellations"] == 0
+        and model["surfaces_unknown_geometry"] == 0
+        and export["identity"]["target"] == "step:ap214"
+        and step["PRODUCT"] == 1
+        and step["MANIFOLD_SOLID_BREP"] == step["CLOSED_SHELL"] == bodies
+        and step.get("NEXT_ASSEMBLY_USAGE_OCCURRENCE", 0) == step.get("OPEN_SHELL", 0) == 0
+        and step["ADVANCED_FACE"] == model["faces"] > 0
+        and step["EDGE_LOOP"] + poles == model["loops"]
+        and step["EDGE_CURVE"] + poles == model["edges"]
+        and step["ORIENTED_EDGE"] + poles == model["coedges"]
+        and step["VERTEX_POINT"] == model["vertices"]
+        and allowed(source["losses"], decode_policy) and allowed(export["losses"], export_policy)
+    )
+
+
+def watch_tab():
+    # The app owns the other end. Exiting the namespace also stops its children.
+    os.read(0, 1)
+    os._exit(1)
+
+
+def preview(extension):
+    if "--watch" in sys.argv:
+        threading.Thread(target=watch_tab, daemon=True).start()
+    report = Path("/tmp/report.json")
+    step = Path("/tmp/part.step")
+    cache_app = solidcraft_cache("/input.sc") if extension == "sc" else None
+    if extension == "sc" and not cache_app:
+        sys.exit("No supported SolidCraft model cache. Resave the design or export STEP.")
+    subprocess.run([
+        "/cadmpeg", "convert", f"/input.{extension}", "--no-salvage", "--reject-empty",
+        "--reject-errors", "--reject-lossy", "--reject-lossy-floor", "error", "--geometry-findings",
+        "--report", report, "-o", step,
+    ], check=True, timeout=60, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+    if report.stat().st_size > 8 * MIB:
+        sys.exit(UNSUPPORTED)
+    result = json.loads(report.read_bytes())
+    if not supported(result, extension, cache_app):
+        sys.exit(UNSUPPORTED)
+    model = result["check_report"]["entity_counts"]
+    subprocess.run(["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"]), step],
+                   check=True, timeout=60,
+                   stdin=subprocess.DEVNULL)
+
+
+def sandbox(source):
+    extension = source.suffix.lower().removeprefix(".")
+    if extension == "solidcraft":
+        extension = "sc"
+    if extension not in ("f3d", "ipt", "sc"):
+        sys.exit(UNSUPPORTED)
+    if not source.is_file() or source.stat().st_size > 64 * MIB:
+        sys.exit("CAD conversions require a regular file up to 64 MiB.")
+    if not shutil.which("bwrap"):
+        sys.exit("Install Bubblewrap (bwrap) to run isolated CAD previews.")
+    args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+            "--proc", "/proc", "--dev", "/dev", "--size", str(192 * MIB), "--tmpfs", "/tmp",
+            "--chdir", "/tmp", "--setenv", "HOME", "/tmp", "--setenv", "RAYON_NUM_THREADS", "2"]
+    for path in ("/nix/store", "/usr", "/lib", "/lib64", "/etc/ld.so.cache"):
+        args.extend(["--ro-bind-try", path, path])
+    for name, dest in (("cadmpeg", "/cadmpeg"), ("formatlas-step-mesh", "/mesh")):
+        program = shutil.which(name)
+        if not program:
+            sys.exit(f"Missing {name}. CAD conversions require cadmpeg 0.7.11 and the STEP helper.")
+        args.extend(["--ro-bind", program, dest])
+    args.extend(["--ro-bind", str(source), f"/input.{extension}", "--ro-bind", __file__, "/preview.py",
+                 str(Path(sys.executable).resolve()), "-I", "/preview.py", extension])
+    if sys.argv[1:-1] == ["--watch"]:
+        args.append("--watch")
+    for limit, value in ((resource.RLIMIT_AS, 4096 * MIB), (resource.RLIMIT_FSIZE, 160 * MIB),
+                         (resource.RLIMIT_CPU, 60)):
+        resource.setrlimit(limit, (value, value))
+    os.execvp("bwrap", args)
+
+
+if __name__ == "__main__":
+    try:
+        if __file__ == "/preview.py":
+            preview(sys.argv[1])
+        else:
+            sandbox(Path(sys.argv[-1]).resolve(strict=True))
+    except subprocess.TimeoutExpired:
+        sys.exit("CAD preview timed out.")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile,
+            RuntimeError, subprocess.CalledProcessError):
+        sys.exit(UNSUPPORTED)

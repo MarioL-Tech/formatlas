@@ -1,0 +1,17 @@
+%YAML 1.2
+---
+name: INI
+file_extensions: [ini]
+scope: source.ini
+contexts:
+  main:
+    # Treat delimiters inside values as data (colors, URLs, paths, etc.).
+    - match: '^[ \t]*[;#][^\r\n]*'
+      scope: comment.line.ini
+    - match: '^[ \t]*\[[^\]\r\n]+\]'
+      scope: entity.name.section.ini
+    - match: '^[ \t]*([^\s=:;#][^=:\r\n]*?)[ \t]*([=:])[ \t]*([^\r\n]*)'
+      captures:
+        1: variable.other.ini
+        2: keyword.operator.assignment.ini
+        3: string.unquoted.ini

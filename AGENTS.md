@@ -2,10 +2,17 @@
 
 - Questions and ideas aren't permission to implement. Wait for an explicit
   request before starting implementation.
+- When Mario authorizes a roadmap, work through it independently, one
+  verifiable task at a time. Start with CAD formats. Continue to the next
+  unblocked task without asking for permission at each step. Record blockers
+  and evidence in the roadmap, not here.
 - Documentation-only changes, including `AGENTS.md`, `README.md`, and
   files under `docs/`, may be committed and pushed directly to `main`
-  without review. Changes that include non-documentation work need a pull
-  request for Mario to review and merge.
+  without review. All other changes require a pull request.
+- Mario delegates review and merging of PRs for authorized work to
+  Actuarius. Verify the changes and merge passing PRs without asking Mario
+  for separate approval. Respect required checks and branch protections.
+  If a merge is blocked, report why and continue with the next unblocked task.
 - Use `Actuarius <actuarius@formatlas.invalid>` as both Git author and
   committer for your commits. Set this per commit; don't change Mario's Git
   identity. Sign pull request descriptions as **Actuarius**.
