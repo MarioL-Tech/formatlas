@@ -27,6 +27,7 @@ The prototype changes tools with the active file:
 | Markdown (`.md`, `.markdown`) | Edit UTF-8 source with green comments and highlighted headings, links and code, or switch to a rendered preview with headings, tables, and code blocks. Markdown previews don't fetch images. | Read-write |
 | Python (`.py`), C (`.c`, `.h`), C++ (`.cpp`, `.hpp`, `.cc`, `.hh`, `.cxx`, `.hxx`, `.c++`, `.h++`), Rust (`.rs`) | Edit UTF-8 source with highlighted comments, strings, and keywords. Formatlas doesn't run code or follow references in source files. | Read-write |
 | Nix (`.nix`) | Edit UTF-8 Nix with highlighted comments, strings and keywords. Formatlas does not evaluate files. | Read-write |
+| INI (`.ini`) | Create and edit UTF-8 configuration files. Highlight sections, keys, values and full-line `;` or `#` comments without parsing or applying settings. | Read-write |
 | CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
 | JSON | Edit highlighted UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |

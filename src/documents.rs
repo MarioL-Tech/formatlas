@@ -37,6 +37,7 @@ pub enum DocumentKind {
     Cpp,
     Rust,
     Nix,
+    Ini,
     Json,
     Csv,
     Tsv,
@@ -52,6 +53,7 @@ impl DocumentKind {
             "cpp" | "hpp" | "cc" | "hh" | "cxx" | "hxx" | "c++" | "h++" => Self::Cpp,
             "rs" => Self::Rust,
             "nix" => Self::Nix,
+            "ini" => Self::Ini,
             "json" => Self::Json,
             "csv" => Self::Csv,
             "tsv" => Self::Tsv,
@@ -67,6 +69,7 @@ impl DocumentKind {
             Self::Cpp => Some("C++"),
             Self::Rust => Some("Rust"),
             Self::Nix => Some("Nix"),
+            Self::Ini => Some("INI"),
             Self::Json => Some("JSON"),
             _ => None,
         }
@@ -490,10 +493,14 @@ static SOURCE_HIGHLIGHT: LazyLock<SyntectSettings> = LazyLock::new(|| {
     };
 
     let mut settings = SyntectSettings::default();
-    let nix = SyntaxDefinition::load_from_str(include_str!("nix.sublime-syntax"), true, None)
-        .expect("bundled Nix grammar");
     let mut syntaxes = settings.ps.into_builder();
-    syntaxes.add(nix);
+    for grammar in [
+        include_str!("nix.sublime-syntax"),
+        include_str!("ini.sublime-syntax"),
+    ] {
+        syntaxes
+            .add(SyntaxDefinition::load_from_str(grammar, true, None).expect("bundled grammar"));
+    }
     settings.ps = syntaxes.build();
     // Keep the existing syntax theme. Its stock gray comments were too muted
     // against the workspace background, so override only the comment scopes.
@@ -660,6 +667,7 @@ mod tests {
             ("h++", DocumentKind::Cpp),
             ("rs", DocumentKind::Rust),
             ("nix", DocumentKind::Nix),
+            ("INI", DocumentKind::Ini),
         ] {
             let mut path = dir.path().join(format!("source.{extension}"));
             let original = "\u{feff}/* Größe */\r\n";
@@ -704,6 +712,25 @@ mod tests {
             .set_len(TEXT_LIMIT + 1)
             .unwrap();
         assert!(open_by_path(&path).is_err());
+    }
+
+    #[test]
+    fn ini_edits_preserve_comments_duplicate_keys_and_literal_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.ini");
+        let source = "; note\r\n[Größe]\r\nkey = a;b#c\r\nkey = 42\r\n# end";
+        std::fs::write(&path, source).unwrap();
+        let mut doc = open_by_path(&path).unwrap();
+        let Body::Source(text) = &mut doc.body else {
+            panic!("expected plain source")
+        };
+        *text = text.replace("42", "43");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        doc.save_current(&path);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            source.replace("42", "43")
+        );
     }
 
     fn checked_source_layout(
@@ -784,6 +811,12 @@ mod tests {
                         "# Heading\n\n<!-- α\nβ -->\n\n`<!-- π -->` and [web](https://example.org)\n",
                         &["<!-- α\nβ -->"],
                         &["Heading", "<!-- π -->", "https", " and "],
+                    ),
+                    (
+                        Ini,
+                        "  ; Grüße\r\n# note\n[Display]\ncolor = #88ccaa\npath: \"A;B#C\"",
+                        &["; Grüße", "# note"],
+                        &["Display", "#88ccaa", "color", "A;B#C"],
                     ),
                     (
                         Nix,
