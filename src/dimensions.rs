@@ -609,7 +609,14 @@ impl Dimensions {
         if let Some(text) = &reading.label {
             let galley =
                 painter.layout_no_wrap(text.clone(), FontId::proportional(13.0), Color32::GOLD);
-            let position = view.project(anchor) + vec2(8.0, -galley.size().y - 6.0);
+            let anchor = view.project(anchor);
+            let position = if let Marks::Angle(angle) = &reading.marks {
+                // Place the label beyond the arc, not over the corner.
+                let outward = (anchor - view.project(angle.origin)).normalized();
+                anchor + outward * (galley.size().length() * 0.5 + 8.0) - galley.size() * 0.5
+            } else {
+                anchor + vec2(8.0, -galley.size().y - 6.0)
+            };
             painter.rect_filled(
                 Rect::from_min_size(position, galley.size()).expand2(vec2(5.0, 3.0)),
                 4.0,
@@ -735,6 +742,21 @@ mod tests {
         let base = pick("angle 0 0 -2 0 0 4 .02");
         let front = pick("angle 0 -.444 2 0 0 -4 .04");
         let side = pick("angle .855 0 2 0 0 -4 .01");
+        let bottom = pick("angle .855 0 -2 0 0 4 .01");
+        // The sloped and bottom edges meet at the wedge tip, not between
+        // the two picks near the middle of the edges.
+        let tip = Vec3::new(0.857493, 0.445566, -0.257248);
+        for (first, second) in [(side, bottom), (bottom, side)] {
+            let angle = Angle::between(first, second);
+            assert!((angle.degrees - 30.0).abs() < 1e-8);
+            assert!(angle.origin.abs_diff_eq(tip, 1e-6));
+            for (end, reference) in [(angle.arc[0], first), (angle.arc[24], second)] {
+                let [a, b] = reference.edge.unwrap();
+                let t = (end - a).dot(b - a) / (b - a).length_squared();
+                assert!((0.0..1.0).contains(&t));
+                assert!(end.abs_diff_eq(a.lerp(b, t), 1e-6));
+            }
+        }
         assert_eq!(
             Reading::angle(slope, base).text,
             "Angle: 30° · Supplement: 150°"
