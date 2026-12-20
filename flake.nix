@@ -34,12 +34,11 @@
           ++ p.lib.optional p.stdenv.hostPlatform.isx86_64 (cadmpeg p))}:$PATH
         exec ${p.python3}/bin/python3 -I ${./tools/formatlas-cad-preview} "$@"
       '';
-      dxf = p:
-        let python = p.python3.withPackages (ps: [ ps.ezdxf ps.pillow ]);
-        in p.writeShellScriptBin "formatlas-dxf-svg" ''
-          export FORMATLAS_DXF_FONTS=${p.dejavu_fonts}/share/fonts
-          exec ${python}/bin/python3 ${./tools/formatlas-dxf-svg} "$@"
-        '';
+      dxfPython = p: p.python3.withPackages (ps: [ ps.ezdxf ps.pillow ]);
+      dxf = p: p.writeShellScriptBin "formatlas-dxf-svg" ''
+        export FORMATLAS_DXF_FONTS=${p.dejavu_fonts}/share/fonts
+        exec ${dxfPython p}/bin/python3 ${./tools/formatlas-dxf-svg} "$@"
+      '';
       pdfLinks = p: p.stdenv.mkDerivation {
         name = "formatlas-pdf-links";
         src = ./native/pdf_links.c;
@@ -77,6 +76,7 @@
           nativeCheckInputs = [ p.poppler-utils (dxf p) (step p) (pdfLinks p) ];
           preCheck = ''
             ${p.python3}/bin/python3 -I tests/cad_preview.py
+            ${dxfPython p}/bin/python3 -I tests/dxf_sheets.py
           '';
           cargoTestFlags = [ "--all-targets" "--" "--include-ignored" ];
           postInstall = ''

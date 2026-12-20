@@ -19,7 +19,7 @@ The prototype changes tools with the active file:
 | Inventor (`.ipt`, experimental) | [View a single converted solid](docs/inventor.md) from selected files. No assemblies, drawings, model-state switching, annotations, history or measurements. | Read-only |
 | SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows finely tessellated surfaces with smooth curved shading, not an assembly tree; OBJ shows geometry without materials. | Read-only |
-| DXF | Pan and zoom model space, measure supported lines, circles and arcs, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
+| DXF | Switch between model space and supported paper sheets. Pan and zoom either view. Measure supported lines, circles and arcs or export SVG in model space only. | Read-only |
 | PDF | Scroll continuously, jump by page number or an internal link, and open web links by clicking. Use **Ctrl+wheel** to zoom, or export the page at the center of the view as PNG. | Read-only |
 | DOCX | Read body and table text, follow bookmark links, or open HTTP(S) links by clicking. No page layout, embedded content, or field-based cross-references. | Read-only |
 | Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Use the centered play/pause and 10-second skip controls, seek on the timeline, or adjust volume on the right. Switching tabs pauses playback. Codec support depends on the GStreamer plugins installed. | Read-only |
@@ -79,6 +79,13 @@ units, not from preview pixels. Only simple, solid, top-level LINE, CIRCLE
 and ARC entities in the XY plane are eligible. The preview remains available
 without measurement data, including drawings over the 2,048-entity
 measurement limit. SVG export never includes measurement overlays.
+
+The DXF layout picker lists nonempty sheets (up to 128). Sheets load on
+selection; returning to **Model space** restores its zoom, position and
+measurement pins. Paper previews support millimeter sheets with 1:1 paper
+limits and rectangular, untwisted top-view viewports. Unsupported projections
+show an error rather than a partial sheet. These previews use the built-in
+palette, not linked plot styles or images. They are not scale prints.
 
 With a 3D measurement tool active, pause the pointer over the model to
 preview a target in cyan. A face is outlined by its boundary curves;

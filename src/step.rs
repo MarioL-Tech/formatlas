@@ -1,12 +1,11 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-use crate::loaders::{LoadResult, run};
+use crate::loaders::{LoadResult, run, source_stamp};
 
 const MAGIC: &[u8] = b"formatlas-mesh-v4\n";
 const TRIANGLE_LIMIT: usize = 3_000_000;
@@ -167,19 +166,6 @@ fn cache_dir() -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
     Some(root.join("formatlas"))
-}
-
-fn source_stamp(path: &Path) -> Option<String> {
-    let meta = File::open(path).ok()?.metadata().ok()?;
-    // ctime also detects replacement and in-place changes with restored mtime.
-    Some(format!(
-        "{} {} {} {} {}\n",
-        meta.dev(),
-        meta.ino(),
-        meta.len(),
-        meta.ctime(),
-        meta.ctime_nsec()
-    ))
 }
 
 fn cache_entry(dir: &Path, stamp: &str) -> PathBuf {
