@@ -46,9 +46,10 @@ measurement; select a second face, rotating the model if needed.
 Use the menu next to **Measure** to choose a mode manually or see
 **Overall size** along the model's X, Y and Z axes.
 Choose **Angle** and select two flat faces, two straight edges, or one
-of each. The app shows the smaller angle and its supplement when they
-differ. The arc marks the smaller angle, using the directions of the
-selected geometry even if the features don't intersect.
+of each. For two edges that share a corner, the arc marks the angle
+inside that corner. Otherwise it shows the smaller angle between the
+selected directions, even if the features don't intersect. The toolbar
+also shows the supplementary angle when it differs.
 The viewport marks the measured edge, the radius and its rim or
 cross-section, the distance between faces, or the overall bounds.
 The measurements use the original CAD surfaces and curves, not the
