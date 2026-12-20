@@ -51,6 +51,7 @@ enum Kind {
     Docx,
     Cad(step::Format),
     Fusion,
+    Inventor,
     Stl,
     Obj,
     ThreeMf,
@@ -70,6 +71,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "igs" | "iges" => Kind::Cad(step::Format::Iges),
         "brep" => Kind::Cad(step::Format::Brep),
         "f3d" => Kind::Fusion,
+        "ipt" => Kind::Inventor,
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
         "3mf" => Kind::ThreeMf,
@@ -343,11 +345,14 @@ impl Formatlas {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
-            Kind::Fusion => step::fusion(&source, stdin).map(|mesh| {
-                let label = if mesh.coarse {
-                    "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"
-                } else {
-                    "Fusion · Experimental conversion · Hidden bodies may appear"
+            Kind::Fusion | Kind::Inventor => step::converted(&source, stdin).map(|mesh| {
+                let label = match (kind == Kind::Inventor, mesh.coarse) {
+                    (true, false) => "Inventor · Experimental conversion · Geometry only",
+                    (true, true) => "Inventor · Experimental conversion (coarse) · Geometry only",
+                    (false, true) => {
+                        "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"
+                    }
+                    (false, false) => "Fusion · Experimental conversion · Hidden bodies may appear",
                 };
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
@@ -376,7 +381,11 @@ impl Formatlas {
                 Document::open(&source, kind).map(|doc| Loaded::Document(Box::new(doc)))
             }
         };
-        let view = View::Loading(Job::file(ctx, kind == Kind::Fusion, load));
+        let view = View::Loading(Job::file(
+            ctx,
+            matches!(kind, Kind::Fusion | Kind::Inventor),
+            load,
+        ));
         self.active = self.tabs.len();
         self.tabs.push(Tab {
             path,

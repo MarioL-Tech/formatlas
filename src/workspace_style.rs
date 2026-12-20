@@ -81,11 +81,27 @@ pub fn file_color(path: &Path, ui: &egui::Ui) -> Color32 {
         (Some(Kind::Pdf), true) => [255, 162, 143],
         (Some(Kind::Pdf), false) => [158, 53, 38],
         (
-            Some(Kind::Cad(_) | Kind::Fusion | Kind::Stl | Kind::Obj | Kind::ThreeMf | Kind::Dxf),
+            Some(
+                Kind::Cad(_)
+                | Kind::Inventor
+                | Kind::Fusion
+                | Kind::Stl
+                | Kind::Obj
+                | Kind::ThreeMf
+                | Kind::Dxf,
+            ),
             true,
         ) => [109, 223, 199],
         (
-            Some(Kind::Cad(_) | Kind::Fusion | Kind::Stl | Kind::Obj | Kind::ThreeMf | Kind::Dxf),
+            Some(
+                Kind::Cad(_)
+                | Kind::Inventor
+                | Kind::Fusion
+                | Kind::Stl
+                | Kind::Obj
+                | Kind::ThreeMf
+                | Kind::Dxf,
+            ),
             false,
         ) => [12, 107, 89],
         (Some(Kind::Media), true) => [203, 169, 255],

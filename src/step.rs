@@ -112,9 +112,9 @@ pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
 }
 
 // A conversion is neither the original CAD geometry nor a cacheable STEP file.
-pub fn fusion(path: &Path, stdin: std::process::Stdio) -> LoadResult<Geometry> {
+pub fn converted(path: &Path, stdin: std::process::Stdio) -> LoadResult<Geometry> {
     open_with_cache(path, None, || {
-        crate::loaders::run_with_stdin("formatlas-f3d-mesh", &["--watch"], path, stdin)
+        crate::loaders::run_with_stdin("formatlas-cad-preview", &["--watch"], path, stdin)
     })
 }
 

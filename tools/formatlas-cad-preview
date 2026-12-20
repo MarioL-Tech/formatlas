@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert a restricted Fusion part to a display mesh in a private Linux namespace."""
+"""Convert a supported CAD part to a display mesh in a private Linux namespace."""
 
 import json
 import os
@@ -12,7 +12,7 @@ import sys
 import threading
 
 MIB = 1024 * 1024
-UNSUPPORTED = "Could not verify the Fusion part geometry. Assemblies are unsupported. Export STEP from Fusion instead."
+UNSUPPORTED = "Could not verify the part geometry. Assemblies are unsupported. Export STEP from the original application instead."
 
 # Unknown diagnostics are not safe to ignore: even missing bodies can be warnings.
 DECODE = {
@@ -58,6 +58,20 @@ EXPORT = {
 }
 
 
+INVENTOR_DECODE = {
+    ("inventor", "rse.auxiliary-section-untyped", "warning"),
+    ("inventor", "rse.segment-pair-untyped", "warning"),
+    ("inventor", "parameter.scope-unresolved", "warning"),
+    ("inventor", "sketch.curve-native", "warning"),
+    ("inventor", "pmi.leader-native", "warning"),
+}
+INVENTOR_EXPORT = EXPORT | {
+    ("step", "pmi.annotation-not-written", "warning"),
+    ("step", "asset.document-omitted", "info"),
+    ("step", "product.bom-property-omitted", "info"),
+}
+
+
 def auxiliary_surfaces(message):
     # cadmpeg 0.7.11 lists omitted geometry only in text. Accept named
     # construction inputs of solved procedural surfaces, never a face itself.
@@ -89,25 +103,55 @@ def allowed(losses, policy):
     return True
 
 
-def supported(report):
+def inventor_part(coverage):
+    return (
+        coverage["active_kernel_carriers"] == 1
+        and coverage["ufrx_model_states"] <= 1
+        and all(coverage[key] == 0 for key in (
+            "assembly_occurrences", "assembly_placements", "assembly_record_issues",
+            "ufrx_occurrences", "design_unproduced_bodies", "external_references",
+            "embedded_references", "kernel_unknown_records", "kernel_unknown_surface_faces",
+        ))
+    )
+
+
+def supported(report, extension="f3d"):
     source = report["decode_report"]
     primary = source["identity"]["dialects"]["primary"]
     check = report["check_report"]
     model = check["entity_counts"]
     export = report["export"]
     step = export["census"]["counts"]
-    bodies = source["coverage"]["f3d/source.brep-bodies"]
+    coverage = source["coverage"]
+    if extension == "ipt":
+        if (primary["dialect"] != "inventor:cfb3-rse31-meta8"
+                or not inventor_part(coverage) or check["findings"] != []):
+            return False
+        bodies = 1
+        decode_policy, export_policy = INVENTOR_DECODE, INVENTOR_EXPORT
+        # STEP can represent a degenerate pole of a cone by a vertex loop
+        # instead of an edge loop with one zero-length edge.
+        poles = step.get("VERTEX_LOOP", 0)
+        if not 0 <= poles <= step.get("CONICAL_SURFACE", 0):
+            return False
+    elif extension == "f3d":
+        if (primary["dialect"] != "f3d:manifest-3-2-0-0"
+                or coverage["f3d/source.mesh-bodies"] != 0
+                or not isinstance(check["findings"], list)
+                or not all(f["check"] == "native_links" and f["severity"] == "warning"
+                           and f["rule"] == "f3d/validate.operand-unread" for f in check["findings"])):
+            return False
+        bodies = coverage["f3d/source.brep-bodies"]
+        decode_policy, export_policy = DECODE, EXPORT
+        poles = 0
+    else:
+        return False
     return (
         report["generator"].split("+")[0] == "cadmpeg 0.7.11"
         and report["status"] == "ok" and report["refusal"] is None
-        and primary["dialect"] == "f3d:manifest-3-2-0-0"
         and primary["admission"]["kind"] == "admitted"
         and source["transfer"]["geometry_transferred"] is True
         and 1 <= bodies <= 64
-        and source["coverage"]["f3d/source.mesh-bodies"] == 0
-        and isinstance(check["findings"], list)
-        and all(f["check"] == "native_links" and f["severity"] == "warning"
-                and f["rule"] == "f3d/validate.operand-unread" for f in check["findings"])
         and model["product_definitions"] == 1
         and model["bodies"] == model["regions"] == model["shells"] == bodies
         and model["occurrences"] == model["articulations"] == model["tessellations"] == 0
@@ -117,11 +161,11 @@ def supported(report):
         and step["MANIFOLD_SOLID_BREP"] == step["CLOSED_SHELL"] == bodies
         and step.get("NEXT_ASSEMBLY_USAGE_OCCURRENCE", 0) == step.get("OPEN_SHELL", 0) == 0
         and step["ADVANCED_FACE"] == model["faces"] > 0
-        and step["EDGE_LOOP"] == model["loops"]
-        and step["EDGE_CURVE"] == model["edges"]
-        and step["ORIENTED_EDGE"] == model["coedges"]
+        and step["EDGE_LOOP"] + poles == model["loops"]
+        and step["EDGE_CURVE"] + poles == model["edges"]
+        and step["ORIENTED_EDGE"] + poles == model["coedges"]
         and step["VERTEX_POINT"] == model["vertices"]
-        and allowed(source["losses"], DECODE) and allowed(export["losses"], EXPORT)
+        and allowed(source["losses"], decode_policy) and allowed(export["losses"], export_policy)
     )
 
 
@@ -131,13 +175,13 @@ def watch_tab():
     os._exit(1)
 
 
-def preview():
+def preview(extension):
     if "--watch" in sys.argv:
         threading.Thread(target=watch_tab, daemon=True).start()
     report = Path("/tmp/report.json")
     step = Path("/tmp/part.step")
     subprocess.run([
-        "/cadmpeg", "convert", "/input.f3d", "--no-salvage", "--reject-empty",
+        "/cadmpeg", "convert", f"/input.{extension}", "--no-salvage", "--reject-empty",
         "--reject-errors", "--reject-lossy", "--reject-lossy-floor", "error", "--geometry-findings",
         "--report", report, "-o", step,
     ], check=True, timeout=60, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -145,7 +189,7 @@ def preview():
     if report.stat().st_size > 8 * MIB:
         sys.exit(UNSUPPORTED)
     result = json.loads(report.read_bytes())
-    if not supported(result):
+    if not supported(result, extension):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     subprocess.run(["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"]), step],
@@ -154,10 +198,13 @@ def preview():
 
 
 def sandbox(source):
+    extension = source.suffix.lower().removeprefix(".")
+    if extension not in ("f3d", "ipt"):
+        sys.exit(UNSUPPORTED)
     if not source.is_file() or source.stat().st_size > 64 * MIB:
-        sys.exit("Fusion previews require a regular file up to 64 MiB.")
+        sys.exit("CAD conversions require a regular file up to 64 MiB.")
     if not shutil.which("bwrap"):
-        sys.exit("Install Bubblewrap (bwrap) to run isolated Fusion previews.")
+        sys.exit("Install Bubblewrap (bwrap) to run isolated CAD previews.")
     args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
             "--proc", "/proc", "--dev", "/dev", "--size", str(192 * MIB), "--tmpfs", "/tmp",
             "--chdir", "/tmp", "--setenv", "HOME", "/tmp", "--setenv", "RAYON_NUM_THREADS", "2"]
@@ -166,10 +213,10 @@ def sandbox(source):
     for name, dest in (("cadmpeg", "/cadmpeg"), ("formatlas-step-mesh", "/mesh")):
         program = shutil.which(name)
         if not program:
-            sys.exit(f"Missing {name}. Fusion previews require cadmpeg 0.7.11 and the STEP helper.")
+            sys.exit(f"Missing {name}. CAD conversions require cadmpeg 0.7.11 and the STEP helper.")
         args.extend(["--ro-bind", program, dest])
-    args.extend(["--ro-bind", str(source), "/input.f3d", "--ro-bind", __file__, "/preview.py",
-                 str(Path(sys.executable).resolve()), "-I", "/preview.py"])
+    args.extend(["--ro-bind", str(source), f"/input.{extension}", "--ro-bind", __file__, "/preview.py",
+                 str(Path(sys.executable).resolve()), "-I", "/preview.py", extension])
     if sys.argv[1:-1] == ["--watch"]:
         args.append("--watch")
     for limit, value in ((resource.RLIMIT_AS, 4096 * MIB), (resource.RLIMIT_FSIZE, 160 * MIB),
@@ -181,10 +228,10 @@ def sandbox(source):
 if __name__ == "__main__":
     try:
         if __file__ == "/preview.py":
-            preview()
+            preview(sys.argv[1])
         else:
             sandbox(Path(sys.argv[-1]).resolve(strict=True))
     except subprocess.TimeoutExpired:
-        sys.exit("Fusion preview timed out.")
+        sys.exit("CAD preview timed out.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError):
         sys.exit(UNSUPPORTED)
