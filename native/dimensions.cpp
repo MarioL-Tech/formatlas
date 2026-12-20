@@ -26,6 +26,7 @@
 #include <iostream>
 #include <limits>
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -75,6 +76,23 @@ bool has_curve(const TopoDS_Edge& edge) {
     return !BRep_Tool::Curve(edge, location, first, last).IsNull();
 }
 
+std::optional<gp_Cylinder> cylindrical_surface(const BRepAdaptor_Surface& surface) {
+    if (surface.GetType() == GeomAbs_Cylinder) return surface.Cylinder();
+    // IGES type 120 can encode a cylinder as a line revolved about a
+    // parallel axis. Use the actual generating line, never a fitted circle.
+    if (surface.GetType() == GeomAbs_SurfaceOfRevolution) {
+        const auto curve = surface.BasisCurve();
+        const auto axis = surface.AxeOfRevolution();
+        if (!curve.IsNull() && curve->GetType() == GeomAbs_Line &&
+            curve->Line().Direction().IsParallel(axis.Direction(), Precision::Angular())) {
+            const double radius = gp_Lin(axis).Distance(curve->Line().Location());
+            if (radius > Precision::Confusion())
+                return gp_Cylinder(gp_Ax3(axis.Location(), axis.Direction()), radius);
+        }
+    }
+    return std::nullopt;
+}
+
 class Dimensions {
 public:
     Dimensions(const TopoDS_Shape& shape, const ModelFrame& frame) : shape_(shape), frame_(frame) {}
@@ -93,7 +111,7 @@ public:
             end_args(in);
             faces(out, pick(first), pick(second));
         } else if (command == "faces" || command == "edge" || command == "round" || command == "auto" ||
-                   command == "angle") {
+                   command == "angle" || command == "center") {
             const auto ray = read_ray(in);
             double snap;
             if (!(in >> snap) || !std::isfinite(snap) || snap < 0.0) {
@@ -113,7 +131,8 @@ public:
             }
             if (command == "faces") hover_face(out, hit.face);
             else if (command == "edge") edge(out, hit, snap, hover);
-            else if (command == "round") round(out, hit, snap, hover);
+            else if (command == "round" || command == "center")
+                round(out, hit, snap, hover, command == "center");
             else if (command == "angle") angle_reference(out, hit, snap, hover);
             else automatic(out, hit, snap, hover);
         } else {
@@ -298,32 +317,44 @@ private:
         }
     }
 
-    void round(std::ostream& out, const FaceHit& hit, double snap, bool hover) const {
-        const auto rim = nearest_edge(hit, snap, true);
+    // Axis data is in original CAD coordinates, separate from the normalized
+    // guide. Spacing must not depend on pick depth or the display samples.
+    void write_axis(std::ostream& out, const gp_Pnt& center, const gp_Dir& direction) const {
+        write_xyz(out, center.XYZ());
+        write_xyz(out, direction.XYZ());
+    }
+
+    void round(std::ostream& out, const FaceHit& hit, double snap, bool hover, bool center) const {
+        const auto rim = nearest_edge(hit, snap, true, center);
         if (!rim.edge.IsNull()) {
             const BRepAdaptor_Curve curve(rim.edge);
             if (hover) hover_curve(out, curve);
-            else rim_guide(out, curve, rim.point);
+            else {
+                if (center) write_axis(out, curve.Circle().Location(), curve.Circle().Axis().Direction());
+                rim_guide(out, curve, rim.point);
+            }
             return;
         }
-        if (surface_guide(out, hit, "", hover)) return;
+        if (surface_guide(out, hit, "", hover, center)) return;
+        if (center) throw std::runtime_error("Pick a circular rim or cylindrical wall.");
         throw std::runtime_error("Pick a cylinder, sphere or circular edge.");
     }
 
-    bool surface_guide(std::ostream& out, const FaceHit& hit, const char* prefix, bool hover) const {
+    bool surface_guide(std::ostream& out, const FaceHit& hit, const char* prefix, bool hover,
+                       bool axis_only = false) const {
         const BRepAdaptor_Surface surface(hit.face);
-        if (surface.GetType() == GeomAbs_Cylinder) {
-            const auto cylinder = surface.Cylinder();
-            const auto axis = cylinder.Axis();
+        if (const auto cylinder = cylindrical_surface(surface)) {
+            const auto axis = cylinder->Axis();
             const gp_Vec along(axis.Direction());
             const gp_Pnt origin = axis.Location();
             const gp_Pnt center = origin.Translated(along * gp_Vec(origin, hit.point).Dot(along));
+            if (!hover && axis_only) write_axis(out, center, axis.Direction());
             if (!hover) out << prefix;
-            round_guide(out, cylinder.Radius(), center, hit.point,
+            round_guide(out, cylinder->Radius(), center, hit.point,
                         along.Crossed(gp_Vec(center, hit.point)), hover);
             return true;
         }
-        if (surface.GetType() == GeomAbs_Sphere) {
+        if (!axis_only && surface.GetType() == GeomAbs_Sphere) {
             const auto sphere = surface.Sphere();
             const gp_Pnt center = sphere.Location();
             const gp_Ax2 plane(center, gp_Dir(gp_Vec(center, hit.point)));

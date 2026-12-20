@@ -27,6 +27,7 @@ enum Tool {
     Faces,
     Round,
     Angle,
+    Centers,
     Bounds,
 }
 
@@ -39,6 +40,7 @@ impl Tool {
             Self::Faces => "Face distance",
             Self::Round => "Diameter / radius",
             Self::Angle => "Angle",
+            Self::Centers => "Center distance",
             Self::Bounds => "Overall size",
         }
     }
@@ -54,6 +56,8 @@ impl Tool {
             Self::Round => "Click a cylinder, sphere, or just inside a circular rim",
             Self::Angle if first => "Click the second flat face or straight edge",
             Self::Angle => "Click the first flat face or straight edge",
+            Self::Centers if first => "Pick a second, parallel rim or cylinder",
+            Self::Centers => "Pick the first circular rim or cylindrical wall",
             Self::Bounds => "",
         }
     }
@@ -85,6 +89,8 @@ enum Marks {
     },
     AngleReference(Reference),
     Angle(Box<Angle>),
+    Center(Arc<Center>),
+    Centers([Arc<Center>; 2]),
     Edge {
         at: Vec3,
         path: Vec<Vec3>,
@@ -98,7 +104,35 @@ enum Marks {
     Bounds([Vec3; 2]),
 }
 
+struct Center {
+    // Only the original axis point and direction enter the dimension.
+    point: DVec3,
+    direction: DVec3,
+    unit: LengthUnit,
+    at: Vec3,
+    rim: Vec<Vec3>,
+}
+
 impl Reading {
+    fn centers(first: &Arc<Center>, second: &Arc<Center>) -> LoadResult<Self> {
+        if first.direction.cross(second.direction).length() > 1e-9 {
+            return Err("Axes aren't parallel. Pick a parallel rim or cylinder.".into());
+        }
+        let distance = (second.point - first.point).cross(first.direction).length();
+        if !distance.is_finite() {
+            return Err(INVALID.into());
+        }
+        if distance <= 1e-7 {
+            return Err("Same axis. Pick a different rim or cylinder.".into());
+        }
+        let size = format!("{} {}", number(distance), first.unit.label());
+        Ok(Self {
+            text: format!("Center distance: {size}"),
+            label: Some(size),
+            marks: Marks::Centers([first.clone(), second.clone()]),
+        })
+    }
+
     fn angle(first: Reference, second: Reference) -> Self {
         let guide = Angle::between(first, second);
         let value = format!("{}°", number(guide.degrees));
@@ -239,6 +273,25 @@ fn parse(tool: Tool, line: &str, unit: LengthUnit) -> LoadResult<Reading> {
                 format!("Minimum distance: {size}"),
                 Some(size),
                 Marks::Between([fields.point()?, fields.point()?]),
+            )
+        }
+        Tool::Centers => {
+            let point = fields.vector()?;
+            let direction = fields.vector()?.try_normalize().ok_or(INVALID)?;
+            // Same guide as diameter/radius, prefixed with the native axis.
+            let _radius = fields.length()?;
+            let at = fields.point()?;
+            let _picked = fields.point()?;
+            (
+                Tool::Centers.prompt(true).into(),
+                None,
+                Marks::Center(Arc::new(Center {
+                    point,
+                    direction,
+                    unit,
+                    at,
+                    rim: fields.path()?,
+                })),
             )
         }
         Tool::Round => {
@@ -399,6 +452,7 @@ pub struct Dimensions {
     tool: Option<Tool>,
     first: Option<Ray>,
     first_angle: Option<Reference>,
+    first_center: Option<Reading>,
     first_vertex: Option<Vec3>,
     session: SharedSession,
     hover: hover::Hover,
@@ -423,20 +477,32 @@ impl Dimensions {
         {
             let auto_ray = pending.auto_ray;
             self.pending = None;
-            self.result = Some(result.map(|reading| {
+            self.result = Some(result.and_then(|reading| {
                 match reading.marks {
                     Marks::FirstFace(_) => self.first = auto_ray,
                     Marks::FirstVertex { vertex, .. } => self.first_vertex = Some(vertex),
                     Marks::Between(_) => self.first_vertex = None,
                     Marks::AngleReference(reference) => {
                         if let Some(first) = self.first_angle.take() {
-                            return Reading::angle(first, reference);
+                            return Ok(Reading::angle(first, reference));
                         }
                         self.first_angle = Some(reference);
                     }
+                    Marks::Center(ref center) => {
+                        if let Some(Reading {
+                            marks: Marks::Center(first),
+                            ..
+                        }) = &self.first_center
+                        {
+                            let pair = Reading::centers(first, center)?;
+                            self.first_center = None;
+                            return Ok(pair);
+                        }
+                        self.first_center = Some(reading.clone());
+                    }
                     _ => {}
                 }
-                reading
+                Ok(reading)
             }));
         }
     }
@@ -467,6 +533,7 @@ impl Dimensions {
                 Tool::Faces,
                 Tool::Round,
                 Tool::Angle,
+                Tool::Centers,
                 Tool::Bounds,
             ],
             CadMesh::Step(_) => return,
@@ -545,6 +612,7 @@ impl Dimensions {
         self.result = None;
         self.first = None;
         self.first_angle = None;
+        self.first_center = None;
         self.first_vertex = None;
     }
 
@@ -583,6 +651,7 @@ impl Dimensions {
             Tool::Edge => (tool, format!("edge {ray} {snap}"), None),
             Tool::Round => (tool, format!("round {ray} {snap}"), None),
             Tool::Angle => (tool, format!("angle {ray} {snap}"), None),
+            Tool::Centers => (tool, format!("center {ray} {snap}"), None),
             Tool::Faces => {
                 if let Some(first) = self.first.take() {
                     (tool, format!("faces {first} {ray}"), None)
@@ -625,6 +694,9 @@ impl Dimensions {
         }
         if let Some(Ok(reading)) = &self.result {
             reading.paint(ui, painter, view, None);
+        } else if let Some(first) = &self.first_center {
+            // A missed or incompatible second pick leaves the first selected.
+            first.paint(ui, painter, view, None);
         }
     }
 }
@@ -664,6 +736,27 @@ impl Reading {
             Marks::AngleReference(reference) => {
                 reference_mark(reference);
                 return;
+            }
+            Marks::Center(center) => {
+                guide(&center.rim);
+                dot(center.at);
+                return;
+            }
+            Marks::Centers([a, b]) => {
+                guide(&a.rim);
+                guide(&b.rim);
+                // Project the second center onto the first section plane.
+                let axis = a.direction.as_vec3();
+                let end = b.at - axis * (b.at - a.at).dot(axis);
+                guide(&[a.at, end]);
+                painter.line_segment(
+                    [view.project(b.at), view.project(end)],
+                    Stroke::new(1.0, Color32::GOLD),
+                );
+                dot(a.at);
+                dot(b.at);
+                dot(end);
+                (a.at + end) * 0.5
             }
             Marks::Angle(angle) => {
                 for reference in &angle.references {
@@ -723,6 +816,81 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn center_distance_uses_parallel_native_axes_not_display_positions() {
+        let axis = |point, direction| {
+            Arc::new(Center {
+                point,
+                direction,
+                unit: LengthUnit::Source,
+                at: Vec3::ZERO,
+                rim: Vec::new(),
+            })
+        };
+        let a = axis(DVec3::new(1.0, 2.0, 3.0), DVec3::X);
+        let b = axis(DVec3::new(-8.0, 5.0, 7.0), -DVec3::X);
+        assert_eq!(
+            Reading::centers(&a, &b).unwrap().text,
+            "Center distance: 5 source units"
+        );
+        assert_eq!(
+            Reading::centers(&b, &a).unwrap().label.as_deref(),
+            Some("5 source units")
+        );
+        assert!(Reading::centers(&a, &axis(a.point + DVec3::X, DVec3::X)).is_err());
+        assert!(Reading::centers(&a, &axis(b.point, DVec3::Y)).is_err());
+        assert!(
+            parse(
+                Tool::Centers,
+                "ok 0 0 0 0 0 0 1 0 0 0 1 0 0 2 0 0 0 1 0 0",
+                LengthUnit::Source
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn measures_iges_hole_spacing_from_either_rim_or_revolved_wall() {
+        use crate::step;
+        let path = std::fs::canonicalize("tests/fixtures/hole-spacing.iges").unwrap();
+        let model = step::open(&path, step::Format::Iges).unwrap();
+        let source = model.measure_source.unwrap();
+        let session = SharedSession::default();
+        let pick = |ray: &str| {
+            let line = session.request(&source, &format!("center {ray}")).unwrap();
+            let reading = parse(Tool::Centers, &line, model.length_unit).unwrap();
+            assert!(reading.label.is_none());
+            let Marks::Center(center) = reading.marks else {
+                panic!()
+            };
+            assert_eq!(center.rim.len(), 49);
+            center
+        };
+        let top = pick("-.14 -.24 2 0 0 -4 .035");
+        let bottom = pick("-.14 -.24 -2 0 0 4 .035");
+        let wall = pick("-.98 -.24 2 1.6 0 -4 .015");
+        let rim = pick(".46 .24 2 0 0 -4 .035");
+        let other_wall = pick("-.39 .24 2 1.6 0 -4 .015");
+        assert!(Reading::centers(&top, &bottom).is_err());
+        assert!(Reading::centers(&top, &wall).is_err());
+        for first in [&top, &bottom, &wall] {
+            for second in [&rim, &other_wall] {
+                let pair = Reading::centers(first, second).unwrap();
+                assert_eq!(pair.text, "Center distance: 10 mm");
+                assert_eq!(pair.label.as_deref(), Some("10 mm"));
+            }
+        }
+        assert!(session.request(&source, "center 0 0 2 0 0 -4 .01").is_err());
+        assert!(
+            session
+                .request(&source, "hover center -.39 .24 2 1.6 0 -4 .015")
+                .unwrap()
+                .starts_with("ok 1 49 ")
+        );
+        source.verify().unwrap();
+    }
 
     #[test]
     fn displays_native_values_without_converting_from_mesh_units() {
