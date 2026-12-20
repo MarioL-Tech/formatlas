@@ -121,6 +121,35 @@ pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
     Ok(mesh)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Preview {
+    Inventor,
+    Fusion,
+    SolidCraft,
+}
+
+impl Preview {
+    pub fn label(self, coarse: bool) -> &'static str {
+        match (self, coarse) {
+            (Self::Inventor, false) => "Inventor · Experimental conversion · Geometry only",
+            (Self::Inventor, true) => "Inventor · Experimental conversion (coarse) · Geometry only",
+            (Self::Fusion, false) => "Fusion · Experimental conversion · Hidden bodies may appear",
+            (Self::Fusion, true) => {
+                "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"
+            }
+            (Self::SolidCraft, false) => "SolidCraft · Experimental saved cache preview",
+            (Self::SolidCraft, true) => "SolidCraft · Experimental saved cache preview (coarse)",
+        }
+    }
+}
+
+// A conversion is neither the original CAD geometry nor a cacheable STEP file.
+pub fn converted(path: &Path, stdin: std::process::Stdio) -> LoadResult<Geometry> {
+    open_with_cache(path, None, || {
+        crate::loaders::run_with_stdin("formatlas-cad-preview", &["--watch"], path, stdin)
+    })
+}
+
 fn cache_dir() -> Option<PathBuf> {
     let root = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
