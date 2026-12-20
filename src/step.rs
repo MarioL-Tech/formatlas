@@ -121,6 +121,13 @@ pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
     Ok(mesh)
 }
 
+// A conversion is neither the original CAD geometry nor a cacheable STEP file.
+pub fn fusion(path: &Path, stdin: std::process::Stdio) -> LoadResult<Geometry> {
+    open_with_cache(path, None, || {
+        crate::loaders::run_with_stdin("formatlas-f3d-mesh", &["--watch"], path, stdin)
+    })
+}
+
 fn cache_dir() -> Option<PathBuf> {
     let root = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)

@@ -10,6 +10,30 @@
       mediaDev = p: with p.gst_all_1; [ gstreamer gst-plugins-base ];
       mediaPath = p: with p.gst_all_1; p.lib.makeSearchPath "lib/gstreamer-1.0"
         [ gstreamer.out gst-plugins-base gst-plugins-good gst-libav ];
+      cadmpeg = p: p.stdenv.mkDerivation rec {
+        pname = "cadmpeg";
+        version = "0.7.11";
+        src = p.fetchurl {
+          name = "cadmpeg-${version}.tar.xz";
+          url = "https://github.com/cadmpeg/cadmpeg/releases/download/v${version}/cadmpeg-x86_64-unknown-linux-gnu.tar.xz";
+          hash = "sha256-MDK+dFxLCrwb3jtXVQUPmGX6bAMJxxwG3cxbSgzgu0k=";
+        };
+        nativeBuildInputs = [ p.autoPatchelfHook ];
+        buildInputs = [ p.stdenv.cc.cc.lib ];
+        installPhase = ''
+          install -Dm755 cadmpeg "$out/bin/cadmpeg"
+          install -Dm644 LICENSE "$out/share/licenses/cadmpeg/LICENSE"
+        '';
+        meta = {
+          license = p.lib.licenses.asl20;
+          platforms = [ "x86_64-linux" ];
+        };
+      };
+      fusion = p: p.writeShellScriptBin "formatlas-f3d-mesh" ''
+        export PATH=${p.lib.makeBinPath ([ p.bubblewrap (step p) ]
+          ++ p.lib.optional p.stdenv.hostPlatform.isx86_64 (cadmpeg p))}:$PATH
+        exec ${p.python3}/bin/python3 -I ${./tools/formatlas-f3d-mesh} "$@"
+      '';
       dxf = p:
         let python = p.python3.withPackages (ps: [ ps.ezdxf ps.pillow ]);
         in p.writeShellScriptBin "formatlas-dxf-svg" ''
@@ -40,6 +64,7 @@
     in {
       packages = eachLinux (p: {
         step-mesh = step p;
+        f3d-mesh = fusion p;
         default = p.rustPlatform.buildRustPackage {
           pname = "formatlas";
           version = "0.1.0";
@@ -50,10 +75,13 @@
           env.GST_PLUGIN_SYSTEM_PATH_1_0 = mediaPath p;
           # Exercise the external readers as well as dependency-free tests.
           nativeCheckInputs = [ p.poppler-utils (dxf p) (step p) (pdfLinks p) ];
+          preCheck = ''
+            ${p.python3}/bin/python3 -I tests/fusion.py
+          '';
           cargoTestFlags = [ "--all-targets" "--" "--include-ignored" ];
           postInstall = ''
             wrapProgram "$out/bin/formatlas" \
-              --prefix PATH : ${p.lib.makeBinPath [ (step p) (dxf p) (pdfLinks p) p.poppler-utils ]} \
+              --prefix PATH : ${p.lib.makeBinPath [ (step p) (fusion p) (dxf p) (pdfLinks p) p.poppler-utils ]} \
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${mediaPath p} \
               --prefix LD_LIBRARY_PATH : ${p.lib.makeLibraryPath (graphics p)}
           '';
@@ -63,7 +91,7 @@
 
       devShells = eachLinux (p: {
         default = p.mkShell {
-          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) (dxf p) (pdfLinks p) p.gst_all_1.gstreamer ];
+          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) (fusion p) (dxf p) (pdfLinks p) p.gst_all_1.gstreamer ];
           buildInputs = graphics p ++ mediaDev p;
           GST_PLUGIN_SYSTEM_PATH_1_0 = mediaPath p;
           LD_LIBRARY_PATH = p.lib.makeLibraryPath (graphics p);

@@ -15,14 +15,14 @@
 #include <string_view>
 
 namespace {
-TopoDS_Shape preview_fixture() {
+TopoDS_Shape cylinders(int count) {
     // Repeat a curved part at different locations to exceed the budget at
     // normal detail while still fitting with the coarser tessellation.
     const auto cylinder = BRepPrimAPI_MakeCylinder(0.55, 1.0).Shape();
     BRep_Builder builder;
     TopoDS_Compound assembly;
     builder.MakeCompound(assembly);
-    for (int i = 0; i < 14000; ++i) {
+    for (int i = 0; i < count; ++i) {
         gp_Trsf transform;
         transform.SetTranslation(gp_Vec(1.4 * (i % 80), 1.4 * (i / 80), 0.0));
         builder.Add(assembly, cylinder.Moved(TopLoc_Location(transform)));
@@ -41,8 +41,10 @@ int main(int argc, char** argv) {
         IGESControl_Writer writer("INCH", 1);
         return writer.AddShape(shape) && writer.Write(argv[1]) ? 0 : 1;
     }
-    if (argc == 3 && option != "--preview" && option != "--hole" && option != "--wedge") return 1;
-    auto shape = option == "--preview" ? preview_fixture() : BRepPrimAPI_MakeBox(20.0, 10.0, 6.0).Shape();
+    if (argc == 3 && option != "--preview" && option != "--pair" &&
+        option != "--hole" && option != "--wedge") return 1;
+    auto shape = option == "--preview" ? cylinders(14000) : BRepPrimAPI_MakeBox(20.0, 10.0, 6.0).Shape();
+    if (option == "--pair") shape = cylinders(2);
     if (option == "--wedge") {
         // A 6 mm rise over 6√3 mm gives a 30° slope relative to the base.
         shape = BRepPrimAPI_MakeWedge(20.0, 6.0 * std::sqrt(3.0), 6.0,
