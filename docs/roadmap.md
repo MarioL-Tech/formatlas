@@ -17,6 +17,10 @@ cannot reproduce geometry, record the failing case and move on.
 | CAD-06 | Static GLB, then glTF | Test indexed and non-indexed triangles, nested transforms, units and missing buffers. Label as mesh geometry. No network resources. |
 | CAD-07 | Drawing formats | Verify DXF layers and paper space separately, then test DWG and DGN readers against dimensions, arc sweeps and block transforms. |
 | CAD-08 | Larger CAD families | Evaluate IFC, JT, SOLIDWORKS, CATIA, Creo, NX and Solid Edge separately. Require real samples and an offline open-source reader for each capability. |
+| CAD-09 | Smart measurements | Check parallel hole spacing, local wall thickness, trimmed face area, total area and volume against original CAD geometry. Never infer a solid from open surfaces. |
+| CAD-10 | STEP assembly hierarchy | Distinguish repeated components from their definitions. Check world-space placement, missing references and isolated loading before showing a component tree. |
+| CAD-11 | Assembly interaction | Highlight, hide and isolate individual occurrences. Keep hidden geometry out of picking and printing. Preserve the original document and each tab's view. |
+| CAD-12 | Broader CAD coverage | Revisit blocked readers with reproducible geometry and visibility tests. Keep native dimensions separate from converted previews. |
 
 For each import, check a successful case and a refusal, source hashes,
 size limits and the actual desktop view. Check orientation and scale
@@ -30,8 +34,17 @@ ordinary Linux as well as NixOS before claiming distribution support.
 
 ## Next and blocked
 
-**Next: document layouts and links.** Start with saved DOCX cross-references
-to bookmarks. Never execute a field or fetch external documents.
+**Next: CAD-10, STEP assemblies.** CAD-01–08 evaluated readers; that
+did not finish CAD support. Continue CAD before document layout work.
+Keep measurement pins temporary and tab-local by default.
+
+An isolated Open Cascade XCAF probe resolved a two-level STEP assembly
+with four occurrences of one block. The ordinary mesh reader reproduced
+all 32 placed corners (overall 30 × 20 × 16 mm), but a flattened STEP
+with the same geometry had no occurrence hierarchy. Corrupting one
+occurrence reference still yielded four plausible shapes in XCAF,
+despite a global reader failure. Check diagnostics, not just shape counts.
+XCAF can open external files: prevent that before integrating the reader.
 
 - **CAD-02 — FreeCAD links:** FreeCAD 1.1.1 produced three visible solids
   for a rotated block, rotated parent with a child, and an internal linked
@@ -121,6 +134,20 @@ to bookmarks. Never execute a field or fetch external documents.
   saved SOLIDWORKS part preview. Of 23 public examples, 19 matched
   original-body volumes and tight bounds. Two multi-body parts and two
   older versions were refused. No assemblies, drawings or measurements.
+- [#51](https://github.com/MarioL-Tech/formatlas/pull/51): follow saved
+  DOCX REF and PAGEREF links to local bookmarks without evaluating fields.
+- **CAD-09** [#52](https://github.com/MarioL-Tech/formatlas/pull/52):
+  center distance. The two-hole plate measured 10 mm in STEP and IGES,
+  10 source units in BREP. Top and bottom rims and wall sections at
+  different depths gave the same spacing.
+- **CAD-09** [#53](https://github.com/MarioL-Tech/formatlas/pull/53):
+  local thickness along the inward normal. Independent FreeCAD sections
+  confirmed 6 mm on an obliquely viewed box, 3 mm to a bore and
+  3.464102 mm on a 30° slope. Not a global minimum thickness search.
+- **CAD-09** [#54](https://github.com/MarioL-Tech/formatlas/pull/54):
+  face area and single-solid area and volume. Analytic checks covered
+  a box, sphere, through holes, internal cavity and transformed parts.
+  Open surface sets allow face area but not volume or wall thickness.
 
 ## Linux prototype
 
