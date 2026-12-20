@@ -16,7 +16,7 @@ The prototype changes tools with the active file:
 | Supported formats | What you can do | Access |
 | --- | --- | --- |
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows finely tessellated surfaces with smooth curved shading, not an assembly tree; OBJ shows geometry without materials. | Read-only |
-| DXF | Pan and zoom model space, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
+| DXF | Pan and zoom model space, measure supported lines, circles and arcs, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
 | PDF | Scroll continuously, jump by page number or an internal link, and open web links by clicking. Use **Ctrl+wheel** to zoom, or export the page at the center of the view as PNG. | Read-only |
 | DOCX | Read body and table text, follow bookmark links, or open HTTP(S) links by clicking. No page layout, embedded content, or field-based cross-references. | Read-only |
 | Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Use the centered play/pause and 10-second skip controls, seek on the timeline, or adjust volume on the right. Switching tabs pauses playback. Codec support depends on the GStreamer plugins installed. | Read-only |
@@ -63,6 +63,14 @@ triangle under the pointer. These are measurements of the loaded mesh,
 not the original CAD features. Triangulation can introduce diagonal edges.
 STL and OBJ show source units, not assumed millimeters. 3MF uses the model
 unit and includes build-item and component transforms.
+
+In DXF model space, **Measure** highlights supported strokes on hover.
+Click a line for its length, a circle for its diameter and radius, or an
+arc for its radius and sweep. Values come from the DXF entity in drawing
+units, not from preview pixels. Only simple, solid, top-level LINE, CIRCLE
+and ARC entities in the XY plane are eligible. The preview remains available
+without measurement data, including drawings over the 2,048-entity
+measurement limit. SVG export never includes measurement overlays.
 
 **Pin** keeps a completed measurement visible while you take another.
 Drag a pinned label to move it. Use **Pinned** to remove individual

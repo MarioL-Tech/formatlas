@@ -4,6 +4,7 @@ mod controls;
 mod dimensions;
 mod documents;
 mod docx;
+mod dxf_measure;
 mod export;
 mod gif_preview;
 mod ink;
@@ -93,6 +94,7 @@ enum Loaded {
     Docx(Docx),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
+    Dxf(egui::ColorImage, Option<dxf_measure::Geometry>),
     Animation(gif_preview::Animation),
     Media(Box<Media>),
     Document(Box<Document>),
@@ -348,7 +350,9 @@ impl Formatlas {
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "OBJ geometry only")),
             Kind::ThreeMf => mesh_files::three_mf::open(&source)
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "3MF geometry only")),
-            Kind::Dxf => loaders::dxf(&source).map(|(image, label)| Loaded::Picture(image, label)),
+            Kind::Dxf => {
+                loaders::dxf(&source).map(|(image, geometry)| Loaded::Dxf(image, geometry))
+            }
             Kind::Svg => loaders::svg(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Raster => {
                 if source
@@ -556,6 +560,9 @@ impl Formatlas {
                         description,
                         matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)),
                     )),
+                    Ok(Loaded::Dxf(image, geometry)) => {
+                        View::Picture(Picture::dxf(ctx, image, geometry))
+                    }
                     Ok(Loaded::Media(media)) => View::Media(media),
                     Ok(Loaded::Animation(animation)) => {
                         View::Picture(Picture::animated(ctx, animation))

@@ -1,16 +1,104 @@
 #!/usr/bin/env python3
 """Render DXF model space to SVG on stdout. Never modify the DXF."""
+import math
 import os
 import pathlib
+import re
 import sys
 
 import ezdxf
 from ezdxf.addons.drawing import Frontend, RenderContext, layout, svg
 from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration, ImagePolicy
 from ezdxf.fonts.fonts import font_manager
+from ezdxf.math import arc_angle_span_deg
 
 
-def main(path: pathlib.Path) -> None:
+MAX_MEASUREMENTS = 2048
+
+
+def native_measurement(entity, kinds):
+    """Only unprojected, zero-thickness primitives in the world XY plane."""
+    kind = entity.dxftype()
+    d = entity.dxf
+    if kind not in kinds or entity.proxy_graphic or d.thickness or d.extrusion != (0, 0, 1):
+        return None
+    if kind == "LINE":
+        if d.start.z or d.end.z or not all(map(math.isfinite, (*d.start, *d.end))):
+            return None
+        length = math.hypot(d.end.x - d.start.x, d.end.y - d.start.y)
+        return ("L", length) if 0 < length < math.inf else None
+    if d.center.z or not all(map(math.isfinite, d.center)) or not 0 < 2 * d.radius < math.inf:
+        return None
+    if kind == "CIRCLE":
+        return ("C", d.radius)
+    if not all(map(math.isfinite, (d.start_angle, d.end_angle))):
+        return None
+    sweep = arc_angle_span_deg(d.start_angle, d.end_angle)
+    return ("A", d.radius, sweep) if 0 < sweep <= 360 else None
+
+
+class MeasurementSvg(svg.SVGBackend):
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+        self.measurements = {}
+
+    def make_backend(self, page, settings):
+        return MeasurementPaths(page, settings, self.model, self.measurements)
+
+
+class MeasurementPaths(svg.SVGRenderBackend):
+    """Tag the actual placed SVG paths, not a second projection of the DXF."""
+
+    def __init__(self, page, settings, model, measurements):
+        super().__init__(page, settings)
+        self.model = model
+        self.measurements = measurements
+
+    def draw_line(self, start, end, properties):
+        before = len(self.entities)
+        super().draw_line(start, end, properties)
+        self.tag(before, properties, ("LINE",))
+
+    def draw_path(self, path, properties):
+        before = len(self.entities)
+        super().draw_path(path, properties)
+        self.tag(before, properties, ("CIRCLE", "ARC"))
+
+    # Dashed lines arrive via draw_solid_lines and are deliberately not tagged.
+    def tag(self, before, properties, kinds):
+        if len(self.entities) != before + 1 or len(self.measurements) > MAX_MEASUREMENTS:
+            return
+        try:
+            handle = properties.handle
+            if not isinstance(handle, str) or not re.fullmatch(r"[0-9A-Fa-f]{1,16}", handle):
+                return
+            entity = self.model.doc.entitydb.get(handle)
+            if entity is None or entity.is_virtual or entity.dxf.owner != self.model.layout_key:
+                return
+            value = native_measurement(entity, kinds)
+            if value is None:
+                return
+            color, opacity = self.resolve_color(properties.color)
+            if opacity == 0 or color.lower() == self.background.attrib["fill"].lower():
+                return
+            if self.resolve_stroke_width(properties.lineweight) <= 0:
+                return
+            if handle in self.measurements:
+                # More than one emitted path for this handle: not a plain primitive.
+                old, _ = self.measurements[handle]
+                old.attrib.pop("id", None)
+                self.measurements[handle] = (old, None)
+                return
+            element = self.entities[-1]
+            element.set("id", f"dxf-measure-{handle}")
+            self.measurements[handle] = (element, value)
+        except Exception:
+            # Measurements are optional; leave the rendering intact.
+            return
+
+
+def main(path: pathlib.Path, measure: bool = False) -> None:
     if path.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("This DXF exceeds the viewer's 32 MiB limit.")
     if font_dir := os.environ.get("FORMATLAS_DXF_FONTS"):
@@ -19,7 +107,8 @@ def main(path: pathlib.Path) -> None:
     model = drawing.modelspace()
     if not len(model):
         raise ValueError("This DXF has no entities in model space.")
-    backend = svg.SVGBackend()
+    # Do not tag geometry replayed through a projected layout viewport.
+    backend = MeasurementSvg(model) if measure and not model.query("VIEWPORT") else svg.SVGBackend()
     Frontend(
         RenderContext(drawing), backend, config=Configuration(
             image_policy=ImagePolicy.IGNORE, background_policy=BackgroundPolicy.BLACK
@@ -32,12 +121,25 @@ def main(path: pathlib.Path) -> None:
     if len(result) > 24 * 1024 * 1024:
         raise ValueError("The DXF preview exceeds the viewer's size limit.")
     sys.stdout.buffer.write(result)
+    if isinstance(backend, MeasurementSvg) and 0 < len(backend.measurements) <= MAX_MEASUREMENTS:
+        # NUL cannot occur in the SVG. Keep default export byte-for-byte unchanged.
+        rows = ["1"]
+        for handle, (_, value) in backend.measurements.items():
+            if value is not None:
+                rows.append(" ".join(map(str, (handle, *value))))
+        metadata = "\n".join(rows).encode("ascii")
+        if len(rows) > 1 and len(metadata) <= 256 * 1024:
+            sys.stdout.buffer.write(b"\0" + metadata)
 
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 2:
-            raise ValueError("Usage: formatlas-dxf-svg FILE.dxf")
-        main(pathlib.Path(sys.argv[1]))
+        args = sys.argv[1:]
+        if len(args) == 1:
+            main(pathlib.Path(args[0]))
+        elif len(args) == 2 and args[0] == "--measure":
+            main(pathlib.Path(args[1]), measure=True)
+        else:
+            raise ValueError("Usage: formatlas-dxf-svg [--measure] FILE.dxf")
     except Exception as error:
         sys.exit(str(error))
