@@ -1,24 +1,27 @@
 use std::{
     io::{BufRead, BufReader, Read, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::Arc,
 };
 
 use eframe::egui::{self, Color32, Pos2, Shape, Stroke, Vec2};
 use glam::{DVec3, Vec3};
 
 use crate::{
-    cad_renderer::CadView,
+    cad_renderer::{CadMesh, CadView},
     loaders::{Job, LoadResult},
     measurements::{self, Pins},
     step::{LengthUnit, MeasureSource},
 };
 
 mod angle;
+mod mesh;
 use angle::{Angle, Reference};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Auto,
+    Vertices,
     Edge,
     Faces,
     Round,
@@ -30,6 +33,7 @@ impl Tool {
     fn label(self) -> &'static str {
         match self {
             Self::Auto => "Automatic",
+            Self::Vertices => "Vertex distance",
             Self::Edge => "Edge length",
             Self::Faces => "Face distance",
             Self::Round => "Diameter / radius",
@@ -42,6 +46,7 @@ impl Tool {
         match self {
             Self::Auto if first => Self::Faces.prompt(true),
             Self::Auto => "Click a face, edge, or round feature",
+            Self::Vertices => "Click just inside the first mesh vertex",
             Self::Edge => "Click just inside a CAD edge",
             Self::Faces if first => "Click the second face; you can rotate the model first",
             Self::Faces => "Click the first face",
@@ -73,6 +78,10 @@ struct Reading {
 #[derive(Clone)]
 enum Marks {
     FirstFace(Vec3),
+    FirstVertex {
+        vertex: Vec3,
+        at: Vec3,
+    },
     AngleReference(Reference),
     Angle(Box<Angle>),
     Edge {
@@ -200,6 +209,7 @@ fn parse(tool: Tool, line: &str, unit: LengthUnit) -> LoadResult<Reading> {
         tool
     };
     let (text, label, marks) = match tool {
+        Tool::Vertices => return Err(INVALID.into()),
         Tool::Auto => (
             Tool::Faces.prompt(true).into(),
             None,
@@ -358,6 +368,7 @@ pub struct Dimensions {
     tool: Option<Tool>,
     first: Option<Ray>,
     first_angle: Option<Reference>,
+    first_vertex: Option<Vec3>,
     session: Option<Session>,
     pending: Option<Pending>,
     result: Option<LoadResult<Reading>>,
@@ -365,7 +376,7 @@ pub struct Dimensions {
 }
 
 struct Pending {
-    job: Job<(Session, LoadResult<Reading>)>,
+    job: Job<(Option<Session>, LoadResult<Reading>)>,
     auto_ray: Option<Ray>,
 }
 
@@ -374,7 +385,7 @@ impl Dimensions {
         self.tool.is_some_and(|tool| tool != Tool::Bounds) && self.pending.is_none()
     }
 
-    pub fn toolbar(&mut self, ui: &mut egui::Ui, source: &MeasureSource, unit: LengthUnit) {
+    fn poll(&mut self) {
         if let Some(pending) = &self.pending
             && let Some(result) = pending.job.poll()
         {
@@ -382,52 +393,81 @@ impl Dimensions {
             self.pending = None;
             self.result = Some(match result {
                 Ok((session, result)) => {
-                    self.session = Some(session);
-                    if result
-                        .as_ref()
-                        .is_ok_and(|reading| matches!(reading.marks, Marks::FirstFace(_)))
-                    {
-                        self.first = auto_ray;
-                    }
-                    result.map(|reading| match reading.marks {
-                        Marks::AngleReference(reference) => {
-                            if let Some(first) = self.first_angle.take() {
-                                Reading::angle(first, reference)
-                            } else {
+                    self.session = session;
+                    result.map(|reading| {
+                        match reading.marks {
+                            Marks::FirstFace(_) => self.first = auto_ray,
+                            Marks::FirstVertex { vertex, .. } => self.first_vertex = Some(vertex),
+                            Marks::Between(_) => self.first_vertex = None,
+                            Marks::AngleReference(reference) => {
+                                if let Some(first) = self.first_angle.take() {
+                                    return Reading::angle(first, reference);
+                                }
                                 self.first_angle = Some(reference);
-                                reading
                             }
+                            _ => {}
                         }
-                        _ => reading,
+                        reading
                     })
                 }
                 Err(error) => Err(error),
             });
         }
+    }
+
+    fn bounds(&mut self, ctx: &egui::Context, geometry: &CadMesh) {
+        match geometry {
+            CadMesh::Step(model) => {
+                if let Some(source) = &model.measure_source {
+                    self.start(
+                        ctx,
+                        source,
+                        model.length_unit,
+                        Tool::Bounds,
+                        "bounds".into(),
+                        None,
+                    );
+                }
+            }
+            CadMesh::Triangles(mesh) => self.result = Some(Ok(mesh::bounds(mesh))),
+        }
+    }
+
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, geometry: &CadMesh) {
+        let tools: &[Tool] = match geometry {
+            CadMesh::Step(model) if model.measure_source.is_some() => &[
+                Tool::Auto,
+                Tool::Edge,
+                Tool::Faces,
+                Tool::Round,
+                Tool::Angle,
+                Tool::Bounds,
+            ],
+            CadMesh::Step(_) => return,
+            CadMesh::Triangles(_) => &[Tool::Vertices, Tool::Edge, Tool::Angle, Tool::Bounds],
+        };
+        let on_mesh = matches!(geometry, CadMesh::Triangles(_));
+        self.poll();
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
             if ui
-                .selectable_label(self.tool.is_some(), "Measure")
+                .selectable_label(
+                    self.tool.is_some(),
+                    if on_mesh { "Measure mesh" } else { "Measure" },
+                )
                 .clicked()
             {
-                self.select(self.tool.is_none().then_some(Tool::Auto));
+                self.select(self.tool.is_none().then_some(tools[0]));
             }
             if let Some(active) = self.tool {
                 ui.menu_button(active.label(), |ui| {
-                    for tool in [
-                        Tool::Auto,
-                        Tool::Edge,
-                        Tool::Faces,
-                        Tool::Round,
-                        Tool::Angle,
-                        Tool::Bounds,
-                    ] {
+                    for &tool in tools {
                         if ui
                             .selectable_label(Some(tool) == self.tool, tool.label())
                             .clicked()
                         {
                             self.select(Some(tool));
                             if tool == Tool::Bounds {
-                                self.start(ui.ctx(), source, unit, tool, "bounds".into(), None);
+                                self.bounds(ui.ctx(), geometry);
                             }
                             ui.close();
                         }
@@ -456,11 +496,19 @@ impl Dimensions {
             }
             None if self.pending.is_some() => {
                 ui.spinner();
-                ui.weak("Measuring CAD geometry…");
+                ui.weak(if on_mesh {
+                    "Measuring mesh…"
+                } else {
+                    "Measuring CAD geometry…"
+                });
             }
             None => {
                 if let Some(tool) = self.tool {
-                    ui.weak(tool.prompt(self.first.is_some()));
+                    ui.weak(match (on_mesh, tool) {
+                        (true, Tool::Edge) => "Click just inside a triangle edge",
+                        (true, Tool::Angle) => "Click the first triangle edge",
+                        _ => tool.prompt(self.first.is_some()),
+                    });
                 }
             }
         }
@@ -471,22 +519,36 @@ impl Dimensions {
         self.result = None;
         self.first = None;
         self.first_angle = None;
+        self.first_vertex = None;
     }
 
-    pub fn pick(
-        &mut self,
-        ui: &egui::Ui,
-        source: &MeasureSource,
-        unit: LengthUnit,
-        view: CadView,
-        at: egui::Pos2,
-    ) {
+    pub fn pick(&mut self, ui: &egui::Ui, geometry: &Arc<CadMesh>, view: CadView, at: egui::Pos2) {
         let Some(tool) = self.tool.filter(|_| self.picking()) else {
             return;
         };
         let (origin, direction) = view.pick_ray(at);
         let ray = Ray(origin, direction);
         let snap = view.snap_distance(10.0);
+        let CadMesh::Step(model) = geometry.as_ref() else {
+            let geometry = Arc::clone(geometry);
+            let first = self.first_vertex;
+            self.result = None;
+            let job = Job::spawn(ui.ctx(), move || {
+                let CadMesh::Triangles(triangles) = geometry.as_ref() else {
+                    return Err("Not a triangle mesh.".into());
+                };
+                Ok((None, mesh::pick(triangles, tool, ray, snap, first)))
+            });
+            self.pending = Some(Pending {
+                job,
+                auto_ray: None,
+            });
+            ui.ctx().request_repaint();
+            return;
+        };
+        let Some(source) = &model.measure_source else {
+            return;
+        };
         let (tool, command, auto_ray) = match tool {
             Tool::Auto => match self.first.take() {
                 Some(first) => (Tool::Faces, format!("faces {first} {ray}"), None),
@@ -505,9 +567,9 @@ impl Dimensions {
                     return;
                 }
             }
-            Tool::Bounds => return,
+            Tool::Bounds | Tool::Vertices => return,
         };
-        self.start(ui.ctx(), source, unit, tool, command, auto_ray);
+        self.start(ui.ctx(), source, model.length_unit, tool, command, auto_ray);
     }
 
     fn start(
@@ -535,7 +597,7 @@ impl Dimensions {
             } else {
                 parse(tool, &response, unit)
             };
-            Ok((session, result))
+            Ok((Some(session), result))
         });
         self.pending = Some(Pending { job, auto_ray });
         ctx.request_repaint();
@@ -579,7 +641,7 @@ impl Reading {
             dot(reference.at);
         };
         let anchor = match &self.marks {
-            Marks::FirstFace(at) => {
+            Marks::FirstFace(at) | Marks::FirstVertex { at, .. } => {
                 dot(*at);
                 return;
             }

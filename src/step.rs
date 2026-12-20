@@ -47,14 +47,24 @@ impl MeasureSource {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LengthUnit {
+    Micrometers,
     Millimeters,
+    Centimeters,
+    Meters,
+    Inches,
+    Feet,
     Source,
 }
 
 impl LengthUnit {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Micrometers => "µm",
             Self::Millimeters => "mm",
+            Self::Centimeters => "cm",
+            Self::Meters => "m",
+            Self::Inches => "in",
+            Self::Feet => "ft",
             Self::Source => "source units",
         }
     }

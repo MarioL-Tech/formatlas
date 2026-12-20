@@ -7,10 +7,10 @@ use eframe::{
 };
 use glam::{Mat3, Quat, Vec3};
 
-use crate::{loaders::Mesh, step};
+use crate::{mesh_files::TriangleMesh, step};
 
 pub enum CadMesh {
-    Triangles(Mesh),
+    Triangles(TriangleMesh),
     Step(step::Geometry),
 }
 
@@ -284,10 +284,12 @@ impl CadRenderer {
                             glow::STATIC_DRAW,
                         );
                     }
-                    CadMesh::Triangles(triangles) => {
-                        let packed: Vec<[f32; 6]> = triangles
+                    CadMesh::Triangles(mesh) => {
+                        let packed: Vec<[f32; 6]> = mesh
+                            .triangles
                             .iter()
-                            .flat_map(|&[a, b, c]| {
+                            .flat_map(|triangle| {
+                                let [a, b, c] = triangle.map(|point| mesh.normalized(point));
                                 let normal = (b - a).cross(c - a).normalize_or_zero();
                                 [a, b, c].map(|p| [p.x, p.y, p.z, normal.x, normal.y, normal.z])
                             })
@@ -320,8 +322,8 @@ impl CadRenderer {
                     glow::UNSIGNED_INT,
                     0,
                 ),
-                CadMesh::Triangles(triangles) => {
-                    gl.draw_arrays(glow::TRIANGLES, 0, (triangles.len() * 3) as i32)
+                CadMesh::Triangles(mesh) => {
+                    gl.draw_arrays(glow::TRIANGLES, 0, (mesh.triangles.len() * 3) as i32)
                 }
             }
         }

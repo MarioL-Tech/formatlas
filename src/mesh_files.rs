@@ -6,13 +6,61 @@ use std::{
 
 use glam::{DVec3, Vec3};
 
-use crate::loaders::{LoadResult, Mesh, read_bounded};
+use crate::{
+    loaders::{LoadResult, Mesh, read_bounded},
+    step::LengthUnit,
+};
 
 const STL_INPUT_LIMIT: u64 = 192 * 1024 * 1024;
 const OBJ_INPUT_LIMIT: u64 = 64 * 1024 * 1024;
 const FACE_LIMIT: usize = 3_000_000;
 
-pub fn stl(path: &Path) -> LoadResult<Mesh> {
+#[derive(Debug, PartialEq)]
+pub struct TriangleMesh {
+    /// Source coordinates, with any instance transforms already applied.
+    pub triangles: Mesh,
+    pub min: DVec3,
+    pub max: DVec3,
+    pub unit: LengthUnit,
+}
+
+impl TriangleMesh {
+    fn new(triangles: Mesh, unit: LengthUnit) -> LoadResult<Self> {
+        if triangles.is_empty() {
+            return Err("No surface geometry was found.".into());
+        }
+        let mut min = DVec3::splat(f64::INFINITY);
+        let mut max = DVec3::splat(f64::NEG_INFINITY);
+        for point in triangles.iter().flatten().map(|point| point.as_dvec3()) {
+            min = min.min(point);
+            max = max.max(point);
+        }
+        if min == max {
+            return Err("The mesh has no usable dimensions.".into());
+        }
+        Ok(Self {
+            triangles,
+            min,
+            max,
+            unit,
+        })
+    }
+
+    pub fn normalized(&self, point: Vec3) -> Vec3 {
+        ((point.as_dvec3() - self.center()) * self.scale().recip()).as_vec3()
+    }
+
+    pub fn center(&self) -> DVec3 {
+        (self.max + self.min) * 0.5
+    }
+
+    /// Source units per normalized unit (half the bounding box diagonal).
+    pub fn scale(&self) -> f64 {
+        self.max.distance(self.min) * 0.5
+    }
+}
+
+pub fn stl(path: &Path) -> LoadResult<TriangleMesh> {
     // At 50 bytes per triangle, a dense binary STL can be much larger than
     // an OBJ with the same triangle count. Read it without a second file-sized buffer.
     let file = File::open(path).map_err(|error| error.to_string())?;
@@ -45,10 +93,10 @@ pub fn stl(path: &Path) -> LoadResult<Mesh> {
             triangle.vertices.map(|vertex| Vec3::from_array(vertex.0)),
         )?;
     }
-    normalize(triangles)
+    TriangleMesh::new(triangles, LengthUnit::Source)
 }
 
-pub fn obj(path: &Path) -> LoadResult<Mesh> {
+pub fn obj(path: &Path) -> LoadResult<TriangleMesh> {
     let bytes = read_bounded(path, OBJ_INPUT_LIMIT)?;
     check_obj_faces(&bytes)?;
     let mut input = Cursor::new(bytes);
@@ -81,7 +129,7 @@ pub fn obj(path: &Path) -> LoadResult<Mesh> {
             push(&mut triangles, triangle)?;
         }
     }
-    normalize(triangles)
+    TriangleMesh::new(triangles, LengthUnit::Source)
 }
 
 fn check_obj_faces(bytes: &[u8]) -> LoadResult<()> {
@@ -116,27 +164,6 @@ fn push(mesh: &mut Mesh, triangle: [Vec3; 3]) -> LoadResult<()> {
     Ok(())
 }
 
-fn normalize(mut mesh: Mesh) -> LoadResult<Mesh> {
-    if mesh.is_empty() {
-        return Err("No surface geometry was found.".into());
-    }
-    let mut min = DVec3::splat(f64::INFINITY);
-    let mut max = DVec3::splat(f64::NEG_INFINITY);
-    for point in mesh.iter().flatten().map(|point| point.as_dvec3()) {
-        min = min.min(point);
-        max = max.max(point);
-    }
-    let span = max.distance(min);
-    if span <= 0.0 {
-        return Err("The mesh has no usable dimensions.".into());
-    }
-    let center = (max + min) * 0.5;
-    for point in mesh.iter_mut().flatten() {
-        *point = ((point.as_dvec3() - center) * (2.0 / span)).as_vec3();
-    }
-    Ok(mesh)
-}
-
 pub mod three_mf;
 
 #[cfg(test)]
@@ -158,7 +185,7 @@ mod tests {
             stl_io::write_stl(&mut output, iter::repeat_n(&triangle, count)).unwrap();
         }
         assert!(source.metadata().unwrap().len() > 32 * 1024 * 1024);
-        assert_eq!(stl(&source).unwrap().len(), count);
+        assert_eq!(stl(&source).unwrap().triangles.len(), count);
     }
 
     #[test]
@@ -180,7 +207,13 @@ mod tests {
         let source = temp.path().join("triangle.stl");
         std::fs::write(&source, b"solid test\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 5 0 0\nvertex 0 8 0\nendloop\nendfacet\nendsolid test\n").unwrap();
         let expected = stl(&source).unwrap();
-        assert_eq!(expected.len(), 1);
+        assert_eq!(expected.unit, LengthUnit::Source);
+        assert_eq!(expected.min, DVec3::ZERO);
+        assert_eq!(expected.max, DVec3::new(5., 8., 0.));
+        assert_eq!(
+            expected.triangles,
+            vec![[Vec3::ZERO, Vec3::new(5., 0., 0.), Vec3::new(0., 8., 0.)]]
+        );
         let triangle = stl_io::Triangle {
             normal: stl_io::Vector([0.0, 0.0, 1.0]),
             vertices: [[0.0; 3], [5.0, 0.0, 0.0], [0.0, 8.0, 0.0]].map(stl_io::Vector),
@@ -196,11 +229,21 @@ mod tests {
         let source = temp.path().join("quad.obj");
         std::fs::write(
             &source,
-            "mtllib absent.mtl\nv 0 0 0\nv 4 0 0\nv 4 2 0\nv 0 2 0\nf 1 2 3 4\n",
+            "mtllib absent.mtl\nv 10 -4 5\nv 16 -4 5\nv 16 4 5\nv 10 4 5\nf 1 2 3 4\n",
         )
         .unwrap();
         let mesh = obj(&source).unwrap();
-        assert_eq!(mesh.len(), 2);
-        assert!(mesh.iter().flatten().all(|point| point.length() <= 1.001));
+        assert_eq!(mesh.triangles.len(), 2);
+        assert_eq!(mesh.unit, LengthUnit::Source);
+        assert_eq!(mesh.min, DVec3::new(10., -4., 5.));
+        assert_eq!(mesh.max, DVec3::new(16., 4., 5.));
+        assert_eq!(mesh.center(), DVec3::new(13., 0., 5.));
+        assert_eq!(mesh.scale(), 5.);
+        for (x, y) in [(10., -4.), (16., -4.), (16., 4.), (10., 4.)] {
+            let raw = Vec3::new(x, y, 5.);
+            assert!(mesh.triangles.iter().flatten().any(|&point| point == raw));
+            let normalized = Vec3::new((x - 13.) / 5., y / 5., 0.);
+            assert!(mesh.normalized(raw).abs_diff_eq(normalized, 1e-6));
+        }
     }
 }
