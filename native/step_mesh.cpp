@@ -2,12 +2,14 @@
 
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepGProp.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
+#include <GProp_GProps.hxx>
 #include <IGESControl_Reader.hxx>
 #include <IGESData_IGESModel.hxx>
 #include <Poly_Triangulation.hxx>
@@ -162,6 +164,22 @@ void check_solids(const TopoDS_Shape& shape, std::string_view bodies, std::strin
     }
 }
 
+// Compare the imported solid to the volume of the original saved body,
+// never to a volume estimated from the display triangles.
+void check_volume(const TopoDS_Shape& shape, const char* text) {
+    std::size_t parsed = 0;
+    const double expected = std::stod(text, &parsed);
+    if (parsed != std::strlen(text) || !std::isfinite(expected) || expected <= 0) {
+        throw std::runtime_error("Invalid source volume.");
+    }
+    GProp_GProps properties;
+    BRepGProp::VolumeProperties(shape, properties, 1e-8);
+    const double volume = properties.Mass();
+    if (!std::isfinite(volume) || std::abs(volume - expected) > expected * 1e-5) {
+        throw std::runtime_error("Converted volume disagrees with the saved solid.");
+    }
+}
+
 // The viewer and measurement rays must share this frame, before any meshing.
 ModelFrame model_frame(const TopoDS_Shape& shape) {
     Bnd_Box bounds;
@@ -202,12 +220,12 @@ int main(int argc, char** argv) {
     int arg = 1;
     const bool measure = arg < argc && std::string_view(argv[arg]) == "--measure";
     if (measure) ++arg;
-    const bool converted = argc == 5 && std::string_view(argv[1]) == "--check-solids";
-    if (converted) arg += 3;
+    const bool converted = (argc == 5 || argc == 6) && std::string_view(argv[1]) == "--check-solids";
+    if (converted) arg = argc - 1;
     const std::string_view option = argc - arg == 2 ? argv[arg++] : "";
     if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep") ||
         (measure && !std::filesystem::path(argv[arg]).is_absolute())) {
-        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES] FILE\n"
+        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES [VOLUME_MM3]] FILE\n"
                   << "       formatlas-step-mesh --measure [--iges|--brep] ABSOLUTE_FILE\n";
         return 2;
     }
@@ -223,6 +241,7 @@ int main(int argc, char** argv) {
             shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.");
         }
         if (converted) check_solids(shape, argv[2], argv[3]);
+        if (converted && argc == 6) check_volume(shape, argv[4]);
         const auto frame = model_frame(shape);
         if (measure) measure_shape(shape, frame);
         else mesh_shape(shape, frame, option == "--brep" ? "source" : "mm");
