@@ -194,17 +194,22 @@ impl Model {
         let view = CadView::new(rect, self.rotation, self.offset, self.zoom);
         let overlays_visible = rect.contains_rect(overlay);
         CadRenderer::draw(renderer, &painter, &self.mesh, view);
-        if self.dimensions.picking() {
-            let can_pick =
-                |point| rect.is_positive() && (!overlays_visible || !overlay.contains(point));
-            if pointer.hover_pos().is_some_and(can_pick) {
-                ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
-            }
-            if pointer.clicked_by(egui::PointerButton::Primary)
-                && let Some(cursor) = pointer.interact_pointer_pos().filter(|&p| can_pick(p))
-            {
-                self.dimensions.pick(ui, &self.mesh, view, cursor);
-            }
+        let can_pick = |point| {
+            self.dimensions.picking()
+                && rect.is_positive()
+                && !pointer.dragged()
+                && (!overlays_visible || !overlay.contains(point))
+        };
+        let cursor = pointer.hover_pos().filter(|&point| can_pick(point));
+        let click = pointer
+            .interact_pointer_pos()
+            .filter(|&point| pointer.clicked_by(egui::PointerButton::Primary) && can_pick(point));
+        self.dimensions.hover(ui.ctx(), &self.mesh, view, cursor);
+        if cursor.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+        if let Some(cursor) = click {
+            self.dimensions.pick(ui, &self.mesh, view, cursor);
         }
         self.dimensions.paint(ui, &painter, view);
         if overlays_visible {

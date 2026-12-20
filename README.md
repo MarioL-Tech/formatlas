@@ -72,6 +72,11 @@ and ARC entities in the XY plane are eligible. The preview remains available
 without measurement data, including drawings over the 2,048-entity
 measurement limit. SVG export never includes measurement overlays.
 
+With a 3D measurement tool active, pause the pointer over the model to
+preview a target in cyan. A face is outlined by its boundary curves;
+complex faces may omit the preview. Click to measure in gold. Hovering
+doesn't start a two-click measurement or replace an existing reading.
+
 **Pin** keeps a completed measurement visible while you take another.
 Drag a pinned label to move it. Use **Pinned** to remove individual
 measurements or clear all pins. Pins belong to the tab, disappear when

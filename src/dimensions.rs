@@ -1,7 +1,7 @@
 use std::{
     io::{BufRead, BufReader, Read, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use eframe::egui::{self, Color32, Pos2, Shape, Stroke, Vec2};
@@ -15,6 +15,7 @@ use crate::{
 };
 
 mod angle;
+mod hover;
 mod mesh;
 use angle::{Angle, Reference};
 
@@ -58,7 +59,7 @@ impl Tool {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Ray(Vec3, Vec3);
 
 impl std::fmt::Display for Ray {
@@ -314,7 +315,7 @@ impl Session {
         // CAD transfer can print diagnostics before the protocol header.
         for _ in 0..128 {
             if let Some(scale) = session
-                .line()?
+                .line(8192)?
                 .trim_end()
                 .strip_prefix("formatlas-dimensions-v4 ")
             {
@@ -334,16 +335,16 @@ impl Session {
         Err("Incompatible CAD measurement helper. Rebuild Formatlas.".into())
     }
 
-    fn line(&mut self) -> LoadResult<String> {
+    fn line(&mut self, limit: usize) -> LoadResult<String> {
         let mut line = String::new();
         let length = (&mut self.output)
-            .take(8193)
+            .take(limit as u64 + 1)
             .read_line(&mut line)
             .map_err(|error| format!("Could not read the CAD measurement: {error}"))?;
         if length == 0 {
             return Err("The CAD measurement helper stopped. Make sure the file still opens and the helper is up to date.".into());
         }
-        if length > 8192 || !line.ends_with('\n') {
+        if length > limit || !line.ends_with('\n') {
             return Err("Invalid response from the CAD measurement helper.".into());
         }
         Ok(line)
@@ -352,7 +353,11 @@ impl Session {
     fn query(&mut self, command: &str) -> LoadResult<String> {
         writeln!(self.input, "{command}")
             .map_err(|error| format!("Could not send the CAD measurement: {error}"))?;
-        self.line()
+        self.line(if command.starts_with("hover ") {
+            65536
+        } else {
+            8192
+        })
     }
 }
 
@@ -363,20 +368,47 @@ impl Drop for Session {
     }
 }
 
+// Only workers lock the session. A click during the initial CAD import
+// shares the import with the outstanding highlight instead of opening twice.
+#[derive(Clone, Default)]
+struct SharedSession(Arc<Mutex<Option<Session>>>);
+
+impl SharedSession {
+    fn request(&self, source: &MeasureSource, command: &str) -> LoadResult<String> {
+        let mut slot = self
+            .0
+            .lock()
+            .map_err(|_| "The CAD measurement worker stopped.")?;
+        source.verify()?;
+        let mut session = match slot.take() {
+            Some(session) => session,
+            None => Session::start(source)?,
+        };
+        let response = session.query(command)?;
+        source.verify()?;
+        *slot = Some(session);
+        match response.trim_end().strip_prefix("error ") {
+            Some(error) => Err(error.into()),
+            None => Ok(response),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Dimensions {
     tool: Option<Tool>,
     first: Option<Ray>,
     first_angle: Option<Reference>,
     first_vertex: Option<Vec3>,
-    session: Option<Session>,
+    session: SharedSession,
+    hover: hover::Hover,
     pending: Option<Pending>,
     result: Option<LoadResult<Reading>>,
     pins: Pins<Reading>,
 }
 
 struct Pending {
-    job: Job<(Option<Session>, LoadResult<Reading>)>,
+    job: Job<Reading>,
     auto_ray: Option<Ray>,
 }
 
@@ -391,27 +423,21 @@ impl Dimensions {
         {
             let auto_ray = pending.auto_ray;
             self.pending = None;
-            self.result = Some(match result {
-                Ok((session, result)) => {
-                    self.session = session;
-                    result.map(|reading| {
-                        match reading.marks {
-                            Marks::FirstFace(_) => self.first = auto_ray,
-                            Marks::FirstVertex { vertex, .. } => self.first_vertex = Some(vertex),
-                            Marks::Between(_) => self.first_vertex = None,
-                            Marks::AngleReference(reference) => {
-                                if let Some(first) = self.first_angle.take() {
-                                    return Reading::angle(first, reference);
-                                }
-                                self.first_angle = Some(reference);
-                            }
-                            _ => {}
+            self.result = Some(result.map(|reading| {
+                match reading.marks {
+                    Marks::FirstFace(_) => self.first = auto_ray,
+                    Marks::FirstVertex { vertex, .. } => self.first_vertex = Some(vertex),
+                    Marks::Between(_) => self.first_vertex = None,
+                    Marks::AngleReference(reference) => {
+                        if let Some(first) = self.first_angle.take() {
+                            return Reading::angle(first, reference);
                         }
-                        reading
-                    })
+                        self.first_angle = Some(reference);
+                    }
+                    _ => {}
                 }
-                Err(error) => Err(error),
-            });
+                reading
+            }));
         }
     }
 
@@ -537,7 +563,7 @@ impl Dimensions {
                 let CadMesh::Triangles(triangles) = geometry.as_ref() else {
                     return Err("Not a triangle mesh.".into());
                 };
-                Ok((None, mesh::pick(triangles, tool, ray, snap, first)))
+                mesh::pick(triangles, tool, ray, snap, first)
             });
             self.pending = Some(Pending {
                 job,
@@ -582,28 +608,18 @@ impl Dimensions {
         auto_ray: Option<Ray>,
     ) {
         let source = source.clone();
-        let old_session = self.session.take();
+        let session = self.session.clone();
         self.result = None;
         let job = Job::spawn(ctx, move || {
-            source.verify()?;
-            let mut session = match old_session {
-                Some(session) => session,
-                None => Session::start(&source)?,
-            };
-            let response = session.query(&command)?;
-            source.verify()?;
-            let result = if let Some(error) = response.trim_end().strip_prefix("error ") {
-                Err(error.into())
-            } else {
-                parse(tool, &response, unit)
-            };
-            Ok((Some(session), result))
+            let response = session.request(&source, &command)?;
+            parse(tool, &response, unit)
         });
         self.pending = Some(Pending { job, auto_ray });
         ctx.request_repaint();
     }
 
     pub fn paint(&mut self, ui: &egui::Ui, painter: &egui::Painter, view: CadView) {
+        self.hover.paint(painter, view);
         for (index, reading, offset) in self.pins.iter_mut() {
             reading.paint(ui, painter, view, Some((index, offset)));
         }

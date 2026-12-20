@@ -29,6 +29,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 struct Ray {
@@ -81,15 +82,17 @@ public:
     void command(std::istream& in, std::ostream& out) {
         std::string command;
         in >> command;
-        if (command == "bounds") {
+        const bool hover = command == "hover";
+        if (hover && !(in >> command)) throw std::runtime_error("Missing hover mode.");
+        if (command == "bounds" && !hover) {
             end_args(in);
             bounds(out);
-        } else if (command == "faces") {
+        } else if (command == "faces" && !hover) {
             const auto first = read_ray(in);
             const auto second = read_ray(in);
             end_args(in);
             faces(out, pick(first), pick(second));
-        } else if (command == "edge" || command == "round" || command == "auto" ||
+        } else if (command == "faces" || command == "edge" || command == "round" || command == "auto" ||
                    command == "angle") {
             const auto ray = read_ray(in);
             double snap;
@@ -100,10 +103,19 @@ public:
             snap *= frame_.units_per_normalized;
             if (!std::isfinite(snap)) throw std::runtime_error("Snap distance is too large.");
             const auto hit = pick(ray);
-            if (command == "edge") edge(out, hit, snap);
-            else if (command == "round") round(out, hit, snap);
-            else if (command == "angle") angle_reference(out, hit, snap);
-            else automatic(out, hit, snap);
+            if (hover) {
+                // Skip expensive proximity searches on heavily perforated
+                // faces, without restricting explicit measurements.
+                int count = 0;
+                for (TopExp_Explorer it(hit.face, TopAbs_EDGE); it.More(); it.Next()) {
+                    if (++count > 256) throw std::runtime_error("Face exceeds highlight limit.");
+                }
+            }
+            if (command == "faces") hover_face(out, hit.face);
+            else if (command == "edge") edge(out, hit, snap, hover);
+            else if (command == "round") round(out, hit, snap, hover);
+            else if (command == "angle") angle_reference(out, hit, snap, hover);
+            else automatic(out, hit, snap, hover);
         } else {
             throw std::runtime_error("Unknown measurement command.");
         }
@@ -206,10 +218,11 @@ private:
         return nearest;
     }
 
-    void edge(std::ostream& out, const FaceHit& hit, double snap) const {
+    void edge(std::ostream& out, const FaceHit& hit, double snap, bool hover) const {
         const auto picked = nearest_edge(hit, snap, false);
         if (picked.edge.IsNull()) throw std::runtime_error("No exact CAD edge within snap distance.");
-        edge_length(out, picked);
+        if (hover) hover_curve(out, BRepAdaptor_Curve(picked.edge));
+        else edge_length(out, picked);
     }
 
     void edge_length(std::ostream& out, const EdgeHit& picked) const {
@@ -220,16 +233,40 @@ private:
         curve_guide(out, curve);
     }
 
-    void curve_guide(std::ostream& out, const BRepAdaptor_Curve& curve) const {
+    void curve_guide(std::ostream& out, const BRepAdaptor_Curve& curve, int max_points = 49) const {
         // These bounded samples only draw the annotation. They never enter
         // the length or radius calculation.
-        const int steps = curve.GetType() == GeomAbs_Line ? 1 : 48;
+        const int steps = curve.GetType() == GeomAbs_Line ? 1 : max_points - 1;
         out << ' ' << steps + 1;
         const double first = curve.FirstParameter(), last = curve.LastParameter();
         for (int i = 0; i <= steps; ++i) {
             const auto param = i == steps ? last : first + (last - first) * (double(i) / steps);
             write_xyz(out, normalize(curve.Value(param)));
         }
+    }
+
+    void hover_curve(std::ostream& out, const BRepAdaptor_Curve& curve) const {
+        out << " 1";
+        curve_guide(out, curve);
+    }
+
+    void hover_face(std::ostream& out, const TopoDS_Face& face) const {
+        constexpr int max_paths = 64;
+        constexpr int max_points = 512;
+        std::vector<TopoDS_Edge> edges;
+        for (TopExp_Explorer explorer(face, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+            const auto& edge = TopoDS::Edge(explorer.Current());
+            if ((edge.Orientation() != TopAbs_FORWARD && edge.Orientation() != TopAbs_REVERSED) ||
+                BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, face) || !has_curve(edge)) {
+                continue;
+            }
+            if (edges.size() == max_paths) throw std::runtime_error("Face exceeds highlight limit.");
+            edges.push_back(edge);
+        }
+        if (edges.empty()) throw std::runtime_error("No visible CAD boundary at this pick.");
+        const int points_per_path = std::min(49, max_points / static_cast<int>(edges.size()));
+        out << ' ' << edges.size();
+        for (const auto& edge : edges) curve_guide(out, BRepAdaptor_Curve(edge), points_per_path);
     }
 
     void rim_guide(std::ostream& out, const BRepAdaptor_Curve& curve, const gp_Pnt& point) const {
@@ -241,12 +278,16 @@ private:
     }
 
     void round_guide(std::ostream& out, double radius, const gp_Pnt& center,
-                     const gp_Pnt& point, gp_Vec tangent) const {
+                     const gp_Pnt& point, gp_Vec tangent, bool hover) const {
         const gp_Vec radial = gp_Vec(center, point).Normalized() * radius;
         tangent = tangent.Normalized() * radius;
-        write_length(out, radius);
-        write_xyz(out, normalize(center));
-        write_xyz(out, normalize(center.Translated(radial)));
+        if (hover) {
+            out << " 1";
+        } else {
+            write_length(out, radius);
+            write_xyz(out, normalize(center));
+            write_xyz(out, normalize(center.Translated(radial)));
+        }
         constexpr int steps = 48;
         const double turn = 2.0 * std::acos(-1.0);
         out << ' ' << steps + 1;
@@ -257,17 +298,19 @@ private:
         }
     }
 
-    void round(std::ostream& out, const FaceHit& hit, double snap) const {
+    void round(std::ostream& out, const FaceHit& hit, double snap, bool hover) const {
         const auto rim = nearest_edge(hit, snap, true);
         if (!rim.edge.IsNull()) {
-            rim_guide(out, BRepAdaptor_Curve(rim.edge), rim.point);
+            const BRepAdaptor_Curve curve(rim.edge);
+            if (hover) hover_curve(out, curve);
+            else rim_guide(out, curve, rim.point);
             return;
         }
-        if (surface_guide(out, hit, "")) return;
+        if (surface_guide(out, hit, "", hover)) return;
         throw std::runtime_error("Pick a cylinder, sphere or circular edge.");
     }
 
-    bool surface_guide(std::ostream& out, const FaceHit& hit, const char* prefix) const {
+    bool surface_guide(std::ostream& out, const FaceHit& hit, const char* prefix, bool hover) const {
         const BRepAdaptor_Surface surface(hit.face);
         if (surface.GetType() == GeomAbs_Cylinder) {
             const auto cylinder = surface.Cylinder();
@@ -275,32 +318,36 @@ private:
             const gp_Vec along(axis.Direction());
             const gp_Pnt origin = axis.Location();
             const gp_Pnt center = origin.Translated(along * gp_Vec(origin, hit.point).Dot(along));
-            out << prefix;
+            if (!hover) out << prefix;
             round_guide(out, cylinder.Radius(), center, hit.point,
-                        along.Crossed(gp_Vec(center, hit.point)));
+                        along.Crossed(gp_Vec(center, hit.point)), hover);
             return true;
         }
         if (surface.GetType() == GeomAbs_Sphere) {
             const auto sphere = surface.Sphere();
             const gp_Pnt center = sphere.Location();
             const gp_Ax2 plane(center, gp_Dir(gp_Vec(center, hit.point)));
-            out << prefix;
-            round_guide(out, sphere.Radius(), center, hit.point, gp_Vec(plane.XDirection()));
+            if (!hover) out << prefix;
+            round_guide(out, sphere.Radius(), center, hit.point, gp_Vec(plane.XDirection()), hover);
             return true;
         }
         return false;
     }
 
-    void angle_reference(std::ostream& out, const FaceHit& hit, double snap) const {
+    void angle_reference(std::ostream& out, const FaceHit& hit, double snap, bool hover) const {
         const auto picked = nearest_edge(hit, snap, false, true);
         if (!picked.edge.IsNull()) {
             const BRepAdaptor_Curve curve(picked.edge);
             if (curve.GetType() == GeomAbs_Line) {
-                out << " edge";
-                write_xyz(out, normalize(picked.point));
-                write_xyz(out, curve.Line().Direction().XYZ());
-                write_xyz(out, normalize(curve.Value(curve.FirstParameter())));
-                write_xyz(out, normalize(curve.Value(curve.LastParameter())));
+                if (hover) {
+                    hover_curve(out, curve);
+                } else {
+                    out << " edge";
+                    write_xyz(out, normalize(picked.point));
+                    write_xyz(out, curve.Line().Direction().XYZ());
+                    write_xyz(out, normalize(curve.Value(curve.FirstParameter())));
+                    write_xyz(out, normalize(curve.Value(curve.LastParameter())));
+                }
                 return;
             }
         }
@@ -308,16 +355,19 @@ private:
         if (surface.GetType() != GeomAbs_Plane) {
             throw std::runtime_error("Pick a flat face or a straight edge to measure an angle.");
         }
+        if (hover) return hover_face(out, hit.face);
         out << " plane";
         write_xyz(out, normalize(hit.point));
         write_xyz(out, surface.Plane().Axis().Direction().XYZ());
     }
 
-    void automatic(std::ostream& out, const FaceHit& hit, double snap) const {
+    void automatic(std::ostream& out, const FaceHit& hit, double snap, bool hover) const {
         const auto picked = nearest_edge(hit, snap, false, true);
         if (!picked.edge.IsNull()) {
             const BRepAdaptor_Curve curve(picked.edge);
-            if (curve.GetType() == GeomAbs_Circle) {
+            if (hover) {
+                hover_curve(out, curve);
+            } else if (curve.GetType() == GeomAbs_Circle) {
                 out << " round";
                 rim_guide(out, curve, picked.point);
             } else {
@@ -326,7 +376,8 @@ private:
             }
             return;
         }
-        if (surface_guide(out, hit, " round")) return;
+        if (surface_guide(out, hit, " round", hover)) return;
+        if (hover) return hover_face(out, hit.face);
         out << " face";
         write_xyz(out, normalize(hit.point));
     }
