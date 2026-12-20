@@ -6,3 +6,10 @@ by the cadmpeg project contributors, dedicated to CC0-1.0.
 The [authoring script](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/corpus/freecad_fcstd/author_uniform_fixture.py)
 creates a 10 × 20 × 30 mm box in FreeCAD 1.0.0, revision 39109.
 The preview test checks the geometry, not the appearance.
+
+# Hole spacing
+
+`hole-spacing.iges` is an original 20 × 14 × 6 mm plate exported by
+FreeCAD 1.1.1. Two through holes along Z have centers at (6, 4) and
+(14, 10) mm and radii 2 and 1.5 mm. Their axes are 10 mm apart.
+The walls are IGES type 120 surfaces of revolution.

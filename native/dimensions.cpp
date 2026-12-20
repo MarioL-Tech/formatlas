@@ -4,10 +4,14 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
+#include <GProp_GProps.hxx>
 #include <IntCurvesFace_ShapeIntersector.hxx>
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
@@ -15,6 +19,7 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Lin.hxx>
@@ -26,6 +31,7 @@
 #include <iostream>
 #include <limits>
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -75,6 +81,23 @@ bool has_curve(const TopoDS_Edge& edge) {
     return !BRep_Tool::Curve(edge, location, first, last).IsNull();
 }
 
+std::optional<gp_Cylinder> cylindrical_surface(const BRepAdaptor_Surface& surface) {
+    if (surface.GetType() == GeomAbs_Cylinder) return surface.Cylinder();
+    // IGES type 120 can encode a cylinder as a line revolved about a
+    // parallel axis. Use the actual generating line, never a fitted circle.
+    if (surface.GetType() == GeomAbs_SurfaceOfRevolution) {
+        const auto curve = surface.BasisCurve();
+        const auto axis = surface.AxeOfRevolution();
+        if (!curve.IsNull() && curve->GetType() == GeomAbs_Line &&
+            curve->Line().Direction().IsParallel(axis.Direction(), Precision::Angular())) {
+            const double radius = gp_Lin(axis).Distance(curve->Line().Location());
+            if (radius > Precision::Confusion())
+                return gp_Cylinder(gp_Ax3(axis.Location(), axis.Direction()), radius);
+        }
+    }
+    return std::nullopt;
+}
+
 class Dimensions {
 public:
     Dimensions(const TopoDS_Shape& shape, const ModelFrame& frame) : shape_(shape), frame_(frame) {}
@@ -87,13 +110,28 @@ public:
         if (command == "bounds" && !hover) {
             end_args(in);
             bounds(out);
+        } else if (command == "properties" && !hover) {
+            end_args(in);
+            properties(out);
+        } else if (command == "area" && !hover) {
+            const auto ray = read_ray(in);
+            end_args(in);
+            const auto hit = pick(ray);
+            if (!BRepCheck_Analyzer(hit.face).IsValid())
+                throw std::runtime_error("Cannot measure an invalid face.");
+            surface_area(out, hit.face);
+            write_xyz(out, normalize(hit.point));
+        } else if (command == "thickness" && !hover) {
+            const auto ray = read_ray(in);
+            end_args(in);
+            thickness(out, ray);
         } else if (command == "faces" && !hover) {
             const auto first = read_ray(in);
             const auto second = read_ray(in);
             end_args(in);
             faces(out, pick(first), pick(second));
         } else if (command == "faces" || command == "edge" || command == "round" || command == "auto" ||
-                   command == "angle") {
+                   command == "angle" || command == "center") {
             const auto ray = read_ray(in);
             double snap;
             if (!(in >> snap) || !std::isfinite(snap) || snap < 0.0) {
@@ -113,7 +151,8 @@ public:
             }
             if (command == "faces") hover_face(out, hit.face);
             else if (command == "edge") edge(out, hit, snap, hover);
-            else if (command == "round") round(out, hit, snap, hover);
+            else if (command == "round" || command == "center")
+                round(out, hit, snap, hover, command == "center");
             else if (command == "angle") angle_reference(out, hit, snap, hover);
             else automatic(out, hit, snap, hover);
         } else {
@@ -126,6 +165,7 @@ private:
     const ModelFrame& frame_;
     IntCurvesFace_ShapeIntersector intersector_;
     bool loaded_ = false;
+    std::optional<bool> closed_solid_;
 
     Ray read_ray(std::istream& in) const {
         double ox, oy, oz, dx, dy, dz;
@@ -165,6 +205,82 @@ private:
         if (intersector_.NbPnt() == 0) throw std::runtime_error("No visible CAD face at this pick.");
         // Results are sorted by the parameter along the ray, starting at its near end.
         return {intersector_.Face(1), intersector_.Pnt(1)};
+    }
+
+    bool single_closed_solid() const {
+        auto solid = shape_;
+        while (solid.ShapeType() == TopAbs_COMPOUND) {
+            TopoDS_Iterator it(solid);
+            if (!it.More()) return false;
+            solid = it.Value();
+            it.Next();
+            if (it.More()) return false;
+        }
+        if (solid.ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(solid).IsValid()) return false;
+        for (TopExp_Explorer it(solid, TopAbs_SHELL); it.More(); it.Next()) {
+            if (!BRep_Tool::IsClosed(it.Current())) return false;
+        }
+        BRepClass3d_SolidClassifier classifier(solid);
+        classifier.PerformInfinitePoint(Precision::Confusion());
+        return classifier.State() == TopAbs_OUT;
+    }
+
+    void require_solid() {
+        if (!closed_solid_) closed_solid_ = single_closed_solid();
+        if (!*closed_solid_) throw std::runtime_error("This measurement needs one valid closed solid.");
+    }
+
+    static void write_property(std::ostream& out, double value, double error) {
+        if (!std::isfinite(value) || value <= 0 || !std::isfinite(error) || error < 0 || error > 1e-6)
+            throw std::runtime_error("Could not verify the integral on this CAD geometry.");
+        out << ' ' << value;
+    }
+
+    static void surface_area(std::ostream& out, const TopoDS_Shape& shape) {
+        GProp_GProps area;
+        const double error = BRepGProp::SurfaceProperties(shape, area, 1e-8);
+        write_property(out, area.Mass(), error);
+    }
+
+    void properties(std::ostream& out) {
+        check_surfaces();
+        require_solid();
+        surface_area(out, shape_);
+        GProp_GProps volume;
+        const double error = BRepGProp::VolumeProperties(shape_, volume, 1e-8);
+        write_property(out, volume.Mass(), error);
+        write_xyz(out, normalize(volume.CentreOfMass()));
+    }
+
+    void thickness(std::ostream& out, const Ray& ray) {
+        const auto hit = pick(ray);
+        require_solid();
+        if (intersector_.State(1) != TopAbs_IN || intersector_.Transition(1) != IntCurveSurface_In)
+            throw std::runtime_error("Pick inside a face, away from edges and seams.");
+
+        gp_Pnt start;
+        gp_Vec du, dv;
+        BRepAdaptor_Surface(hit.face).D1(intersector_.UParameter(1), intersector_.VParameter(1),
+                                        start, du, dv);
+        auto inward = du.Crossed(dv);
+        if (hit.face.Orientation() == TopAbs_FORWARD) inward.Reverse();
+        if (inward.Magnitude() <= gp::Resolution())
+            throw std::runtime_error("No unique surface normal here.");
+
+        // Include the starting face in the ordered intersections. Require a
+        // clean entry followed by an exit; never skip an ambiguous near wall
+        // to report a farther surface across a void.
+        const double tol = std::max(Precision::Confusion(), BRep_Tool::Tolerance(hit.face));
+        intersector_.Perform(gp_Lin(start, gp_Dir(inward)), -tol, 2 * frame_.units_per_normalized + tol);
+        if (!intersector_.IsDone() || intersector_.NbPnt() < 2 ||
+            !intersector_.Face(1).IsSame(hit.face) || std::abs(intersector_.WParameter(1)) > tol ||
+            intersector_.Transition(1) != IntCurveSurface_In ||
+            intersector_.Transition(2) != IntCurveSurface_Out || intersector_.State(2) != TopAbs_IN ||
+            intersector_.WParameter(2) <= tol + BRep_Tool::Tolerance(intersector_.Face(2)))
+            throw std::runtime_error("No unambiguous wall exit. Pick another point.");
+        write_length(out, intersector_.WParameter(2));
+        write_xyz(out, normalize(start));
+        write_xyz(out, normalize(intersector_.Pnt(2)));
     }
 
     void bounds(std::ostream& out) const {
@@ -298,32 +414,44 @@ private:
         }
     }
 
-    void round(std::ostream& out, const FaceHit& hit, double snap, bool hover) const {
-        const auto rim = nearest_edge(hit, snap, true);
+    // Axis data is in original CAD coordinates, separate from the normalized
+    // guide. Spacing must not depend on pick depth or the display samples.
+    void write_axis(std::ostream& out, const gp_Pnt& center, const gp_Dir& direction) const {
+        write_xyz(out, center.XYZ());
+        write_xyz(out, direction.XYZ());
+    }
+
+    void round(std::ostream& out, const FaceHit& hit, double snap, bool hover, bool center) const {
+        const auto rim = nearest_edge(hit, snap, true, center);
         if (!rim.edge.IsNull()) {
             const BRepAdaptor_Curve curve(rim.edge);
             if (hover) hover_curve(out, curve);
-            else rim_guide(out, curve, rim.point);
+            else {
+                if (center) write_axis(out, curve.Circle().Location(), curve.Circle().Axis().Direction());
+                rim_guide(out, curve, rim.point);
+            }
             return;
         }
-        if (surface_guide(out, hit, "", hover)) return;
+        if (surface_guide(out, hit, "", hover, center)) return;
+        if (center) throw std::runtime_error("Pick a circular rim or cylindrical wall.");
         throw std::runtime_error("Pick a cylinder, sphere or circular edge.");
     }
 
-    bool surface_guide(std::ostream& out, const FaceHit& hit, const char* prefix, bool hover) const {
+    bool surface_guide(std::ostream& out, const FaceHit& hit, const char* prefix, bool hover,
+                       bool axis_only = false) const {
         const BRepAdaptor_Surface surface(hit.face);
-        if (surface.GetType() == GeomAbs_Cylinder) {
-            const auto cylinder = surface.Cylinder();
-            const auto axis = cylinder.Axis();
+        if (const auto cylinder = cylindrical_surface(surface)) {
+            const auto axis = cylinder->Axis();
             const gp_Vec along(axis.Direction());
             const gp_Pnt origin = axis.Location();
             const gp_Pnt center = origin.Translated(along * gp_Vec(origin, hit.point).Dot(along));
+            if (!hover && axis_only) write_axis(out, center, axis.Direction());
             if (!hover) out << prefix;
-            round_guide(out, cylinder.Radius(), center, hit.point,
+            round_guide(out, cylinder->Radius(), center, hit.point,
                         along.Crossed(gp_Vec(center, hit.point)), hover);
             return true;
         }
-        if (surface.GetType() == GeomAbs_Sphere) {
+        if (!axis_only && surface.GetType() == GeomAbs_Sphere) {
             const auto sphere = surface.Sphere();
             const gp_Pnt center = sphere.Location();
             const gp_Ax2 plane(center, gp_Dir(gp_Vec(center, hit.point)));

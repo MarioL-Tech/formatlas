@@ -52,6 +52,18 @@ rim shows diameter and radius. A face starts a minimum-distance
 measurement; select a second face, rotating the model if needed.
 Use the menu next to **Measure** to choose a mode manually or see
 **Overall size** along the model's X, Y and Z axes.
+Choose **Center distance** and click two circular rims or cylindrical
+walls to measure the perpendicular spacing between their parallel axes.
+Clicking at different depths does not change the result. If the second
+pick misses or selects the same axis, the first stays selected.
+Choose **Wall thickness** and click inside a face of a single closed solid.
+The line runs perpendicular to that face into the material and stops at
+the first exit, including a cavity. This is a local reading, not a search
+for the thinnest wall. Avoid edges, seams and grazing intersections.
+Choose **Face area** and click a face to measure its trimmed surface,
+excluding openings. **Area / volume** reports total surface area (including
+cavity walls) and enclosed material volume for one valid closed solid.
+These calculations use CAD surfaces, not display triangles.
 Choose **Angle** and select two flat faces, two straight edges, or one
 of each. For two edges that share a corner, the arc marks the angle
 inside that corner. Otherwise it shows the smaller angle between the
