@@ -2,6 +2,7 @@
 """Convert a supported CAD part to a display mesh in a private Linux namespace."""
 
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -83,6 +84,34 @@ SOLIDCRAFT_EXPORT = {
     ("step", "design.parametric-records-omitted", "info"),
 }
 
+# A SOLIDWORKS preview displays the one saved Parasolid body, not a rebuild
+# of the feature tree. These diagnostics concern history, annotations or CAM.
+SOLIDWORKS_DECODE = {
+    ("sldprt", code, "warning") for code in (
+        "feature.archive-layout-assumed", "feature.input-archive-walk-stopped",
+        "feature.extrude-cut-assumed", "feature.blend-edge-generator-unstated",
+        "feature.chamfer-record-edges-assumed", "design.sketch-helper-left-out",
+        "design.sketch-helper-point-stated", "design.sketch-relation-native",
+        "design.sketch-dimension-circle", "design.extrude-profile-differs",
+        "design.extrude-sketch-empty", "design.blend-edge-geometry-unavailable",
+        "design.operand-native", "design.operand-unread", "design.hole-start-point-face",
+        "design.revolve-sense-assumed", "design.configuration-suppression-unread",
+        "history.rollback-unread", "sketch.plane-binding-assumed", "sketch.curve-record-unread",
+        "pmi.dimension-unbound", "cam.tools-native", "cam.crib-native", "cam.post-native",
+        "cam.member-unsupported",
+    )
+} | {("sldprt", "design.extrude-profile-unchecked", "info")}
+SOLIDWORKS_EXPORT = {
+    ("step", "design.parametric-records-omitted", "info"),
+    ("step", "appearance.display-color-unstyled", "info"),
+    ("step", "appearance.reduced-to-base-color", "info"),
+    ("step", "appearance.binding-metadata-reduced", "info"),
+    ("step", "attribute.source-record-not-written", "info"),
+    ("step", "source.association-omitted", "info"),
+    ("export", "native.records-omitted", "warning", "passthrough_record_omitted"),
+    ("export", "evaluation.missing", "warning", "parametric_record_omitted"),
+}
+
 
 def auxiliary_surfaces(message):
     # cadmpeg 0.7.11 lists omitted geometry only in text. Accept named
@@ -100,6 +129,12 @@ def allowed(losses, policy):
     for loss in losses:
         code = loss["code"]["value"]
         key = (code["namespace"], code["code"], loss["severity"])
+        if policy is SOLIDWORKS_DECODE and key == ("sldprt", "geometry.carrier-not-transferred", "warning"):
+            if not re.fullmatch(r"0 surface carrier\(s\) and \d+ curve carrier\(s\) that no emitted "
+                                r"face, edge, or construction references are not transferred\.",
+                                loss.get("message", "")):
+                return False
+            continue
         if (policy is DECODE and key == ("decode", "record.undecoded", "warning")
                 and loss["message"].startswith("part parameter-frame ")
                 and loss["message"].endswith("dropped=[]")):
@@ -145,6 +180,57 @@ def solidcraft_cache(path):
     return cache["app"]
 
 
+def solidworks_part(source, check, losses):
+    dialects = source["identity"]["dialects"]
+    primary = dialects["primary"]
+    if primary["dialect"] != "sldprt:sw-version-12000-plus":
+        return False
+    version = primary["declared"]["sw_version"]
+    model = check["entity_counts"]
+    coverage = source["coverage"]
+    display = [loss for loss in losses
+               if loss["code"]["value"]["code"] == "tessellation.requires-ap242"]
+    return (
+        version in ("14000", "17000", "19000")
+        and primary["declared"]["storage_version"] == version
+        and dialects["extra"] and all(d["dialect"] == "parasolid:format-13006"
+                                     and d["admission"]["kind"] == "admitted"
+                                     for d in dialects["extra"])
+        and coverage["object_stream_class_map_configuration_count"] == 1
+        and coverage["object_stream_class_map_reconciled_configuration_count"] == 1
+        and model["design.configurations"] == model["native.sldprt.configurations"] == 1
+        and all(f["check"] == "design" and f["severity"] == "warning"
+                and f["rule"] == "design.entity-pick-name-matches-no-entity" for f in check["findings"])
+        # AP214 omits the redundant display list. Never accept other lost meshes.
+        and len(display) == model["tessellations"] == model["faces"]
+        and all(l["severity"] == "warning" and l["code"]["value"]["namespace"] == "step"
+                and l["code"]["value"]["kind"] == "tessellation_omitted"
+                and re.match(r"tessellation 'sldprt:displaylist:record#\d+:\d+' requires an AP242 target;",
+                             l["message"]) for l in display)
+    )
+
+
+def saved_volume(result, report):
+    """Only use original-body volume as a conversion check, not a UI measurement."""
+    measured = result["measure"]
+    doc = measured["document"]
+    body, = measured["bodies"]
+    shell, = body["shells"]
+    volume = doc["closed_volume"]
+    if (result["status"] == "ok" and result["refusal"] is None
+            and result["generator"] == report["generator"]
+            and result["decode_report"]["identity"] == report["decode_report"]["identity"]
+            and measured["input"]["format"] == "sldprt" and measured["input"]["origin"] == "decoded"
+            and doc["bodies"] == 1 and doc["faces"] == report["check_report"]["entity_counts"]["faces"]
+            and body["kind"] == "solid" and body["visible"] is True and body["status"] == "measured"
+            and shell["closed"] is True and shell["role"] == "outer"
+            and not any(doc["orientation"].values())
+            and volume["status"] == "measured" and volume["unit"] == "mm3"
+            and math.isfinite(volume["value"]) and volume["value"] > 0):
+        return volume["value"]
+    raise ValueError("No verifiable saved solid.")
+
+
 def supported(report, extension="f3d", cache_app=None):
     source = report["decode_report"]
     primary = source["identity"]["dialects"]["primary"]
@@ -154,7 +240,15 @@ def supported(report, extension="f3d", cache_app=None):
     step = export["census"]["counts"]
     coverage = source["coverage"]
     admission = "admitted"
-    if extension == "sc":
+    export_losses = export["losses"]
+    if extension == "sldprt":
+        if not solidworks_part(source, check, export_losses):
+            return False
+        export_losses = [l for l in export_losses
+                         if l["code"]["value"]["code"] != "tessellation.requires-ap242"]
+        decode_policy, export_policy = SOLIDWORKS_DECODE, SOLIDWORKS_EXPORT
+        bodies, poles = 1, 0
+    elif extension == "sc":
         declared = primary.get("declared", {})
         if (declared.get("container_format") != "solidcraft-container/1"
                 or "format_pending" in declared or check["findings"] != []):
@@ -201,7 +295,8 @@ def supported(report, extension="f3d", cache_app=None):
         and 1 <= bodies <= 64
         and model["product_definitions"] == 1
         and model["bodies"] == model["regions"] == model["shells"] == bodies
-        and model["occurrences"] == model["articulations"] == model["tessellations"] == 0
+        and model["occurrences"] == model["articulations"] == 0
+        and (extension == "sldprt" or model["tessellations"] == 0)
         and model["surfaces_unknown_geometry"] == 0
         and export["identity"]["target"] == "step:ap214"
         and step["PRODUCT"] == 1
@@ -212,7 +307,7 @@ def supported(report, extension="f3d", cache_app=None):
         and step["EDGE_CURVE"] + poles == model["edges"]
         and step["ORIENTED_EDGE"] + poles == model["coedges"]
         and step["VERTEX_POINT"] == model["vertices"]
-        and allowed(source["losses"], decode_policy) and allowed(export["losses"], export_policy)
+        and allowed(source["losses"], decode_policy) and allowed(export_losses, export_policy)
     )
 
 
@@ -242,16 +337,22 @@ def preview(extension):
     if not supported(result, extension, cache_app):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
-    subprocess.run(["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"]), step],
-                   check=True, timeout=60,
-                   stdin=subprocess.DEVNULL)
+    args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
+    if extension == "sldprt":
+        with report.open("wb") as stream:
+            subprocess.run(["/cadmpeg", "measure", "--json", "/input.sldprt"], check=True,
+                           timeout=60, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.DEVNULL)
+        if report.stat().st_size > 8 * MIB:
+            sys.exit(UNSUPPORTED)
+        args.append(str(saved_volume(json.loads(report.read_bytes()), result)))
+    subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL)
 
 
 def sandbox(source):
     extension = source.suffix.lower().removeprefix(".")
     if extension == "solidcraft":
         extension = "sc"
-    if extension not in ("f3d", "ipt", "sc"):
+    if extension not in ("f3d", "ipt", "sc", "sldprt"):
         sys.exit(UNSUPPORTED)
     if not source.is_file() or source.stat().st_size > 64 * MIB:
         sys.exit("CAD conversions require a regular file up to 64 MiB.")

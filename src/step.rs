@@ -137,6 +137,7 @@ pub enum Preview {
     Inventor,
     Fusion,
     SolidCraft,
+    SolidWorks,
 }
 
 impl Preview {
@@ -150,6 +151,8 @@ impl Preview {
             }
             (Self::SolidCraft, false) => "SolidCraft · Experimental saved cache preview",
             (Self::SolidCraft, true) => "SolidCraft · Experimental saved cache preview (coarse)",
+            (Self::SolidWorks, false) => "SOLIDWORKS · Experimental saved solid preview",
+            (Self::SolidWorks, true) => "SOLIDWORKS · Experimental saved solid preview (coarse)",
         }
     }
 }

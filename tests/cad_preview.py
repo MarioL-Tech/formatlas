@@ -67,6 +67,63 @@ class ConversionTests(unittest.TestCase):
         primary["declared"]["document_format"] = "solidcraft/89"
         self.assertFalse(supported(self.report, "sc", "0.61.0"))
 
+    def solidworks(self):
+        dialects = self.source["identity"]["dialects"]
+        dialects["primary"].update(dialect="sldprt:sw-version-12000-plus",
+                                   declared=dict(storage_version="14000", sw_version="14000"))
+        dialects["extra"] = [dict(dialect="parasolid:format-13006", admission={"kind": "admitted"})]
+        self.source["coverage"] = dict(object_stream_class_map_configuration_count=1,
+                                       object_stream_class_map_reconciled_configuration_count=1)
+        self.source["losses"] = [loss("sldprt", "feature.archive-layout-assumed")]
+        self.model.update({"design.configurations": 1, "native.sldprt.configurations": 1,
+                           "tessellations": 6})
+        for i in range(6):
+            item = loss("step", "tessellation.requires-ap242")
+            item["code"]["value"]["kind"] = "tessellation_omitted"
+            item["message"] = f"tessellation 'sldprt:displaylist:record#10:{i}' requires an AP242 target;"
+            self.report["export"]["losses"].append(item)
+
+    def test_solidworks_requires_one_configuration_and_only_redundant_display_meshes(self):
+        self.solidworks()
+        self.assertTrue(supported(self.report, "sldprt"))
+        self.assertFalse(supported(self.report, "sldasm"))
+        for key in ["native.sldprt.configurations", "design.configurations",
+                    "bodies", "tessellations", "faces"]:
+            self.model[key] += 1
+            self.assertFalse(supported(self.report, "sldprt"))
+            self.model[key] -= 1
+        self.report["export"]["losses"][0]["message"] = "Missing mesh body"
+        self.assertFalse(supported(self.report, "sldprt"))
+
+    def test_solidworks_must_not_lose_referenced_curves_or_surfaces(self):
+        self.solidworks()
+        item = loss("sldprt", "geometry.carrier-not-transferred")
+        self.source["losses"].append(item)
+        item["message"] = ("0 surface carrier(s) and 2 curve carrier(s) that no emitted "
+                           "face, edge, or construction references are not transferred.")
+        self.assertTrue(supported(self.report, "sldprt"))
+        item["message"] = "1" + item["message"][1:]
+        self.assertFalse(supported(self.report, "sldprt"))
+
+    def test_solidworks_volume_requires_visible_closed_measured_body(self):
+        self.solidworks()
+        volume = dict(status="measured", value=1200, unit="mm3")
+        doc = dict(bodies=1, faces=6, closed_volume=volume, orientation={"mixed_faces": []})
+        shell = dict(closed=True, role="outer")
+        body = dict(kind="solid", visible=True, status="measured", shells=[shell])
+        measure = dict(input=dict(format="sldprt", origin="decoded"), bodies=[body], document=doc)
+        data = dict(status="ok", refusal=None, generator=self.report["generator"],
+                    decode_report=self.source, measure=measure)
+        self.assertEqual(helper["saved_volume"](data, self.report), 1200)
+        for record, key, value in [(volume, "value", float("nan")), (volume, "unit", "in3"),
+                                   (doc, "faces", 5), (body, "visible", False),
+                                   (shell, "closed", False), (doc["orientation"], "mixed_faces", [2])]:
+            old = record[key]
+            record[key] = value
+            with self.assertRaises(ValueError):
+                helper["saved_volume"](data, self.report)
+            record[key] = old
+
     def inventor(self):
         self.source["identity"]["dialects"]["primary"]["dialect"] = "inventor:cfb3-rse31-meta8"
         self.source["losses"] = [loss("inventor", "rse.segment-pair-untyped")]

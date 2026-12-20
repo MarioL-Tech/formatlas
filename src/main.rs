@@ -76,6 +76,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "brep" => Kind::Cad(step::Format::Brep),
         "f3d" => Kind::Converted(step::Preview::Fusion),
         "ipt" => Kind::Converted(step::Preview::Inventor),
+        "sldprt" => Kind::Converted(step::Preview::SolidWorks),
         "sc" | "solidcraft" => Kind::Converted(step::Preview::SolidCraft),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
