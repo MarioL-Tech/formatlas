@@ -153,9 +153,18 @@ pub fn svg(path: &Path) -> LoadResult<(egui::ColorImage, String)> {
     Ok((image, "SVG · local preview".into()))
 }
 
-pub fn dxf(path: &Path) -> LoadResult<(egui::ColorImage, String)> {
-    let svg = dxf_svg(path)?;
-    Ok((render_svg(&svg)?, "DXF · model space".into()))
+pub fn dxf(path: &Path) -> LoadResult<(egui::ColorImage, Option<crate::dxf_measure::Geometry>)> {
+    if let Ok(bytes) = run("formatlas-dxf-svg", &["--measure"], path) {
+        let (source, metadata) = match bytes.iter().position(|&b| b == 0) {
+            Some(end) => (&bytes[..end], Some(&bytes[end + 1..])),
+            None => (bytes.as_slice(), None),
+        };
+        if let Ok(preview) = render_svg_with_dxf(source, metadata) {
+            return Ok(preview);
+        }
+    }
+    // Older helpers and measurement failures must not block opening a DXF.
+    Ok((render_svg(&dxf_svg(path)?)?, None))
 }
 
 pub fn dxf_svg(path: &Path) -> LoadResult<Vec<u8>> {
@@ -163,6 +172,13 @@ pub fn dxf_svg(path: &Path) -> LoadResult<Vec<u8>> {
 }
 
 fn render_svg(bytes: &[u8]) -> LoadResult<egui::ColorImage> {
+    Ok(render_svg_with_dxf(bytes, None)?.0)
+}
+
+fn render_svg_with_dxf(
+    bytes: &[u8],
+    metadata: Option<&[u8]>,
+) -> LoadResult<(egui::ColorImage, Option<crate::dxf_measure::Geometry>)> {
     use resvg::{tiny_skia, usvg};
     let source = std::str::from_utf8(bytes).map_err(|_| "Only UTF-8 SVG is supported.")?;
     let mut options = usvg::Options::default();
@@ -187,9 +203,12 @@ fn render_svg(bytes: &[u8]) -> LoadResult<egui::ColorImage> {
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    Ok(egui::ColorImage::from_rgba_premultiplied(
-        [width as usize, height as usize],
-        pixmap.data(),
+    let geometry = metadata.and_then(|rows| {
+        crate::dxf_measure::Geometry::from_svg(&tree, rows, scale, [width, height])
+    });
+    Ok((
+        egui::ColorImage::from_rgba_premultiplied([width as usize, height as usize], pixmap.data()),
+        geometry,
     ))
 }
 
@@ -256,8 +275,15 @@ mod tests {
     fn renders_real_model_space_dxf() {
         let path = std::fs::canonicalize("tests/fixtures/drawing.dxf").unwrap();
         let source = std::fs::read(&path).unwrap();
-        let (image, label) = dxf(&path).unwrap();
-        assert_eq!(label, "DXF · model space");
+        let (image, geometry) = dxf(&path).unwrap();
+        assert!(geometry.is_some());
+        let export = dxf_svg(&path).unwrap();
+        assert!(!export.contains(&0));
+        assert!(!String::from_utf8_lossy(&export).contains("dxf-measure-"));
+        assert_eq!(image, render_svg(&export).unwrap());
+        let (unchanged, unavailable) = render_svg_with_dxf(&export, Some(b"1\n1 L 24")).unwrap();
+        assert_eq!(image, unchanged);
+        assert!(unavailable.is_none());
         assert!(
             image
                 .pixels

@@ -3,6 +3,7 @@ use std::path::Path;
 use eframe::egui::{self, Color32, Rect, Sense, Vec2, vec2};
 
 use crate::{
+    dxf_measure::{Geometry, MeasureMode},
     export::{Export, ExportTarget},
     gif_preview::Animation,
     ink::Ink,
@@ -17,6 +18,7 @@ pub struct Picture {
     ink: Ink,
     drawing_allowed: bool,
     animation: Option<Animation>,
+    dxf_measure: Option<MeasureMode>,
 }
 
 impl Picture {
@@ -35,7 +37,19 @@ impl Picture {
             ink: Ink::default(),
             drawing_allowed,
             animation: None,
+            dxf_measure: None,
         }
+    }
+
+    pub fn dxf(ctx: &egui::Context, image: egui::ColorImage, geometry: Option<Geometry>) -> Self {
+        let label = if geometry.is_some() {
+            "DXF · drawing units"
+        } else {
+            "DXF · model space"
+        };
+        let mut picture = Self::new(ctx, image, label.into(), false);
+        picture.dxf_measure = geometry.map(MeasureMode::new);
+        picture
     }
 
     pub fn animated(ctx: &egui::Context, animation: Animation) -> Self {
@@ -67,6 +81,10 @@ impl Picture {
         ui.separator();
         ui.label(&self.description)
             .on_hover_text("Drag to pan · Wheel to zoom");
+        if let Some(measure) = &mut self.dxf_measure {
+            ui.separator();
+            measure.toolbar(ui);
+        }
         if self.drawing_allowed {
             ui.separator();
             self.ink.toolbar(ui, 0);
@@ -107,6 +125,12 @@ impl Picture {
         self.export.feedback(ui);
         let sense = if self.ink.enabled {
             Sense::hover()
+        } else if self
+            .dxf_measure
+            .as_ref()
+            .is_some_and(|measure| measure.enabled)
+        {
+            Sense::click_and_drag()
         } else {
             Sense::drag()
         };
@@ -143,5 +167,8 @@ impl Picture {
         self.ink
             .record(ui, 0, image_rect, viewport.intersect(ui.clip_rect()));
         self.ink.paint(&painter, 0, image_rect);
+        if let Some(measure) = &mut self.dxf_measure {
+            measure.show(ui, &response, image_rect, &painter);
+        }
     }
 }

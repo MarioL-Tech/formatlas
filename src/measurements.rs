@@ -71,7 +71,7 @@ pub fn label(
     pin: Option<(usize, &mut Vec2)>,
 ) {
     let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(13.0), Color32::GOLD);
-    let mut position = if let Some(origin) = angle_origin {
+    let default_position = if let Some(origin) = angle_origin {
         // Place the label beyond the arc, not over the corner.
         let outward = (anchor - origin).normalized();
         anchor + outward * (galley.size().length() * 0.5 + 8.0) - galley.size() * 0.5
@@ -79,18 +79,34 @@ pub fn label(
         anchor + vec2(8.0, -galley.size().y - 6.0)
     };
     let bounds = |pos| Rect::from_min_size(pos, galley.size()).expand2(vec2(5.0, 3.0));
+    let clip = painter.clip_rect();
+    let inset = clip.shrink(6.0);
+    // Keep a visible anchor's label readable after pan/zoom without
+    // overwriting the user's preferred offset when it hits the viewport.
+    let constrain = |pos: Pos2| {
+        if clip.contains(anchor)
+            && inset.width() >= galley.size().x
+            && inset.height() >= galley.size().y
+        {
+            pos.clamp(inset.min, inset.max - galley.size())
+        } else {
+            pos
+        }
+    };
+    let mut position = constrain(default_position);
     if let Some((index, offset)) = pin {
+        position = constrain(default_position + *offset);
         let response = ui
             .interact(
-                bounds(position + *offset).intersect(painter.clip_rect()),
+                bounds(position).intersect(clip),
                 ui.id().with(("measurement-label", index)),
                 Sense::click_and_drag(),
             )
             .on_hover_cursor(egui::CursorIcon::Grab);
         if response.dragged_by(egui::PointerButton::Primary) {
-            *offset += crate::viewport_drag_delta(&response);
+            position = constrain(position + crate::viewport_drag_delta(&response));
+            *offset = position - default_position;
         }
-        position += *offset;
         if *offset != Vec2::ZERO {
             painter.line_segment(
                 [anchor, bounds(position).center()],
