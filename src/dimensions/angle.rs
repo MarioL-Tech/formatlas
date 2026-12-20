@@ -12,6 +12,7 @@ pub(super) struct Reference {
     pub edge: Option<[Vec3; 2]>,
 }
 
+#[derive(Clone)]
 pub(super) struct Angle {
     pub references: [Reference; 2],
     pub degrees: f64,

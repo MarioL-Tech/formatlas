@@ -214,7 +214,7 @@ impl Model {
                     .pick(ui, source, geometry.length_unit, view, cursor);
             }
         }
-        self.dimensions.paint(&painter, view);
+        self.dimensions.paint(ui, &painter, view);
         if overlays_visible {
             let mut view_ui = ui.new_child(
                 egui::UiBuilder::new()

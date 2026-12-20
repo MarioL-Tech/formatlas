@@ -3,12 +3,13 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, Shape, Stroke, vec2};
+use eframe::egui::{self, Color32, Pos2, Shape, Stroke, Vec2};
 use glam::{DVec3, Vec3};
 
 use crate::{
     cad_renderer::CadView,
     loaders::{Job, LoadResult},
+    measurements::{self, Pins},
     step::{LengthUnit, MeasureSource},
 };
 
@@ -62,12 +63,14 @@ impl std::fmt::Display for Ray {
     }
 }
 
+#[derive(Clone)]
 struct Reading {
     text: String,
     label: Option<String>,
     marks: Marks,
 }
 
+#[derive(Clone)]
 enum Marks {
     FirstFace(Vec3),
     AngleReference(Reference),
@@ -358,6 +361,7 @@ pub struct Dimensions {
     session: Option<Session>,
     pending: Option<Pending>,
     result: Option<LoadResult<Reading>>,
+    pins: Pins<Reading>,
 }
 
 struct Pending {
@@ -435,6 +439,14 @@ impl Dimensions {
                 });
             }
         });
+        let current = self
+            .result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .filter(|reading| reading.label.is_some());
+        if self.pins.toolbar(ui, current, |reading| &reading.text) {
+            self.result = None;
+        }
         match &self.result {
             Some(Ok(reading)) => {
                 ui.strong(&reading.text);
@@ -529,10 +541,24 @@ impl Dimensions {
         ctx.request_repaint();
     }
 
-    pub fn paint(&self, painter: &egui::Painter, view: CadView) {
-        let Some(Ok(reading)) = &self.result else {
-            return;
-        };
+    pub fn paint(&mut self, ui: &egui::Ui, painter: &egui::Painter, view: CadView) {
+        for (index, reading, offset) in self.pins.iter_mut() {
+            reading.paint(ui, painter, view, Some((index, offset)));
+        }
+        if let Some(Ok(reading)) = &self.result {
+            reading.paint(ui, painter, view, None);
+        }
+    }
+}
+
+impl Reading {
+    fn paint(
+        &self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        view: CadView,
+        pin: Option<(usize, &mut Vec2)>,
+    ) {
         let dot = |point| {
             painter.circle(
                 view.project(point),
@@ -552,7 +578,7 @@ impl Dimensions {
             }
             dot(reference.at);
         };
-        let anchor = match &reading.marks {
+        let anchor = match &self.marks {
             Marks::FirstFace(at) => {
                 dot(*at);
                 return;
@@ -606,23 +632,12 @@ impl Dimensions {
                 Vec3::new(min.x * 0.5 + max.x * 0.5, max.y, max.z)
             }
         };
-        if let Some(text) = &reading.label {
-            let galley =
-                painter.layout_no_wrap(text.clone(), FontId::proportional(13.0), Color32::GOLD);
-            let anchor = view.project(anchor);
-            let position = if let Marks::Angle(angle) = &reading.marks {
-                // Place the label beyond the arc, not over the corner.
-                let outward = (anchor - view.project(angle.origin)).normalized();
-                anchor + outward * (galley.size().length() * 0.5 + 8.0) - galley.size() * 0.5
-            } else {
-                anchor + vec2(8.0, -galley.size().y - 6.0)
+        if let Some(text) = &self.label {
+            let origin = match &self.marks {
+                Marks::Angle(angle) => Some(view.project(angle.origin)),
+                _ => None,
             };
-            painter.rect_filled(
-                Rect::from_min_size(position, galley.size()).expand2(vec2(5.0, 3.0)),
-                4.0,
-                Color32::from_rgba_unmultiplied(11, 16, 23, 235),
-            );
-            painter.galley(position, galley, Color32::GOLD);
+            measurements::label(ui, painter, text, view.project(anchor), origin, pin);
         }
     }
 }

@@ -8,6 +8,7 @@ mod export;
 mod gif_preview;
 mod ink;
 mod loaders;
+mod measurements;
 mod media;
 mod media_controls;
 mod mesh_files;
