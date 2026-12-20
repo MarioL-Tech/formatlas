@@ -1,4 +1,5 @@
 #include "dimensions.hpp"
+#include "step_assembly.hpp"
 
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -27,9 +28,11 @@
 #include <iostream>
 #include <limits>
 #include <locale>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace {
 constexpr std::size_t triangle_limit = 3'000'000;
@@ -125,12 +128,37 @@ void set_millimeters(IGESControl_Reader& reader) {
 }
 
 template<class Reader>
-TopoDS_Shape read_exchange(const char* path, const char* error) {
+TopoDS_Shape read_exchange(const char* path, const char* error,
+                           std::vector<Component>* components = nullptr) {
     Reader reader;
     if (reader.ReadFile(path) != IFSelect_RetDone) throw std::runtime_error(error);
+    if constexpr (std::is_same_v<Reader, STEPControl_Reader>) {
+        if (components && !check_step_assembly(reader)) components = nullptr;
+    }
     set_millimeters(reader);
     if (reader.TransferRoots() == 0) throw std::runtime_error(error);
-    return reader.OneShape();
+    const auto shape = reader.OneShape();
+    if constexpr (std::is_same_v<Reader, STEPControl_Reader>) {
+        if (components) *components = step_components(reader, shape);
+    }
+    return shape;
+}
+
+void write_components(const std::vector<Component>& components) {
+    if (components.empty()) return;
+    std::ostringstream table;
+    table << "formatlas-components-v1\n";
+    for (const auto& component : components) {
+        std::size_t triangles = 0;
+        if (!component.leaf.IsNull()) {
+            for_each_face_mesh(component.leaf, [&](const auto&, const auto& mesh, const auto&) {
+                triangles += mesh->NbTriangles();
+            });
+            if (!triangles) return; // Cannot map a surface-free item to a draw range.
+        }
+        table << component.depth << '\t' << triangles << '\t' << component.name << '\n';
+    }
+    std::cout << table.str();
 }
 
 TopoDS_Shape read_brep(const char* path) {
@@ -233,18 +261,23 @@ int main(int argc, char** argv) {
         std::cout.imbue(std::locale::classic());
         const char* path = argv[arg];
         TopoDS_Shape shape;
+        std::vector<Component> components;
         if (option == "--iges") {
             shape = read_exchange<IGESControl_Reader>(path, "Open Cascade could not read IGES geometry.");
         } else if (option == "--brep") {
             shape = read_brep(path);
         } else {
-            shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.");
+            shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.",
+                                                      converted ? nullptr : &components);
         }
         if (converted) check_solids(shape, argv[2], argv[3]);
         if (converted && argc == 6) check_volume(shape, argv[4]);
         const auto frame = model_frame(shape);
-        if (measure) measure_shape(shape, frame);
-        else mesh_shape(shape, frame, option == "--brep" ? "source" : "mm");
+        if (measure) measure_shape(shape, frame, components);
+        else {
+            mesh_shape(shape, frame, option == "--brep" ? "source" : "mm");
+            write_components(components);
+        }
         return 0;
     } catch (const Standard_Failure& error) {
         std::cerr << "Open Cascade: " << error.GetMessageString() << '\n';

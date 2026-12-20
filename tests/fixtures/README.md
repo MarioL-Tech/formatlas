@@ -1,3 +1,11 @@
+# STEP assembly
+
+`nested.step` is an original Open Cascade 7.9 assembly. The Frame contains
+two occurrences of Pair. Each Pair contains two occurrences of the same
+8 × 3 × 2 mm Block, the second rotated 90° about Z and translated by
+(14, 0, 4) mm. The right pair is rotated 180° and placed at (30, 20, 10)
+mm. Overall dimensions: 30 × 20 × 16 mm.
+
 # FreeCAD fixture
 
 `box.FCStd` is the unmodified

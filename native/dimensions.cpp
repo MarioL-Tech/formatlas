@@ -9,6 +9,7 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
+#include <BRep_Builder.hxx>
 #include <Bnd_Box.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GProp_GProps.hxx>
@@ -17,6 +18,7 @@
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Iterator.hxx>
@@ -161,7 +163,7 @@ public:
     }
 
 private:
-    const TopoDS_Shape& shape_;
+    TopoDS_Shape shape_;
     const ModelFrame& frame_;
     IntCurvesFace_ShapeIntersector intersector_;
     bool loaded_ = false;
@@ -510,10 +512,27 @@ private:
         write_xyz(out, normalize(hit.point));
     }
 };
+
+TopoDS_Shape visible_shape(const std::vector<Component>& components, const std::string& mask) {
+    BRep_Builder builder;
+    TopoDS_Compound visible;
+    builder.MakeCompound(visible);
+    std::size_t i = 0;
+    for (const auto& row : components) {
+        if (row.leaf.IsNull()) continue;
+        if (i >= mask.size() || (mask[i] != '0' && mask[i] != '1'))
+            throw std::runtime_error("Invalid STEP visibility mask.");
+        if (mask[i++] == '1') builder.Add(visible, row.leaf);
+    }
+    if (!visible.NbChildren() || i != mask.size())
+        throw std::runtime_error("No matching visible STEP components.");
+    return visible;
+}
 }
 
-void measure_shape(const TopoDS_Shape& shape, const ModelFrame& frame) {
-    Dimensions dimensions(shape, frame);
+void measure_shape(const TopoDS_Shape& shape, const ModelFrame& frame,
+                   const std::vector<Component>& components) {
+    std::optional<Dimensions> dimensions(std::in_place, shape, frame);
     std::cout << "formatlas-dimensions-v4 " << std::setprecision(std::numeric_limits<double>::max_digits10)
               << frame.units_per_normalized << '\n' << std::flush;
     std::string line;
@@ -524,7 +543,14 @@ void measure_shape(const TopoDS_Shape& shape, const ModelFrame& frame) {
             std::ostringstream result;
             result.imbue(std::locale::classic());
             result << "ok" << std::setprecision(std::numeric_limits<double>::max_digits10);
-            dimensions.command(input, result);
+            if (line.rfind("visible ", 0) == 0) {
+                const auto mask = line.substr(8);
+                // Discard cached intersections and solid checks, but retain
+                // the original model frame so rays and annotations stay put.
+                dimensions.emplace(mask == "all" ? shape : visible_shape(components, mask), frame);
+            } else {
+                dimensions->command(input, result);
+            }
             std::cout << result.str() << '\n' << std::flush;
         } catch (const Standard_Failure&) {
             std::cout << "error Open Cascade could not compute this measurement.\n" << std::flush;

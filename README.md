@@ -19,7 +19,7 @@ The prototype changes tools with the active file:
 | Inventor (`.ipt`, experimental) | [View a single converted solid](docs/inventor.md) from selected files. No assemblies, drawings, model-state switching, annotations, history or measurements. | Read-only |
 | SOLIDWORKS (`.sldprt`, experimental) | [Preview a saved solid](docs/solidworks.md) from selected single-configuration parts. No assemblies, drawings, history, PMI or measurements. | Read-only |
 | SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |
-| STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows finely tessellated surfaces with smooth curved shading, not an assembly tree; OBJ shows geometry without materials. | Read-only |
+| STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. Browse and isolate parts in supported STEP assemblies. OBJ shows geometry without materials. | Read-only |
 | DXF | Switch between model space and supported paper sheets. Pan and zoom either view. Measure supported lines, circles and arcs or export SVG in model space only. | Read-only |
 | PDF | Scroll continuously, jump by page number or an internal link, and open web links by clicking. Use **Ctrl+wheel** to zoom, or export the page at the center of the view as PNG. | Read-only |
 | DOCX | Read body and table text, follow bookmarks and saved cross-references, or click HTTP(S) links. No page layout or embedded content. | Read-only |
@@ -45,6 +45,20 @@ On the ViewCube, click a face for a straight-on view, an edge for an
 angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
+
+For a supported STEP assembly, open **Components** and select a part or
+group to highlight it. **Hide**, **Show** and **Isolate** affect that
+occurrence, not other copies of the part. **Show all** restores the whole
+model. Closing the panel keeps the filter. Measurements and printed views
+use only visible parts; the amber selection is not printed. Changing the
+filter ends the current measurement. Pins reappear when you restore the
+same set of visible parts. All these changes stay in the tab.
+
+The tree requires one root and an unambiguous mapping from STEP occurrences
+to placed shapes (up to 4,096 rows and 32 levels below the root). Flattened
+models and ambiguous hierarchies can still open without a tree. Assemblies
+with detected missing references, external documents or saved invisibility
+are refused rather than silently showing a different assembly.
 
 Use **Measure** in STEP, IGES or BREP, then click the model.
 Near an edge it shows length; a cylindrical wall, sphere, or circular
@@ -130,7 +144,7 @@ The first opening of a complex STEP file can take time while Open Cascade
 translates and repairs its geometry. Formatlas caches up to 16 recent STEP
 meshes or 512 MiB, whichever limit is reached first. Unchanged files reopen
 from the cache, even after opening another model or restarting Formatlas.
-The least recently used meshes are removed first. Formatlas caches the mesh,
+The least recently used meshes are removed first. Formatlas caches the mesh and component names,
 not a copy of the STEP source. To clear it, close Formatlas and delete the
 `step-v*.cache` files in `$XDG_CACHE_HOME/formatlas` (default:
 `~/.cache/formatlas`).
