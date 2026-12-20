@@ -28,6 +28,22 @@ After CAD, work through document layouts and links, searchable structured
 text, media tracks and subtitles, and Linux packaging. Verify each on
 ordinary Linux as well as NixOS before claiming distribution support.
 
+## Next and blocked
+
+**Next: CAD-06**, static GLB geometry. Start with one embedded buffer,
+triangle primitives and placed nodes. Check known dimensions and reject
+missing data before considering external resources.
+
+- **CAD-02 — FreeCAD links:** FreeCAD 1.1.1 produced three visible solids
+  for a rotated block, rotated parent with a child, and an internal linked
+  copy. Hiding the parent left two. cadmpeg 0.7.11 placed the three solids
+  correctly but exported four in both cases, including a hidden 500 mm
+  cube. It also wrote STEP despite a missing-link integrity error. Keep
+  grouped and linked documents disabled pending a visibility-aware reader.
+- **CAD-05 — Fusion assemblies:** strict loss checks refused three broken
+  references but still exported eight solids where Fusion showed six.
+  Keep `.f3z` disabled. See [the fixture results](fusion.md).
+
 ## In review
 
 - [#41](https://github.com/MarioL-Tech/formatlas/pull/41) includes
@@ -37,6 +53,18 @@ ordinary Linux as well as NixOS before claiming distribution support.
 - [#42](https://github.com/MarioL-Tech/formatlas/pull/42): experimental
   Fusion part previews, including multiple solids in one product.
 - [#43](https://github.com/MarioL-Tech/formatlas/pull/43): INI editing.
+- **CAD-01** [#44](https://github.com/MarioL-Tech/formatlas/pull/44):
+  one saved FreeCAD shape. Checked a 10 × 20 × 30 mm reference box,
+  the final shape of a pocketed body, and refusal of a linked assembly.
+- **CAD-03** [#45](https://github.com/MarioL-Tech/formatlas/pull/45):
+  one converted Inventor solid. Checked two parts against the decoded
+  bodies, including 139 faces in the NIST CTC-01 sample. The earlier
+  InventorLoader 1.5.1 probe could not read two major-version 30 files.
+  Do not infer general version coverage or `.iam` support.
+- **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
+  a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
+  Three of 17 cases rendered with expected volumes. Changed documents,
+  corrupt payloads and absent caches were refused. Includes #45 and #42.
 
 ## Linux prototype
 
