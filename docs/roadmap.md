@@ -30,11 +30,8 @@ ordinary Linux as well as NixOS before claiming distribution support.
 
 ## Next and blocked
 
-**Next: CAD-07**, check paper-space layouts and native DGN samples before
-moving to CAD-08. In an isolated ezdxf 1.4.3 test, fitting to the drawing
-shifted a sheet border and viewport. Using the actual paper limits without
-fitting reproduced four reference lines on a 200 × 100 mm test sheet.
-Check other margins, rotations and viewport visibility before adding a UI.
+**Next: document layouts and links.** Start with saved DOCX cross-references
+to bookmarks. Never execute a field or fetch external documents.
 
 - **CAD-02 — FreeCAD links:** FreeCAD 1.1.1 produced three visible solids
   for a rotated block, rotated parent with a child, and an internal linked
@@ -51,12 +48,40 @@ Check other margins, rotations and viewport visibility before adding a UI.
   in the accompanying DXFs, but only 66 of 68 entities were present:
   the arc dimension and table were missing. A successful exit did not
   guarantee a complete drawing. Keep DWG disabled.
-- **CAD-07 — DGN:** a GDAL 3.12.4 DXF → DGN → GeoJSON trial preserved a
-  50-unit line but flattened the arc into 11 points, lost layer distinctions
-  and included hidden geometry. This round trip does not isolate reader
-  fidelity. Test a native DGN with known arc parameters and levels.
+- **CAD-07 — DGN:** GDAL 3.12.4 preserved a native V7 drawing's 50 m
+  line and level IDs, but not usable unit metadata. It replaced a 110°
+  arc of radius 12.5 m with 22 chords (11.9 mm maximum deviation).
+  Both ogrinfo and ogr2ogr silently omitted the arc from a truncated
+  input and exited successfully. Keep DGN disabled.
+- **CAD-08 — IFC:** IfcOpenShell 0.8.0 placed the inch-based column
+  correctly in metres. But the buildingSMART IFC4 wall with opening and
+  window measured 3,000 × 300 × 2,000 instead of 3 × 0.3 × 2 m. Removing
+  project-library records in a test copy restored the intended scale.
+  Broken void references and truncated inputs could still yield geometry.
+  Require reliable unit detection and completeness checks before enabling.
+- **CAD-08 — CATIA, Creo and NX:** strict cadmpeg 0.7.11 conversion
+  refused the NIST CATIA FTC-07 (unresolved geometry), Creo CTC-01
+  (incomplete BREP) and NX assembly (external components). The NX 1980
+  part yielded a solid but had unresolved state selection, different
+  bounds and volume from its companion STEP, and no finite bounds in
+  Formatlas. The companion files aren't authoritative references.
+  Keep all three readers disabled.
+- **CAD-08 — JT:** [jcadlib](https://github.com/liamsi/jcadlib/tree/27a12d1970e7684ef369d0a815aee0b7a194b02b)
+  read both [example blocks](https://github.com/bitbybit3d/dxjt_toolkit/tree/ba79776d9fac1fe174b44270455cfb2c336b8307/samples)
+  as 12 triangles with bounds 100 × 80 × 60 in source units. All JT 9.5
+  triangles faced outward, but six JT 8.1 triangles faced inward, giving
+  zero signed volume. The 10.3 block and NIST MTC 10.5 assembly failed
+  signature checks. Keep JT disabled pending winding and unit verification.
+- **CAD-08 — Solid Edge:** strict cadmpeg conversion of 12
+  [paired parts](https://github.com/Himalia13/42006-Technic-Model/tree/47a433c49296d15b5f239619b8812921ce8d8c54/Parts)
+  produced ten valid solids with matching face counts and tight bounds.
+  Seven volumes agreed at 0.001 mm³ precision in FreeCAD. Three differed
+  by 0.006–0.083 mm³; all three reported reduced curve data. Every file
+  had unresolved saved-state selection and an unverified kernel schema.
+  A separate part without a primary partition was refused. Keep `.par`
+  disabled; sheet metal and assemblies need separate tests.
 
-## In review
+## Merged
 
 - [#41](https://github.com/MarioL-Tech/formatlas/pull/41) includes
   [#39](https://github.com/MarioL-Tech/formatlas/pull/39) and
@@ -68,6 +93,9 @@ Check other margins, rotations and viewport visibility before adding a UI.
 - **CAD-01** [#44](https://github.com/MarioL-Tech/formatlas/pull/44):
   one saved FreeCAD shape. Checked a 10 × 20 × 30 mm reference box,
   the final shape of a pocketed body, and refusal of a linked assembly.
+
+## In review
+
 - **CAD-03** [#45](https://github.com/MarioL-Tech/formatlas/pull/45):
   one converted Inventor solid. Checked two parts against the decoded
   bodies, including 139 faces in the NIST CTC-01 sample. The earlier
@@ -84,6 +112,15 @@ Check other margins, rotations and viewport visibility before adding a UI.
 - **CAD-07** [#48](https://github.com/MarioL-Tech/formatlas/pull/48):
   frozen block and hidden face visibility in DXF model space. Compared
   the desktop rendering and SVG export against visible and hidden controls.
+- **CAD-07** [#49](https://github.com/MarioL-Tech/formatlas/pull/49):
+  read-only DXF paper sheets. A 200 × 100 mm sheet with asymmetric margins
+  and a plot offset matched all four rotations using paper limits, not
+  fitted ink. Verified viewport-frozen layers, paper-only drawings,
+  model pin retention and refusal of unsupported projections.
+- **CAD-08** [#50](https://github.com/MarioL-Tech/formatlas/pull/50):
+  saved SOLIDWORKS part preview. Of 23 public examples, 19 matched
+  original-body volumes and tight bounds. Two multi-body parts and two
+  older versions were refused. No assemblies, drawings or measurements.
 
 ## Linux prototype
 
