@@ -1,22 +1,27 @@
 # Experimental Fusion part previews
 
-Open a simple `.f3d` part (up to 64 MiB) to inspect **converted geometry**.
-The preview shows the solid, not the saved Fusion visibility, appearance,
-sketches or history. Measurements are unavailable. For assemblies, multiple
-bodies, `.f3z` or any refused preview, export STEP from Fusion instead.
+Open an `.f3d` part (up to 64 MiB) to inspect **converted geometry**.
+One part may contain multiple solid bodies. Hidden bodies can appear:
+the preview does not reproduce saved Fusion visibility, appearance,
+sketches or history. Measurements are unavailable. For assemblies,
+`.f3z` or any refused preview, export STEP from Fusion instead.
 
 Formatlas runs the converter and STEP reader offline inside Bubblewrap.
 The file is mounted read-only. Intermediate files live on a private 192 MiB
 temporary filesystem, not in the STEP cache. Each stage has a 60-second
 timeout. Closing a loading tab cancels the helper. See [setup](../README.md#linux-without-nix).
 
-The preview requires one source BREP body, no mesh bodies or occurrences,
-matching decoded and exported face counts, and one valid Open Cascade
-solid. It rejects unfamiliar converter diagnostics, including some files
-that might look fine. In the 29-case test below, **seven** passed the
-preview checks: regions A–C, the symmetric pattern and three optimized
-patterns. Their meshes matched the separately converted STEP meshes.
-The other 22 were refused, including the hidden-part assembly.
+The preview requires 1–64 source BREP bodies in a single product, with
+no mesh bodies or assembly occurrences. Decoded and exported counts must
+match for bodies, shells, faces, loops, edges, oriented edges and vertices.
+Open Cascade then checks the solid and face counts and shape validity.
+Some sketch, feature-history and construction data can be lost even when
+all final solids are present. These checks do not prove exact fidelity.
+
+In the 29-case test below, **11** passed: regions A–D, the strip cut,
+the symmetric pattern and its body variant, three optimized patterns and
+the two-target pattern. Their meshes matched the separately converted STEP
+meshes. The other 18 were refused, including the hidden-part assembly.
 
 ## What was verified
 

@@ -345,9 +345,9 @@ impl Formatlas {
             }),
             Kind::Fusion => step::fusion(&source, stdin).map(|mesh| {
                 let label = if mesh.coarse {
-                    "Fusion · Experimental converted preview (coarse)"
+                    "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"
                 } else {
-                    "Fusion · Experimental converted preview"
+                    "Fusion · Experimental conversion · Hidden bodies may appear"
                 };
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),

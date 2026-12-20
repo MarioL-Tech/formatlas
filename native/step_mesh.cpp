@@ -15,6 +15,7 @@
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Iterator.hxx>
 
 #include <cmath>
 #include <cstdint>
@@ -25,6 +26,7 @@
 #include <limits>
 #include <locale>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -138,6 +140,28 @@ TopoDS_Shape read_brep(const char* path) {
     return shape;
 }
 
+// Check the imported shape, not just the converter's STEP entity counts.
+void check_solids(const TopoDS_Shape& shape, std::string_view bodies, std::string_view faces) {
+    std::size_t solids = 0, face_count = 0;
+    if (!shape.IsNull() && shape.ShapeType() == TopAbs_SOLID) {
+        solids = 1;
+    } else if (!shape.IsNull() && shape.ShapeType() == TopAbs_COMPOUND) {
+        for (TopoDS_Iterator part(shape); part.More(); part.Next()) {
+            if (part.Value().ShapeType() != TopAbs_SOLID) {
+                throw std::runtime_error("Expected only solid bodies in the converted part.");
+            }
+            ++solids;
+        }
+    }
+    if (!solids || std::to_string(solids) != bodies) {
+        throw std::runtime_error("Unexpected number of converted solid bodies.");
+    }
+    for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) ++face_count;
+    if (!face_count || std::to_string(face_count) != faces || !BRepCheck_Analyzer(shape).IsValid()) {
+        throw std::runtime_error("Converted solid geometry is incomplete or invalid.");
+    }
+}
+
 // The viewer and measurement rays must share this frame, before any meshing.
 ModelFrame model_frame(const TopoDS_Shape& shape) {
     Bnd_Box bounds;
@@ -178,11 +202,12 @@ int main(int argc, char** argv) {
     int arg = 1;
     const bool measure = arg < argc && std::string_view(argv[arg]) == "--measure";
     if (measure) ++arg;
+    const bool converted = argc == 5 && std::string_view(argv[1]) == "--check-solids";
+    if (converted) arg += 3;
     const std::string_view option = argc - arg == 2 ? argv[arg++] : "";
-    const bool single = !measure && option == "--single-solid";
-    if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep" && !single) ||
+    if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep") ||
         (measure && !std::filesystem::path(argv[arg]).is_absolute())) {
-        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--single-solid] FILE\n"
+        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES] FILE\n"
                   << "       formatlas-step-mesh --measure [--iges|--brep] ABSOLUTE_FILE\n";
         return 2;
     }
@@ -197,9 +222,7 @@ int main(int argc, char** argv) {
         } else {
             shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.");
         }
-        if (single && (shape.ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(shape).IsValid())) {
-            throw std::runtime_error("Expected a single valid STEP solid.");
-        }
+        if (converted) check_solids(shape, argv[2], argv[3]);
         const auto frame = model_frame(shape);
         if (measure) measure_shape(shape, frame);
         else mesh_shape(shape, frame, option == "--brep" ? "source" : "mm");

@@ -15,7 +15,7 @@ The prototype changes tools with the active file:
 
 | Supported formats | What you can do | Access |
 | --- | --- | --- |
-| Fusion (`.f3d`, experimental) | [Preview selected single-solid parts](docs/fusion.md) converted locally. No measurements, assemblies, history or `.f3z`. Export STEP from Fusion if a file is refused. | Read-only |
+| Fusion (`.f3d`, experimental) | [Preview single- or multi-body parts](docs/fusion.md) converted locally. Hidden bodies may appear. No measurements, assemblies, history or `.f3z`. Export STEP from Fusion if a file is refused. | Read-only |
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows finely tessellated surfaces with smooth curved shading, not an assembly tree; OBJ shows geometry without materials. | Read-only |
 | DXF | Pan and zoom model space, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
 | PDF | Scroll continuously, jump by page number or an internal link, and open web links by clicking. Use **Ctrl+wheel** to zoom, or export the page at the center of the view as PNG. | Read-only |

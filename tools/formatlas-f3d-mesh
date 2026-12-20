@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import resource
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ import sys
 import threading
 
 MIB = 1024 * 1024
-UNSUPPORTED = "Only simple, single-solid Fusion parts can be previewed. Export STEP from Fusion instead."
+UNSUPPORTED = "Could not verify the Fusion part geometry. Assemblies are unsupported. Export STEP from Fusion instead."
 
 # Unknown diagnostics are not safe to ignore: even missing bodies can be warnings.
 DECODE = {
@@ -21,15 +22,50 @@ DECODE = {
     ("f3d", "assembly.operation-table-pose-native", "info"),
     ("f3d", "scene.visibility-native", "warning"),
     ("f3d", "feature.pattern-optimized-compute-assumed", "info"),
+    ("f3d", "geometry.nurbs-surface-carrier", "info"),
+    ("f3d", "geometry.nurbs-curve-carrier", "info"),
+    ("f3d", "sketch.curve-region-boundary", "info"),
+    ("f3d", "sketch.curve-unprofiled", "info"),
+    ("f3d", "design.sketch-derivation-mode-native", "warning"),
+    ("f3d", "design.sketch-relation-native", "warning"),
+    ("f3d", "feature.construction-name-composed", "warning"),
+    ("f3d", "feature.chamfer-reference-face-assumed", "warning"),
+    # These affect feature reconstruction, not the stored solid bodies.
+    ("f3d", "feature.edge-recipe-one-side-zero-based-assumed", "warning"),
+    ("f3d", "feature.extrude-sketch-text-skipped", "warning"),
+    ("f3d", "feature.profile-coincident-direction-assumed", "warning"),
+    ("f3d", "feature.scope-payload-uninterpreted", "warning"),
+    ("f3d", "feature.design-operand-native", "warning"),
+    ("f3d", "feature.design-operand-omitted", "warning"),
+    ("f3d", "feature.align-motion-assumed", "warning"),
+    ("f3d", "feature.definition-incomplete", "warning"),
+    ("f3d", "sketch.relation-native", "warning"),
+    ("f3d", "sketch.text-unprojected", "warning"),
+    ("f3d", "work-plane.offset-parent-inferred", "warning"),
 }
 EXPORT = {
     ("step", "design.parametric-records-omitted", "info"),
     ("step", "appearance.reduced-to-base-color", "info"),
     ("step", "appearance.binding-metadata-reduced", "info"),
     ("step", "attribute.source-record-not-written", "info"),
+    ("step", "geometry.construction-carrier-not-written", "info"),
+    ("step", "geometry.procedural-reduced-to-carrier", "info"),
+    ("step", "pcurve.coedge-native-metadata", "info"),
+    ("step", "pcurve.use-native-metadata", "info"),
+    ("export", "evaluation.missing", "warning", "parametric_record_omitted"),
     ("export", "arena.omitted", "warning", "physics_not_transferred"),
     ("export", "native.records-omitted", "warning", "passthrough_record_omitted"),
 }
+
+
+def auxiliary_surfaces(message):
+    # cadmpeg 0.7.11 lists omitted geometry only in text. Accept named
+    # construction inputs of solved procedural surfaces, never a face itself.
+    prefix, _, names = message.partition(" geometry carrier(s) were not written: ")
+    items = names.split(", ")
+    return prefix == str(len(items)) and all(re.fullmatch(
+        r"'f3d:brep:procedural_surface#\d+:(directrix|spine|(native|variable)_(slice|side[01]:surface))'",
+        item) for item in items)
 
 
 def allowed(losses, policy):
@@ -38,6 +74,14 @@ def allowed(losses, policy):
     for loss in losses:
         code = loss["code"]["value"]
         key = (code["namespace"], code["code"], loss["severity"])
+        if (policy is DECODE and key == ("decode", "record.undecoded", "warning")
+                and loss["message"].startswith("part parameter-frame ")
+                and loss["message"].endswith("dropped=[]")):
+            continue
+        if policy is EXPORT and key == ("step", "geometry.carrier-not-written", "warning"):
+            if not auxiliary_surfaces(loss.get("message", "")):
+                return False
+            continue
         if code["namespace"] == "export":
             key += (code["kind"],)
         if key not in policy:
@@ -52,22 +96,31 @@ def supported(report):
     model = check["entity_counts"]
     export = report["export"]
     step = export["census"]["counts"]
+    bodies = source["coverage"]["f3d/source.brep-bodies"]
     return (
         report["generator"].split("+")[0] == "cadmpeg 0.7.11"
         and report["status"] == "ok" and report["refusal"] is None
         and primary["dialect"] == "f3d:manifest-3-2-0-0"
         and primary["admission"]["kind"] == "admitted"
         and source["transfer"]["geometry_transferred"] is True
-        and source["coverage"]["f3d/source.brep-bodies"] == 1
+        and 1 <= bodies <= 64
         and source["coverage"]["f3d/source.mesh-bodies"] == 0
-        and check["findings"] == []
-        and model["bodies"] == model["product_definitions"] == model["regions"] == model["shells"] == 1
+        and isinstance(check["findings"], list)
+        and all(f["check"] == "native_links" and f["severity"] == "warning"
+                and f["rule"] == "f3d/validate.operand-unread" for f in check["findings"])
+        and model["product_definitions"] == 1
+        and model["bodies"] == model["regions"] == model["shells"] == bodies
         and model["occurrences"] == model["articulations"] == model["tessellations"] == 0
         and model["surfaces_unknown_geometry"] == 0
         and export["identity"]["target"] == "step:ap214"
-        and step["PRODUCT"] == step["MANIFOLD_SOLID_BREP"] == step["CLOSED_SHELL"] == 1
+        and step["PRODUCT"] == 1
+        and step["MANIFOLD_SOLID_BREP"] == step["CLOSED_SHELL"] == bodies
         and step.get("NEXT_ASSEMBLY_USAGE_OCCURRENCE", 0) == step.get("OPEN_SHELL", 0) == 0
         and step["ADVANCED_FACE"] == model["faces"] > 0
+        and step["EDGE_LOOP"] == model["loops"]
+        and step["EDGE_CURVE"] == model["edges"]
+        and step["ORIENTED_EDGE"] == model["coedges"]
+        and step["VERTEX_POINT"] == model["vertices"]
         and allowed(source["losses"], DECODE) and allowed(export["losses"], EXPORT)
     )
 
@@ -85,13 +138,18 @@ def preview():
     step = Path("/tmp/part.step")
     subprocess.run([
         "/cadmpeg", "convert", "/input.f3d", "--no-salvage", "--reject-empty",
-        "--reject-errors", "--reject-lossy", "--reject-lossy-floor", "error",
+        "--reject-errors", "--reject-lossy", "--reject-lossy-floor", "error", "--geometry-findings",
         "--report", report, "-o", step,
     ], check=True, timeout=60, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL)
-    if report.stat().st_size > 8 * MIB or not supported(json.loads(report.read_bytes())):
+    if report.stat().st_size > 8 * MIB:
         sys.exit(UNSUPPORTED)
-    subprocess.run(["/mesh", "--single-solid", step], check=True, timeout=60,
+    result = json.loads(report.read_bytes())
+    if not supported(result):
+        sys.exit(UNSUPPORTED)
+    model = result["check_report"]["entity_counts"]
+    subprocess.run(["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"]), step],
+                   check=True, timeout=60,
                    stdin=subprocess.DEVNULL)
 
 

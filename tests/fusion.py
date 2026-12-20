@@ -22,7 +22,9 @@ class FusionTests(unittest.TestCase):
         }
         self.model = dict(bodies=1, product_definitions=1, regions=1, shells=1, faces=6,
                           occurrences=0, articulations=0, tessellations=0, surfaces_unknown_geometry=0)
-        self.step = dict(PRODUCT=1, MANIFOLD_SOLID_BREP=1, CLOSED_SHELL=1, ADVANCED_FACE=6)
+        self.model.update(loops=6, edges=12, coedges=24, vertices=8)
+        self.step = dict(PRODUCT=1, MANIFOLD_SOLID_BREP=1, CLOSED_SHELL=1, ADVANCED_FACE=6,
+                         EDGE_LOOP=6, EDGE_CURVE=12, ORIENTED_EDGE=24, VERTEX_POINT=8)
         self.report = {
             "generator": "cadmpeg 0.7.11+test", "status": "ok", "refusal": None,
             "decode_report": self.source,
@@ -34,6 +36,38 @@ class FusionTests(unittest.TestCase):
     def test_part(self):
         self.assertTrue(supported(self.report))
 
+    def test_multiple_bodies_in_one_product(self):
+        self.source["coverage"]["f3d/source.brep-bodies"] = 2
+        self.model.update(bodies=2, regions=2, shells=2, faces=12,
+                          loops=12, edges=24, coedges=48, vertices=16)
+        self.step.update(MANIFOLD_SOLID_BREP=2, CLOSED_SHELL=2, ADVANCED_FACE=12,
+                         EDGE_LOOP=12, EDGE_CURVE=24, ORIENTED_EDGE=48, VERTEX_POINT=16)
+        self.assertTrue(supported(self.report))
+        self.model["occurrences"] = 1
+        self.assertFalse(supported(self.report))
+
+    def test_construction_inputs_not_missing_surfaces(self):
+        item = loss("step", "geometry.carrier-not-written")
+        self.report["export"]["losses"] = [item]
+        prefix = "1 geometry carrier(s) were not written: "
+        item["message"] = prefix + "'f3d:brep:procedural_surface#20:spine'"
+        self.assertTrue(supported(self.report))
+        item["message"] = prefix + "'f3d:brep:procedural_surface#20'"
+        self.assertFalse(supported(self.report))
+
+    def test_parameter_warning_not_geometry_failure(self):
+        finding = dict(check="native_links", rule="f3d/validate.operand-unread", severity="warning")
+        self.report["check_report"]["findings"] = [finding]
+        item = loss("decode", "record.undecoded")
+        item["message"] = "part parameter-frame test dropped=[]"
+        self.source["losses"] = [item]
+        self.assertTrue(supported(self.report))
+        finding["severity"] = "error"
+        self.assertFalse(supported(self.report))
+        finding["severity"] = "warning"
+        item["message"] = "part parameter-frame test dropped=[body]"
+        self.assertFalse(supported(self.report))
+
     def test_assembly_or_incomplete_geometry(self):
         for field, key, value in [
             (self.report, "generator", "cadmpeg 0.7.12"),
@@ -42,6 +76,9 @@ class FusionTests(unittest.TestCase):
             (self.model, "occurrences", 1),
             (self.step, "NEXT_ASSEMBLY_USAGE_OCCURRENCE", 1),
             (self.step, "ADVANCED_FACE", 5),
+            (self.step, "EDGE_CURVE", 11),
+            (self.step, "VERTEX_POINT", 7),
+            (self.step, "PRODUCT", 2),
             (self.step, "MANIFOLD_SOLID_BREP", 2),
         ]:
             with self.subTest(key=key):
