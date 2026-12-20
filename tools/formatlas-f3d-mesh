@@ -25,7 +25,7 @@ DECODE = {
     ("f3d", "geometry.nurbs-surface-carrier", "info"),
     ("f3d", "geometry.nurbs-curve-carrier", "info"),
     ("f3d", "sketch.curve-region-boundary", "info"),
-    ("f3d", "sketch.curve-unprofiled", "info"),
+    ("f3d", "sketch.curve-unprofiled", "warning"),
     ("f3d", "design.sketch-derivation-mode-native", "warning"),
     ("f3d", "design.sketch-relation-native", "warning"),
     ("f3d", "feature.construction-name-composed", "warning"),
