@@ -44,6 +44,9 @@ parts does not imply support for its assemblies or drawings. See the
 - Investigate native SolidCraft early. Its
   [upstream source](https://github.com/tangency-labs/solidcraft/tree/v0.61.0)
   documents both extensions and provides versioned file-reading code.
+- [Fusion import tests](fusion.md) found that a valid STEP conversion can
+  still include hidden components or omit linked parts. Check for both
+  before offering a Fusion preview.
 - If an appropriate open-source reader isn't available, defer native
   support and suggest an exchange format such as STEP for models or DXF/PDF
   for drawings. Proprietary integrations are outside the first release.
