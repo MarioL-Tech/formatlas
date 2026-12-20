@@ -304,6 +304,30 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the ezdxf helper on PATH"]
+    fn hidden_faces_and_frozen_blocks_do_not_change_dxf_preview_or_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("layers.dxf");
+        // A block member on its own visible layer, not inherited layer 0.
+        let base = include_str!("../tests/fixtures/dxf-measure.dxf")
+            .replace("A1\n8\n0\n", "A1\n8\nDETAIL\n");
+        let render = |entities: &str| {
+            let source = base.replace("0\nENDSEC\n0\nEOF", &format!("{entities}0\nENDSEC\n0\nEOF"));
+            std::fs::write(&path, &source).unwrap();
+            let export = dxf_svg(&path).unwrap();
+            let preview = run("formatlas-dxf-svg", &["--measure"], &path).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+            (export, preview)
+        };
+        let reference = render("");
+        let insert = "0\nINSERT\n8\nfRoZeN\n2\nTEST_BLOCK\n10\n300\n20\n110\n";
+        let face = "0\n3DFACE\n8\nOFF\n10\n100\n20\n10\n11\n101\n21\n10\n12\n101\n22\n11\n13\n100\n23\n11\n";
+        assert_eq!(reference, render(&format!("{insert}{face}")));
+        assert_ne!(reference, render(&insert.replace("fRoZeN", "0")));
+        assert_ne!(reference, render(&face.replace("OFF", "0")));
+    }
+
+    #[test]
     #[ignore = "requires Poppler utilities on PATH"]
     fn opens_real_pdf_and_renders_each_page() {
         let path = std::fs::canonicalize("tests/fixtures/two-pages.pdf").unwrap();

@@ -16,6 +16,27 @@ from ezdxf.math import arc_angle_span_deg
 MAX_MEASUREMENTS = 2048
 
 
+class DrawingContext(RenderContext):
+    """Apply layer rules that ezdxf 1.4.3 skips for INSERT and 3DFACE."""
+
+    def __init__(self, drawing):
+        super().__init__(drawing)
+        self.frozen = {layer.dxf.name.lower() for layer in drawing.layers if layer.is_frozen()}
+
+    def resolve_visible(self, entity, *, resolved_layer=None):
+        if entity.dxftype() in ("INSERT", "3DFACE"):
+            key = resolved_layer or self.resolve_layer(entity).lower()
+            # Freezing the insertion layer hides the whole block, including
+            # members on other layers. An off layer is not a frozen layer.
+            if key in self.frozen:
+                return False
+            if entity.dxftype() == "3DFACE":
+                layer = self.layers.get(key)
+                if entity.dxf.invisible or (layer and not layer.is_visible):
+                    return False
+        return super().resolve_visible(entity, resolved_layer=resolved_layer)
+
+
 def native_measurement(entity, kinds):
     """Only unprojected, zero-thickness primitives in the world XY plane."""
     kind = entity.dxftype()
@@ -110,7 +131,7 @@ def main(path: pathlib.Path, measure: bool = False) -> None:
     # Do not tag geometry replayed through a projected layout viewport.
     backend = MeasurementSvg(model) if measure and not model.query("VIEWPORT") else svg.SVGBackend()
     Frontend(
-        RenderContext(drawing), backend, config=Configuration(
+        DrawingContext(drawing), backend, config=Configuration(
             image_policy=ImagePolicy.IGNORE, background_policy=BackgroundPolicy.BLACK
         )
     ).draw_layout(model)
