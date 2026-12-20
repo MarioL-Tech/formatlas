@@ -1,6 +1,7 @@
 #include "dimensions.hpp"
 
 #include <BRepBndLib.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
@@ -178,9 +179,10 @@ int main(int argc, char** argv) {
     const bool measure = arg < argc && std::string_view(argv[arg]) == "--measure";
     if (measure) ++arg;
     const std::string_view option = argc - arg == 2 ? argv[arg++] : "";
-    if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep") ||
+    const bool single = !measure && option == "--single-solid";
+    if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep" && !single) ||
         (measure && !std::filesystem::path(argv[arg]).is_absolute())) {
-        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep] FILE\n"
+        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--single-solid] FILE\n"
                   << "       formatlas-step-mesh --measure [--iges|--brep] ABSOLUTE_FILE\n";
         return 2;
     }
@@ -194,6 +196,9 @@ int main(int argc, char** argv) {
             shape = read_brep(path);
         } else {
             shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.");
+        }
+        if (single && (shape.ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(shape).IsValid())) {
+            throw std::runtime_error("Expected a single valid STEP solid.");
         }
         const auto frame = model_frame(shape);
         if (measure) measure_shape(shape, frame);

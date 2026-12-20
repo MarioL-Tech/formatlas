@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Convert a restricted Fusion part to a display mesh in a private Linux namespace."""
+
+import json
+import os
+from pathlib import Path
+import resource
+import shutil
+import subprocess
+import sys
+import threading
+
+MIB = 1024 * 1024
+UNSUPPORTED = "Only simple, single-solid Fusion parts can be previewed. Export STEP from Fusion instead."
+
+# Unknown diagnostics are not safe to ignore: even missing bodies can be warnings.
+DECODE = {
+    ("f3d", "sketch.curve-unprofiled-selected", "info"),
+    ("f3d", "sketch.name-composed-from-feature-ordinal", "warning"),
+    ("f3d", "design.sketch-derivation-source-native", "warning"),
+    ("f3d", "assembly.operation-table-pose-native", "info"),
+    ("f3d", "scene.visibility-native", "warning"),
+    ("f3d", "feature.pattern-optimized-compute-assumed", "info"),
+}
+EXPORT = {
+    ("step", "design.parametric-records-omitted", "info"),
+    ("step", "appearance.reduced-to-base-color", "info"),
+    ("step", "appearance.binding-metadata-reduced", "info"),
+    ("step", "attribute.source-record-not-written", "info"),
+    ("export", "arena.omitted", "warning", "physics_not_transferred"),
+    ("export", "native.records-omitted", "warning", "passthrough_record_omitted"),
+}
+
+
+def allowed(losses, policy):
+    if not isinstance(losses, list):
+        return False
+    for loss in losses:
+        code = loss["code"]["value"]
+        key = (code["namespace"], code["code"], loss["severity"])
+        if code["namespace"] == "export":
+            key += (code["kind"],)
+        if key not in policy:
+            return False
+    return True
+
+
+def supported(report):
+    source = report["decode_report"]
+    primary = source["identity"]["dialects"]["primary"]
+    check = report["check_report"]
+    model = check["entity_counts"]
+    export = report["export"]
+    step = export["census"]["counts"]
+    return (
+        report["generator"].split("+")[0] == "cadmpeg 0.7.11"
+        and report["status"] == "ok" and report["refusal"] is None
+        and primary["dialect"] == "f3d:manifest-3-2-0-0"
+        and primary["admission"]["kind"] == "admitted"
+        and source["transfer"]["geometry_transferred"] is True
+        and source["coverage"]["f3d/source.brep-bodies"] == 1
+        and source["coverage"]["f3d/source.mesh-bodies"] == 0
+        and check["findings"] == []
+        and model["bodies"] == model["product_definitions"] == model["regions"] == model["shells"] == 1
+        and model["occurrences"] == model["articulations"] == model["tessellations"] == 0
+        and model["surfaces_unknown_geometry"] == 0
+        and export["identity"]["target"] == "step:ap214"
+        and step["PRODUCT"] == step["MANIFOLD_SOLID_BREP"] == step["CLOSED_SHELL"] == 1
+        and step.get("NEXT_ASSEMBLY_USAGE_OCCURRENCE", 0) == step.get("OPEN_SHELL", 0) == 0
+        and step["ADVANCED_FACE"] == model["faces"] > 0
+        and allowed(source["losses"], DECODE) and allowed(export["losses"], EXPORT)
+    )
+
+
+def watch_tab():
+    # The app owns the other end. Exiting the namespace also stops its children.
+    os.read(0, 1)
+    os._exit(1)
+
+
+def preview():
+    if "--watch" in sys.argv:
+        threading.Thread(target=watch_tab, daemon=True).start()
+    report = Path("/tmp/report.json")
+    step = Path("/tmp/part.step")
+    subprocess.run([
+        "/cadmpeg", "convert", "/input.f3d", "--no-salvage", "--reject-empty",
+        "--reject-errors", "--reject-lossy", "--reject-lossy-floor", "error",
+        "--report", report, "-o", step,
+    ], check=True, timeout=60, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+    if report.stat().st_size > 8 * MIB or not supported(json.loads(report.read_bytes())):
+        sys.exit(UNSUPPORTED)
+    subprocess.run(["/mesh", "--single-solid", step], check=True, timeout=60,
+                   stdin=subprocess.DEVNULL)
+
+
+def sandbox(source):
+    if not source.is_file() or source.stat().st_size > 64 * MIB:
+        sys.exit("Fusion previews require a regular file up to 64 MiB.")
+    if not shutil.which("bwrap"):
+        sys.exit("Install Bubblewrap (bwrap) to run isolated Fusion previews.")
+    args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+            "--proc", "/proc", "--dev", "/dev", "--size", str(192 * MIB), "--tmpfs", "/tmp",
+            "--chdir", "/tmp", "--setenv", "HOME", "/tmp", "--setenv", "RAYON_NUM_THREADS", "2"]
+    for path in ("/nix/store", "/usr", "/lib", "/lib64", "/etc/ld.so.cache"):
+        args.extend(["--ro-bind-try", path, path])
+    for name, dest in (("cadmpeg", "/cadmpeg"), ("formatlas-step-mesh", "/mesh")):
+        program = shutil.which(name)
+        if not program:
+            sys.exit(f"Missing {name}. Fusion previews require cadmpeg 0.7.11 and the STEP helper.")
+        args.extend(["--ro-bind", program, dest])
+    args.extend(["--ro-bind", str(source), "/input.f3d", "--ro-bind", __file__, "/preview.py",
+                 str(Path(sys.executable).resolve()), "-I", "/preview.py"])
+    if sys.argv[1:-1] == ["--watch"]:
+        args.append("--watch")
+    for limit, value in ((resource.RLIMIT_AS, 4096 * MIB), (resource.RLIMIT_FSIZE, 160 * MIB),
+                         (resource.RLIMIT_CPU, 60)):
+        resource.setrlimit(limit, (value, value))
+    os.execvp("bwrap", args)
+
+
+if __name__ == "__main__":
+    try:
+        if __file__ == "/preview.py":
+            preview()
+        else:
+            sandbox(Path(sys.argv[-1]).resolve(strict=True))
+    except subprocess.TimeoutExpired:
+        sys.exit("Fusion preview timed out.")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError):
+        sys.exit(UNSUPPORTED)

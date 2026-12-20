@@ -50,6 +50,7 @@ enum Kind {
     Pdf,
     Docx,
     Cad(step::Format),
+    Fusion,
     Stl,
     Obj,
     ThreeMf,
@@ -68,6 +69,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "step" | "stp" => Kind::Cad(step::Format::Step),
         "igs" | "iges" => Kind::Cad(step::Format::Iges),
         "brep" => Kind::Cad(step::Format::Brep),
+        "f3d" => Kind::Fusion,
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
         "3mf" => Kind::ThreeMf,
@@ -334,11 +336,19 @@ impl Formatlas {
         };
         let source = path.clone();
         let media_ctx = ctx.clone();
-        let view = View::Loading(Job::spawn(ctx, move || match kind {
+        let load = move |stdin| match kind {
             Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
             Kind::Docx => Docx::open(&source).map(Loaded::Docx),
             Kind::Cad(format) => step::open(&source, format).map(|mesh| {
                 let label = format.label(mesh.coarse);
+                Loaded::Model(CadMesh::Step(mesh), label)
+            }),
+            Kind::Fusion => step::fusion(&source, stdin).map(|mesh| {
+                let label = if mesh.coarse {
+                    "Fusion · Experimental converted preview (coarse)"
+                } else {
+                    "Fusion · Experimental converted preview"
+                };
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
             Kind::Stl => mesh_files::stl(&source)
@@ -365,7 +375,8 @@ impl Formatlas {
             Kind::Document(kind) => {
                 Document::open(&source, kind).map(|doc| Loaded::Document(Box::new(doc)))
             }
-        }));
+        };
+        let view = View::Loading(Job::file(ctx, kind == Kind::Fusion, load));
         self.active = self.tabs.len();
         self.tabs.push(Tab {
             path,

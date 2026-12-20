@@ -1,4 +1,9 @@
-use std::{io::Read, path::Path, process::Command, sync::mpsc};
+use std::{
+    io::{self, Read},
+    path::Path,
+    process::{Command, Stdio},
+    sync::mpsc,
+};
 
 use eframe::egui;
 use glam::Vec3;
@@ -23,7 +28,11 @@ pub fn read_bounded(path: &Path, limit: u64) -> LoadResult<Vec<u8>> {
     Ok(bytes)
 }
 
-pub struct Job<T>(mpsc::Receiver<LoadResult<T>>);
+pub struct Job<T> {
+    result: mpsc::Receiver<LoadResult<T>>,
+    // Dropping a tab sends EOF to a helper that watches its stdin.
+    _lifetime: Option<io::PipeWriter>,
+}
 
 impl<T: Send + 'static> Job<T> {
     pub fn spawn(
@@ -36,11 +45,31 @@ impl<T: Send + 'static> Job<T> {
             let _ = sender.send(work());
             ctx.request_repaint();
         });
-        Self(receiver)
+        Self {
+            result: receiver,
+            _lifetime: None,
+        }
+    }
+
+    pub fn file(
+        ctx: &egui::Context,
+        watch: bool,
+        work: impl FnOnce(Stdio) -> LoadResult<T> + Send + 'static,
+    ) -> Self {
+        if !watch {
+            return Self::spawn(ctx, move || work(Stdio::null()));
+        }
+        let (reader, writer) = match io::pipe() {
+            Ok(pipe) => pipe,
+            Err(error) => return Self::spawn(ctx, move || Err(error.to_string())),
+        };
+        let mut job = Self::spawn(ctx, move || work(reader.into()));
+        job._lifetime = Some(writer);
+        job
     }
 
     pub fn poll(&self) -> Option<LoadResult<T>> {
-        match self.0.try_recv() {
+        match self.result.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => Some(Err("The loader stopped.".into())),
@@ -49,7 +78,17 @@ impl<T: Send + 'static> Job<T> {
 }
 
 pub fn run(program: &str, options: &[&str], path: &Path) -> LoadResult<Vec<u8>> {
+    run_with_stdin(program, options, path, Stdio::null())
+}
+
+pub fn run_with_stdin(
+    program: &str,
+    options: &[&str],
+    path: &Path,
+    stdin: Stdio,
+) -> LoadResult<Vec<u8>> {
     let output = Command::new(program)
+        .stdin(stdin)
         .env("LC_ALL", "C")
         .args(options)
         .arg(path)

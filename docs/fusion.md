@@ -1,8 +1,22 @@
-# Fusion preview feasibility
+# Experimental Fusion part previews
 
-Formatlas does **not** open Fusion archives yet. Export STEP from Fusion
-for now. A local converter can recover useful geometry, but even a valid
-solid model can show the wrong set of components.
+Open a simple `.f3d` part (up to 64 MiB) to inspect **converted geometry**.
+The preview shows the solid, not the saved Fusion visibility, appearance,
+sketches or history. Measurements are unavailable. For assemblies, multiple
+bodies, `.f3z` or any refused preview, export STEP from Fusion instead.
+
+Formatlas runs the converter and STEP reader offline inside Bubblewrap.
+The file is mounted read-only. Intermediate files live on a private 192 MiB
+temporary filesystem, not in the STEP cache. Each stage has a 60-second
+timeout. Closing a loading tab cancels the helper. See [setup](../README.md#linux-without-nix).
+
+The preview requires one source BREP body, no mesh bodies or occurrences,
+matching decoded and exported face counts, and one valid Open Cascade
+solid. It rejects unfamiliar converter diagnostics, including some files
+that might look fine. In the 29-case test below, **seven** passed the
+preview checks: regions A–C, the symmetric pattern and three optimized
+patterns. Their meshes matched the separately converted STEP meshes.
+The other 22 were refused, including the hidden-part assembly.
 
 ## What was verified
 
@@ -23,7 +37,7 @@ resulting STEP solids, volumes and bounding boxes against available
 | `hidden_part_in_linked_design.f3z` | **Failed visibility:** eight solids exported, six visible in Fusion. The converter returned success even with the strict flags below. |
 | Missing links | Removing the linked part from F30a or either linked document from the hidden-part assembly produced three broken archives. Without the loss check, all three returned success and two still rendered as partial assemblies. With the loss check, all three were refused. |
 
-## Checks for any future importer
+## Reproducing the conversion checks
 
 Use an isolated temporary directory for each conversion. The tested
 command was:
