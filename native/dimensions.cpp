@@ -7,9 +7,11 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
+#include <GProp_GProps.hxx>
 #include <IntCurvesFace_ShapeIntersector.hxx>
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
@@ -108,6 +110,17 @@ public:
         if (command == "bounds" && !hover) {
             end_args(in);
             bounds(out);
+        } else if (command == "properties" && !hover) {
+            end_args(in);
+            properties(out);
+        } else if (command == "area" && !hover) {
+            const auto ray = read_ray(in);
+            end_args(in);
+            const auto hit = pick(ray);
+            if (!BRepCheck_Analyzer(hit.face).IsValid())
+                throw std::runtime_error("Cannot measure an invalid face.");
+            surface_area(out, hit.face);
+            write_xyz(out, normalize(hit.point));
         } else if (command == "thickness" && !hover) {
             const auto ray = read_ray(in);
             end_args(in);
@@ -212,10 +225,36 @@ private:
         return classifier.State() == TopAbs_OUT;
     }
 
+    void require_solid() {
+        if (!closed_solid_) closed_solid_ = single_closed_solid();
+        if (!*closed_solid_) throw std::runtime_error("This measurement needs one valid closed solid.");
+    }
+
+    static void write_property(std::ostream& out, double value, double error) {
+        if (!std::isfinite(value) || value <= 0 || !std::isfinite(error) || error < 0 || error > 1e-6)
+            throw std::runtime_error("Could not verify the integral on this CAD geometry.");
+        out << ' ' << value;
+    }
+
+    static void surface_area(std::ostream& out, const TopoDS_Shape& shape) {
+        GProp_GProps area;
+        const double error = BRepGProp::SurfaceProperties(shape, area, 1e-8);
+        write_property(out, area.Mass(), error);
+    }
+
+    void properties(std::ostream& out) {
+        check_surfaces();
+        require_solid();
+        surface_area(out, shape_);
+        GProp_GProps volume;
+        const double error = BRepGProp::VolumeProperties(shape_, volume, 1e-8);
+        write_property(out, volume.Mass(), error);
+        write_xyz(out, normalize(volume.CentreOfMass()));
+    }
+
     void thickness(std::ostream& out, const Ray& ray) {
         const auto hit = pick(ray);
-        if (!closed_solid_) closed_solid_ = single_closed_solid();
-        if (!*closed_solid_) throw std::runtime_error("Wall thickness needs one valid closed solid.");
+        require_solid();
         if (intersector_.State(1) != TopAbs_IN || intersector_.Transition(1) != IntCurveSurface_In)
             throw std::runtime_error("Pick inside a face, away from edges and seams.");
 

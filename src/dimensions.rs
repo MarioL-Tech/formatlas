@@ -29,6 +29,8 @@ enum Tool {
     Angle,
     Centers,
     Thickness,
+    Area,
+    Properties,
     Bounds,
 }
 
@@ -43,6 +45,8 @@ impl Tool {
             Self::Angle => "Angle",
             Self::Centers => "Center distance",
             Self::Thickness => "Wall thickness",
+            Self::Area => "Face area",
+            Self::Properties => "Area / volume",
             Self::Bounds => "Overall size",
         }
     }
@@ -61,7 +65,8 @@ impl Tool {
             Self::Centers if first => "Pick a second, parallel rim or cylinder",
             Self::Centers => "Pick the first circular rim or cylindrical wall",
             Self::Thickness => "Click inside a face to measure inward along its normal",
-            Self::Bounds => "",
+            Self::Area => "Click a face to measure its trimmed area",
+            Self::Properties | Self::Bounds => "",
         }
     }
 }
@@ -86,6 +91,8 @@ struct Reading {
 #[derive(Clone)]
 enum Marks {
     FirstFace(Vec3),
+    FaceArea(Vec3),
+    Properties(Vec3),
     FirstVertex {
         vertex: Vec3,
         at: Vec3,
@@ -269,6 +276,31 @@ fn parse(tool: Tool, line: &str, unit: LengthUnit) -> LoadResult<Reading> {
                     path: fields.path()?,
                 },
             )
+        }
+        Tool::Area | Tool::Properties => {
+            let area = fields.length()?;
+            if area == 0.0 {
+                return Err(INVALID.into());
+            }
+            let size = format!("{} {label}²", number(area));
+            if tool == Tool::Area {
+                (
+                    format!("Face area: {size}"),
+                    Some(size),
+                    Marks::FaceArea(fields.point()?),
+                )
+            } else {
+                let volume = fields.length()?;
+                if volume == 0.0 {
+                    return Err(INVALID.into());
+                }
+                let volume = format!("{} {label}³", number(volume));
+                (
+                    format!("Area: {size} · Volume: {volume}"),
+                    Some(format!("{size} · {volume}")),
+                    Marks::Properties(fields.point()?),
+                )
+            }
         }
         Tool::Faces | Tool::Thickness => {
             let size = format!("{} {label}", number(fields.length()?));
@@ -476,7 +508,9 @@ struct Pending {
 
 impl Dimensions {
     pub fn picking(&self) -> bool {
-        self.tool.is_some_and(|tool| tool != Tool::Bounds) && self.pending.is_none()
+        self.tool
+            .is_some_and(|tool| !matches!(tool, Tool::Bounds | Tool::Properties))
+            && self.pending.is_none()
     }
 
     fn poll(&mut self) {
@@ -515,7 +549,7 @@ impl Dimensions {
         }
     }
 
-    fn bounds(&mut self, ctx: &egui::Context, geometry: &CadMesh) {
+    fn measure_model(&mut self, ctx: &egui::Context, geometry: &CadMesh, tool: Tool) {
         match geometry {
             CadMesh::Step(model) => {
                 if let Some(source) = &model.measure_source {
@@ -523,8 +557,13 @@ impl Dimensions {
                         ctx,
                         source,
                         model.length_unit,
-                        Tool::Bounds,
-                        "bounds".into(),
+                        tool,
+                        if tool == Tool::Properties {
+                            "properties"
+                        } else {
+                            "bounds"
+                        }
+                        .into(),
                         None,
                     );
                 }
@@ -543,6 +582,8 @@ impl Dimensions {
                 Tool::Angle,
                 Tool::Centers,
                 Tool::Thickness,
+                Tool::Area,
+                Tool::Properties,
                 Tool::Bounds,
             ],
             CadMesh::Step(_) => return,
@@ -568,8 +609,8 @@ impl Dimensions {
                             .clicked()
                         {
                             self.select(Some(tool));
-                            if tool == Tool::Bounds {
-                                self.bounds(ui.ctx(), geometry);
+                            if matches!(tool, Tool::Bounds | Tool::Properties) {
+                                self.measure_model(ui.ctx(), geometry, tool);
                             }
                             ui.close();
                         }
@@ -590,6 +631,12 @@ impl Dimensions {
             self.result = None;
         }
         match &self.result {
+            Some(Ok(reading)) if matches!(reading.marks, Marks::Properties(_)) => {
+                // Wrap between the two quantities, not between a value and its unit.
+                for part in reading.text.split(" · ") {
+                    ui.add(egui::Label::new(egui::RichText::new(part).strong()).extend());
+                }
+            }
             Some(Ok(reading)) => {
                 ui.strong(&reading.text);
             }
@@ -662,6 +709,7 @@ impl Dimensions {
             Tool::Angle => (tool, format!("angle {ray} {snap}"), None),
             Tool::Centers => (tool, format!("center {ray} {snap}"), None),
             Tool::Thickness => (tool, format!("thickness {ray}"), None),
+            Tool::Area => (tool, format!("area {ray}"), None),
             Tool::Faces => {
                 if let Some(first) = self.first.take() {
                     (tool, format!("faces {first} {ray}"), None)
@@ -672,7 +720,7 @@ impl Dimensions {
                     return;
                 }
             }
-            Tool::Bounds | Tool::Vertices => return,
+            Tool::Bounds | Tool::Properties | Tool::Vertices => return,
         };
         self.start(ui.ctx(), source, model.length_unit, tool, command, auto_ray);
     }
@@ -739,6 +787,11 @@ impl Reading {
             dot(reference.at);
         };
         let anchor = match &self.marks {
+            Marks::FaceArea(at) => {
+                dot(*at);
+                *at
+            }
+            Marks::Properties(at) => *at,
             Marks::FirstFace(at) | Marks::FirstVertex { at, .. } => {
                 dot(*at);
                 return;
@@ -828,6 +881,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn properties_require_positive_values_and_keep_source_units() {
+        let unit = LengthUnit::Source;
+        let props = parse(Tool::Properties, "ok 760 1200 0 0 0", unit).unwrap();
+        assert_eq!(
+            props.text,
+            "Area: 760 source units² · Volume: 1200 source units³"
+        );
+        for line in [
+            "ok 0 10 0 0 0",
+            "ok 1 -2 0 0 0",
+            "ok 1 NaN 0 0 0",
+            "ok 1 1 0 0",
+        ] {
+            assert!(parse(Tool::Properties, line, unit).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn integrates_native_trimmed_surfaces_and_volume_without_filling_holes() {
+        use crate::step;
+        use std::f64::consts::PI;
+        let path = std::fs::canonicalize("tests/fixtures/measurement-hole.step").unwrap();
+        let model = step::open(&path, step::Format::Step).unwrap();
+        let source = model.measure_source.unwrap();
+        let session = SharedSession::default();
+        let measure = |tool, command| {
+            let line = session.request(&source, command).unwrap();
+            parse(tool, &line, model.length_unit).unwrap().text
+        };
+        // 20 × 10 × 6 box with a through hole of radius 2.
+        assert_eq!(
+            measure(Tool::Area, "area .4 0 2 0 0 -4"),
+            format!("Face area: {} mm²", number(200.0 - 4.0 * PI))
+        );
+        assert_eq!(
+            measure(Tool::Area, "area 0 0 0 0 2 0"),
+            format!("Face area: {} mm²", number(24.0 * PI))
+        );
+        assert_eq!(
+            measure(Tool::Properties, "properties"),
+            format!(
+                "Area: {} mm² · Volume: {} mm³",
+                number(760.0 + 16.0 * PI),
+                number(1200.0 - 24.0 * PI)
+            )
+        );
+        source.verify().unwrap();
+    }
+
+    #[test]
     #[ignore = "requires formatlas-step-mesh on PATH"]
     fn thickness_measures_to_the_first_exit_along_the_inward_normal() {
         use crate::step;
@@ -862,7 +966,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires formatlas-step-mesh on PATH"]
-    fn thickness_refuses_unsewn_faces_but_keeps_other_tools_available() {
+    fn unsewn_faces_allow_area_but_not_solid_measurements() {
         use crate::step;
         let path = std::fs::canonicalize("tests/fixtures/hole-spacing.iges").unwrap();
         let model = step::open(&path, step::Format::Iges).unwrap();
@@ -872,6 +976,21 @@ mod tests {
             .request(&source, "thickness 0 0 2 0 0 -4")
             .unwrap_err();
         assert!(error.contains("closed solid"));
+        assert!(
+            session
+                .request(&source, "properties")
+                .unwrap_err()
+                .contains("closed solid")
+        );
+        let line = session.request(&source, "area 0 0 2 0 0 -4").unwrap();
+        let face = parse(Tool::Area, &line, model.length_unit).unwrap();
+        assert_eq!(
+            face.text,
+            format!(
+                "Face area: {} mm²",
+                number(280.0 - 6.25 * std::f64::consts::PI)
+            )
+        );
         assert!(
             session
                 .request(&source, "bounds")

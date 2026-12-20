@@ -31,7 +31,7 @@ impl Target {
                     Tool::Edge => "edge",
                     Tool::Round => "round",
                     Tool::Centers => "center",
-                    Tool::Faces | Tool::Thickness => "faces",
+                    Tool::Faces | Tool::Thickness | Tool::Area => "faces",
                     Tool::Angle => "angle",
                     _ => return Err(INVALID.into()),
                 };
