@@ -50,8 +50,7 @@ enum Kind {
     Pdf,
     Docx,
     Cad(step::Format),
-    Fusion,
-    Inventor,
+    Converted(step::Preview),
     Stl,
     Obj,
     ThreeMf,
@@ -70,8 +69,9 @@ fn kind(path: &Path) -> Option<Kind> {
         "step" | "stp" => Kind::Cad(step::Format::Step),
         "igs" | "iges" => Kind::Cad(step::Format::Iges),
         "brep" => Kind::Cad(step::Format::Brep),
-        "f3d" => Kind::Fusion,
-        "ipt" => Kind::Inventor,
+        "f3d" => Kind::Converted(step::Preview::Fusion),
+        "ipt" => Kind::Converted(step::Preview::Inventor),
+        "sc" | "solidcraft" => Kind::Converted(step::Preview::SolidCraft),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
         "3mf" => Kind::ThreeMf,
@@ -345,15 +345,8 @@ impl Formatlas {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
-            Kind::Fusion | Kind::Inventor => step::converted(&source, stdin).map(|mesh| {
-                let label = match (kind == Kind::Inventor, mesh.coarse) {
-                    (true, false) => "Inventor · Experimental conversion · Geometry only",
-                    (true, true) => "Inventor · Experimental conversion (coarse) · Geometry only",
-                    (false, true) => {
-                        "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"
-                    }
-                    (false, false) => "Fusion · Experimental conversion · Hidden bodies may appear",
-                };
+            Kind::Converted(preview) => step::converted(&source, stdin).map(|mesh| {
+                let label = preview.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
             Kind::Stl => mesh_files::stl(&source)
@@ -381,11 +374,7 @@ impl Formatlas {
                 Document::open(&source, kind).map(|doc| Loaded::Document(Box::new(doc)))
             }
         };
-        let view = View::Loading(Job::file(
-            ctx,
-            matches!(kind, Kind::Fusion | Kind::Inventor),
-            load,
-        ));
+        let view = View::Loading(Job::file(ctx, matches!(kind, Kind::Converted(_)), load));
         self.active = self.tabs.len();
         self.tabs.push(Tab {
             path,

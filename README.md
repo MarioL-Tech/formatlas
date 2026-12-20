@@ -17,6 +17,7 @@ The prototype changes tools with the active file:
 | --- | --- | --- |
 | Fusion (`.f3d`, experimental) | [Preview single- or multi-body parts](docs/fusion.md) converted locally. Hidden bodies may appear. No measurements, assemblies, history or `.f3z`. Export STEP from Fusion if a file is refused. | Read-only |
 | Inventor (`.ipt`, experimental) | [View a single converted solid](docs/inventor.md) from selected files. No assemblies, drawings, model-state switching, annotations, history or measurements. | Read-only |
+| SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows finely tessellated surfaces with smooth curved shading, not an assembly tree; OBJ shows geometry without materials. | Read-only |
 | DXF | Pan and zoom model space, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
 | PDF | Scroll continuously, jump by page number or an internal link, and open web links by clicking. Use **Ctrl+wheel** to zoom, or export the page at the center of the view as PNG. | Read-only |
@@ -164,7 +165,7 @@ PATH="$PWD/build/native:$PWD/tools:$PWD/build/dxf-venv/bin:$PATH" \
   cargo run -- tests/fixtures/two-pages.pdf tests/fixtures/drawing.dxf
 ```
 
-Optional Fusion and Inventor previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
+Optional Fusion, Inventor and SolidCraft previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
 Bubblewrap (`bwrap`), Python 3 and the rebuilt `formatlas-step-mesh` on
 PATH along with `tools/`. The Nix package includes these on x86-64 Linux;
 on ARM Linux supply cadmpeg separately. The preview requires permission

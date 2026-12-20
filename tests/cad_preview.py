@@ -1,9 +1,13 @@
 """Exercise the conversion gate without cadmpeg, user namespaces or a network."""
+import json
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
+import zipfile
 
-supported = runpy.run_path(str(Path(__file__).parents[1] / "tools/formatlas-cad-preview"))["supported"]
+helper = runpy.run_path(str(Path(__file__).parents[1] / "tools/formatlas-cad-preview"))
+supported = helper["supported"]
 
 
 def loss(namespace, code, severity="warning"):
@@ -36,6 +40,32 @@ class ConversionTests(unittest.TestCase):
     def test_part(self):
         self.assertTrue(supported(self.report))
         self.assertFalse(supported(self.report, "ipt"))
+        self.assertFalse(supported(self.report, "sc", "0.61.0"))
+
+    def test_solidcraft_only_known_cache_versions_and_final_body(self):
+        manifest = dict(format="solidcraft-model-cache/10", kernel="solidcore",
+                        bodies=[[0, 1], [2]], app="0.61.0")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "design.sc"
+            for change in [{}, {"format": "solidcraft-model-cache/11"},
+                           {"bodies": [[0], [1, 2]]}, {"bodies": []}]:
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("cache/model.json", json.dumps(manifest | change))
+                self.assertEqual(helper["solidcraft_cache"](path), None if change else "0.61.0")
+
+    def test_solidcraft_residual_is_not_a_general_fallback(self):
+        primary = self.source["identity"]["dialects"]["primary"]
+        primary.update(dialect="solidcraft:unknown", admission={"kind": "residual"}, declared={
+            "container_format": "solidcraft-container/1", "document_format": "solidcraft/88",
+        })
+        self.source["losses"] = [loss("solidcraft", "source.dialect-unverified")]
+        self.assertTrue(supported(self.report, "sc", "0.61.0"))
+        self.assertFalse(supported(self.report, "sc", "0.62.0"))
+        primary["declared"]["format_pending"] = "untested"
+        self.assertFalse(supported(self.report, "sc", "0.61.0"))
+        del primary["declared"]["format_pending"]
+        primary["declared"]["document_format"] = "solidcraft/89"
+        self.assertFalse(supported(self.report, "sc", "0.61.0"))
 
     def inventor(self):
         self.source["identity"]["dialects"]["primary"]["dialect"] = "inventor:cfb3-rse31-meta8"

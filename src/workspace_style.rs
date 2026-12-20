@@ -83,8 +83,7 @@ pub fn file_color(path: &Path, ui: &egui::Ui) -> Color32 {
         (
             Some(
                 Kind::Cad(_)
-                | Kind::Inventor
-                | Kind::Fusion
+                | Kind::Converted(_)
                 | Kind::Stl
                 | Kind::Obj
                 | Kind::ThreeMf
@@ -95,8 +94,7 @@ pub fn file_color(path: &Path, ui: &egui::Ui) -> Color32 {
         (
             Some(
                 Kind::Cad(_)
-                | Kind::Inventor
-                | Kind::Fusion
+                | Kind::Converted(_)
                 | Kind::Stl
                 | Kind::Obj
                 | Kind::ThreeMf
