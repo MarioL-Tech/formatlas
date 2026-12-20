@@ -33,6 +33,7 @@ The prototype changes tools with the active file:
 | JSON | Edit highlighted UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |
 | 3MF (`.3mf`) | Preview triangle build items and placed components. No materials, textures, slicing, or non-mesh geometry. | Read-only |
+| glTF 2.0 (`.glb`, `.gltf`) | View the default scene's static triangle meshes with node placements. Requires a single embedded binary or base64 buffer. No external resources, materials, textures, animation, skinning, morphs, sparse geometry or required extensions. | Read-only |
 
 Use **Files → Settings → CAD controls** to choose a preset or set your
 orbit and pan buttons and wheel direction. The default **Fusion 360** preset uses middle
@@ -59,13 +60,15 @@ The measurements use the original CAD surfaces and curves, not the
 display mesh. Open Cascade calculates within model tolerances.
 STEP and IGES results are in millimeters; BREP results are in source units.
 
-Use **Measure mesh** in STL, OBJ or 3MF. Click just inside the model near
+Use **Measure mesh** in STL, OBJ, 3MF or glTF. Click just inside the model near
 two vertices for their distance, or choose **Edge length**, **Angle**
 (two triangle edges) or **Overall size**. Picks snap to the frontmost
 triangle under the pointer. These are measurements of the loaded mesh,
 not the original CAD features. Triangulation can introduce diagonal edges.
 STL and OBJ show source units, not assumed millimeters. 3MF uses the model
-unit and includes build-item and component transforms.
+unit and includes build-item and component transforms. glTF uses meters
+after node transforms. Its Y-up axes are rotated to Z-up in the viewer:
+X, Y and Z in **Overall size** correspond to glTF's X, Z and Y spans.
 
 In DXF model space, **Measure** highlights supported strokes on hover.
 Click a line for its length, a circle for its diameter and radius, or an
@@ -90,7 +93,10 @@ or 4.5 million vertices), Formatlas tries a coarser mesh and labels it
 **Coarse preview**. It doesn't drop components or modify the source file.
 Models still over budget at preview detail cannot be displayed.
 STL and OBJ can also display up to 3 million triangles, with input size
-limits of 192 MiB for STL and 64 MiB for OBJ. DXF uses a separate 2D renderer.
+limits of 192 MiB for STL and 64 MiB for OBJ. glTF counts placed triangles
+against the same limit. GLB files are limited to 128 MiB and their JSON
+to 16 MiB. The 16 MiB JSON limit includes embedded data in `.gltf` files.
+DXF uses a separate 2D renderer.
 
 The first opening of a complex STEP file can take time while Open Cascade
 translates and repairs its geometry. Formatlas caches up to 16 recent STEP

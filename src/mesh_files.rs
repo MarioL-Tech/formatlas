@@ -164,6 +164,7 @@ fn push(mesh: &mut Mesh, triangle: [Vec3; 3]) -> LoadResult<()> {
     Ok(())
 }
 
+pub mod gltf;
 pub mod three_mf;
 
 #[cfg(test)]

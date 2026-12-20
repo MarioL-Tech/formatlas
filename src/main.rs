@@ -56,6 +56,7 @@ enum Kind {
     Stl,
     Obj,
     ThreeMf,
+    Gltf,
     Dxf,
     Svg,
     Raster,
@@ -77,6 +78,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
         "3mf" => Kind::ThreeMf,
+        "glb" | "gltf" => Kind::Gltf,
         "dxf" => Kind::Dxf,
         "svg" => Kind::Svg,
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico" => Kind::Raster,
@@ -358,6 +360,8 @@ impl Formatlas {
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "OBJ geometry only")),
             Kind::ThreeMf => mesh_files::three_mf::open(&source)
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "3MF geometry only")),
+            Kind::Gltf => mesh_files::gltf::open(&source)
+                .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "glTF · Static mesh only")),
             Kind::Dxf => {
                 loaders::dxf(&source).map(|(image, geometry)| Loaded::Dxf(image, geometry))
             }

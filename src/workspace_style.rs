@@ -87,6 +87,7 @@ pub fn file_color(path: &Path, ui: &egui::Ui) -> Color32 {
                 | Kind::Stl
                 | Kind::Obj
                 | Kind::ThreeMf
+                | Kind::Gltf
                 | Kind::Dxf,
             ),
             true,
@@ -98,6 +99,7 @@ pub fn file_color(path: &Path, ui: &egui::Ui) -> Color32 {
                 | Kind::Stl
                 | Kind::Obj
                 | Kind::ThreeMf
+                | Kind::Gltf
                 | Kind::Dxf,
             ),
             false,
