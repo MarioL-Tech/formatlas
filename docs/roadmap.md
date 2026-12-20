@@ -30,9 +30,11 @@ ordinary Linux as well as NixOS before claiming distribution support.
 
 ## Next and blocked
 
-**Next: CAD-06**, static GLB geometry. Start with one embedded buffer,
-triangle primitives and placed nodes. Check known dimensions and reject
-missing data before considering external resources.
+**Next: CAD-07**, check paper-space layouts and native DGN samples before
+moving to CAD-08. In an isolated ezdxf 1.4.3 test, fitting to the drawing
+shifted a sheet border and viewport. Using the actual paper limits without
+fitting reproduced four reference lines on a 200 × 100 mm test sheet.
+Check other margins, rotations and viewport visibility before adding a UI.
 
 - **CAD-02 — FreeCAD links:** FreeCAD 1.1.1 produced three visible solids
   for a rotated block, rotated parent with a child, and an internal linked
@@ -43,6 +45,16 @@ missing data before considering external resources.
 - **CAD-05 — Fusion assemblies:** strict loss checks refused three broken
   references but still exported eight solids where Fusion showed six.
   Keep `.f3z` disabled. See [the fixture results](fusion.md).
+- **CAD-07 — DWG:** LibreDWG 0.13.4.8200 matched AutoCAD's line length,
+  circle radius and arc radius and sweep in 18 simple samples (2000–2018).
+  All six larger examples matched the ten model-space insertion transforms
+  in the accompanying DXFs, but only 66 of 68 entities were present:
+  the arc dimension and table were missing. A successful exit did not
+  guarantee a complete drawing. Keep DWG disabled.
+- **CAD-07 — DGN:** a GDAL 3.12.4 DXF → DGN → GeoJSON trial preserved a
+  50-unit line but flattened the arc into 11 points, lost layer distinctions
+  and included hidden geometry. This round trip does not isolate reader
+  fidelity. Test a native DGN with known arc parameters and levels.
 
 ## In review
 
@@ -65,6 +77,13 @@ missing data before considering external resources.
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,
   corrupt payloads and absent caches were refused. Includes #45 and #42.
+- **CAD-06** [#47](https://github.com/MarioL-Tech/formatlas/pull/47):
+  static GLB and embedded glTF meshes. The 24-triangle scene matched
+  Blender's placed bounds (7 × 8 × 9 m in viewer axes). Both Khronos
+  box samples measured 1 × 1 × 1 m. External buffers are not opened.
+- **CAD-07** [#48](https://github.com/MarioL-Tech/formatlas/pull/48):
+  frozen block and hidden face visibility in DXF model space. Compared
+  the desktop rendering and SVG export against visible and hidden controls.
 
 ## Linux prototype
 
