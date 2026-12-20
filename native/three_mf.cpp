@@ -157,7 +157,19 @@ int main(int argc, char** argv) {
                       0);
         }
         if (scene.triangles.empty()) throw std::runtime_error("No triangle build items found in this 3MF.");
-        std::cout << "formatlas-3mf-v1\n" << scene.triangles.size() << '\n';
+        // Instance transforms and coordinates use the declared model unit.
+        using Unit = Lib3MF::eModelUnit;
+        const char* unit;
+        switch (scene.model->GetUnit()) {
+            case Unit::MicroMeter: unit = "um"; break;
+            case Unit::MilliMeter: unit = "mm"; break;
+            case Unit::CentiMeter: unit = "cm"; break;
+            case Unit::Meter: unit = "m"; break;
+            case Unit::Inch: unit = "in"; break;
+            case Unit::Foot: unit = "ft"; break;
+            default: throw std::runtime_error("Unknown 3MF length unit.");
+        }
+        std::cout << "formatlas-3mf-v2\n" << unit << '\n' << scene.triangles.size() << '\n';
         static_assert(sizeof(float) == sizeof(std::uint32_t));
         for (const auto& triangle : scene.triangles)
             for (const auto& vertex : triangle)

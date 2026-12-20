@@ -54,8 +54,20 @@ The viewport marks the measured edge, the radius and its rim or
 cross-section, the distance between faces, or the overall bounds.
 The measurements use the original CAD surfaces and curves, not the
 display mesh. Open Cascade calculates within model tolerances.
-STEP and IGES results are in millimeters; BREP results are in source
-units. Measurements are temporary and unavailable on mesh-only files.
+STEP and IGES results are in millimeters; BREP results are in source units.
+
+Use **Measure mesh** in STL, OBJ or 3MF. Click just inside the model near
+two vertices for their distance, or choose **Edge length**, **Angle**
+(two triangle edges) or **Overall size**. Picks snap to the frontmost
+triangle under the pointer. These are measurements of the loaded mesh,
+not the original CAD features. Triangulation can introduce diagonal edges.
+STL and OBJ show source units, not assumed millimeters. 3MF uses the model
+unit and includes build-item and component transforms.
+
+**Pin** keeps a completed measurement visible while you take another.
+Drag a pinned label to move it. Use **Pinned** to remove individual
+measurements or clear all pins. Pins belong to the tab, disappear when
+you close it and are not written to the file or included in prints.
 
 If a STEP, IGES, or BREP mesh exceeds the display budget (3 million triangles
 or 4.5 million vertices), Formatlas tries a coarser mesh and labels it

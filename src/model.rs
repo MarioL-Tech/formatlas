@@ -114,11 +114,7 @@ impl Model {
             self.zoom = 1.0;
         }
         ui.weak(self.description);
-        if let CadMesh::Step(geometry) = &*self.mesh
-            && let Some(source) = &geometry.measure_source
-        {
-            self.dimensions.toolbar(ui, source, geometry.length_unit);
-        }
+        self.dimensions.toolbar(ui, &self.mesh);
     }
 
     fn view_menu(&mut self, ui: &mut egui::Ui, time: f64) {
@@ -198,10 +194,7 @@ impl Model {
         let view = CadView::new(rect, self.rotation, self.offset, self.zoom);
         let overlays_visible = rect.contains_rect(overlay);
         CadRenderer::draw(renderer, &painter, &self.mesh, view);
-        if self.dimensions.picking()
-            && let CadMesh::Step(geometry) = &*self.mesh
-            && let Some(source) = &geometry.measure_source
-        {
+        if self.dimensions.picking() {
             let can_pick =
                 |point| rect.is_positive() && (!overlays_visible || !overlay.contains(point));
             if pointer.hover_pos().is_some_and(can_pick) {
@@ -210,11 +203,10 @@ impl Model {
             if pointer.clicked_by(egui::PointerButton::Primary)
                 && let Some(cursor) = pointer.interact_pointer_pos().filter(|&p| can_pick(p))
             {
-                self.dimensions
-                    .pick(ui, source, geometry.length_unit, view, cursor);
+                self.dimensions.pick(ui, &self.mesh, view, cursor);
             }
         }
-        self.dimensions.paint(&painter, view);
+        self.dimensions.paint(ui, &painter, view);
         if overlays_visible {
             let mut view_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -249,7 +241,15 @@ mod tests {
 
     #[test]
     fn view_turn_passes_through_an_intermediate_rotation() {
-        let mut model = Model::new(CadMesh::Triangles(Vec::new()), "Test");
+        let mut model = Model::new(
+            CadMesh::Triangles(crate::mesh_files::TriangleMesh {
+                triangles: vec![[Vec3::ZERO, Vec3::X, Vec3::Y]],
+                min: glam::DVec3::ZERO,
+                max: glam::DVec3::new(1.0, 1.0, 0.0),
+                unit: crate::step::LengthUnit::Source,
+            }),
+            "Test",
+        );
         let start = model.rotation;
         model.turn_to(Vec3::Z, 1.0);
         model.advance_turn(1.0);
