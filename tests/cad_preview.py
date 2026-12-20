@@ -1,16 +1,20 @@
 """Exercise the conversion gate without cadmpeg, user namespaces or a network."""
+import json
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
+import zipfile
 
-supported = runpy.run_path(str(Path(__file__).parents[1] / "tools/formatlas-f3d-mesh"))["supported"]
+helper = runpy.run_path(str(Path(__file__).parents[1] / "tools/formatlas-cad-preview"))
+supported = helper["supported"]
 
 
 def loss(namespace, code, severity="warning"):
     return {"severity": severity, "code": {"value": {"namespace": namespace, "code": code}}}
 
 
-class FusionTests(unittest.TestCase):
+class ConversionTests(unittest.TestCase):
     def setUp(self):
         self.source = {
             "identity": {"dialects": {"primary": {
@@ -35,6 +39,66 @@ class FusionTests(unittest.TestCase):
 
     def test_part(self):
         self.assertTrue(supported(self.report))
+        self.assertFalse(supported(self.report, "ipt"))
+        self.assertFalse(supported(self.report, "sc", "0.61.0"))
+
+    def test_solidcraft_only_known_cache_versions_and_final_body(self):
+        manifest = dict(format="solidcraft-model-cache/10", kernel="solidcore",
+                        bodies=[[0, 1], [2]], app="0.61.0")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "design.sc"
+            for change in [{}, {"format": "solidcraft-model-cache/11"},
+                           {"bodies": [[0], [1, 2]]}, {"bodies": []}]:
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("cache/model.json", json.dumps(manifest | change))
+                self.assertEqual(helper["solidcraft_cache"](path), None if change else "0.61.0")
+
+    def test_solidcraft_residual_is_not_a_general_fallback(self):
+        primary = self.source["identity"]["dialects"]["primary"]
+        primary.update(dialect="solidcraft:unknown", admission={"kind": "residual"}, declared={
+            "container_format": "solidcraft-container/1", "document_format": "solidcraft/88",
+        })
+        self.source["losses"] = [loss("solidcraft", "source.dialect-unverified")]
+        self.assertTrue(supported(self.report, "sc", "0.61.0"))
+        self.assertFalse(supported(self.report, "sc", "0.62.0"))
+        primary["declared"]["format_pending"] = "untested"
+        self.assertFalse(supported(self.report, "sc", "0.61.0"))
+        del primary["declared"]["format_pending"]
+        primary["declared"]["document_format"] = "solidcraft/89"
+        self.assertFalse(supported(self.report, "sc", "0.61.0"))
+
+    def inventor(self):
+        self.source["identity"]["dialects"]["primary"]["dialect"] = "inventor:cfb3-rse31-meta8"
+        self.source["losses"] = [loss("inventor", "rse.segment-pair-untyped")]
+        self.source["coverage"] = dict(
+            active_kernel_carriers=1, ufrx_model_states=1, assembly_occurrences=0,
+            assembly_placements=0, assembly_record_issues=0, ufrx_occurrences=0,
+            design_unproduced_bodies=0, external_references=0, embedded_references=0,
+            kernel_unknown_records=0, kernel_unknown_surface_faces=0,
+        )
+
+    def test_inventor_is_not_fusion_or_an_assembly(self):
+        self.inventor()
+        self.assertTrue(supported(self.report, "ipt"))
+        self.assertFalse(supported(self.report, "iam"))
+        self.assertFalse(supported(self.report, "f3d"))
+        coverage = self.source["coverage"]
+        for key in coverage:
+            with self.subTest(key=key):
+                coverage[key] += 1
+                self.assertFalse(supported(self.report, "ipt"))
+                coverage[key] -= 1
+        self.source["losses"] = [loss("inventor", "kernel.unknown")]
+        self.assertFalse(supported(self.report, "ipt"))
+
+    def test_inventor_conical_pole_requires_matching_counts(self):
+        self.inventor()
+        self.step.update(VERTEX_LOOP=2, EDGE_LOOP=4, EDGE_CURVE=10, ORIENTED_EDGE=22)
+        self.assertFalse(supported(self.report, "ipt"))
+        self.step["CONICAL_SURFACE"] = 2
+        self.assertTrue(supported(self.report, "ipt"))
+        self.step["ORIENTED_EDGE"] -= 1
+        self.assertFalse(supported(self.report, "ipt"))
 
     def test_multiple_bodies_in_one_product(self):
         self.source["coverage"]["f3d/source.brep-bodies"] = 2

@@ -421,7 +421,7 @@ mod tests {
     #[ignore = "requires the ezdxf helper on PATH"]
     fn picks_only_supported_real_dxf_strokes_at_native_values() {
         let path = std::fs::canonicalize("tests/fixtures/dxf-measure.dxf").unwrap();
-        let (image, geometry) = crate::loaders::dxf(&path).unwrap();
+        let (image, geometry) = crate::loaders::dxf(&path).unwrap().model.unwrap();
         let geometry = geometry.unwrap();
         let values = geometry
             .entities

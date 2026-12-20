@@ -29,17 +29,16 @@
           platforms = [ "x86_64-linux" ];
         };
       };
-      fusion = p: p.writeShellScriptBin "formatlas-f3d-mesh" ''
+      cadPreview = p: p.writeShellScriptBin "formatlas-cad-preview" ''
         export PATH=${p.lib.makeBinPath ([ p.bubblewrap (step p) ]
           ++ p.lib.optional p.stdenv.hostPlatform.isx86_64 (cadmpeg p))}:$PATH
-        exec ${p.python3}/bin/python3 -I ${./tools/formatlas-f3d-mesh} "$@"
+        exec ${p.python3}/bin/python3 -I ${./tools/formatlas-cad-preview} "$@"
       '';
-      dxf = p:
-        let python = p.python3.withPackages (ps: [ ps.ezdxf ps.pillow ]);
-        in p.writeShellScriptBin "formatlas-dxf-svg" ''
-          export FORMATLAS_DXF_FONTS=${p.dejavu_fonts}/share/fonts
-          exec ${python}/bin/python3 ${./tools/formatlas-dxf-svg} "$@"
-        '';
+      dxfPython = p: p.python3.withPackages (ps: [ ps.ezdxf ps.pillow ]);
+      dxf = p: p.writeShellScriptBin "formatlas-dxf-svg" ''
+        export FORMATLAS_DXF_FONTS=${p.dejavu_fonts}/share/fonts
+        exec ${dxfPython p}/bin/python3 ${./tools/formatlas-dxf-svg} "$@"
+      '';
       pdfLinks = p: p.stdenv.mkDerivation {
         name = "formatlas-pdf-links";
         src = ./native/pdf_links.c;
@@ -64,7 +63,7 @@
     in {
       packages = eachLinux (p: {
         step-mesh = step p;
-        f3d-mesh = fusion p;
+        cad-preview = cadPreview p;
         default = p.rustPlatform.buildRustPackage {
           pname = "formatlas";
           version = "0.1.0";
@@ -76,12 +75,13 @@
           # Exercise the external readers as well as dependency-free tests.
           nativeCheckInputs = [ p.poppler-utils (dxf p) (step p) (pdfLinks p) ];
           preCheck = ''
-            ${p.python3}/bin/python3 -I tests/fusion.py
+            ${p.python3}/bin/python3 -I tests/cad_preview.py
+            ${dxfPython p}/bin/python3 -I tests/dxf_sheets.py
           '';
           cargoTestFlags = [ "--all-targets" "--" "--include-ignored" ];
           postInstall = ''
             wrapProgram "$out/bin/formatlas" \
-              --prefix PATH : ${p.lib.makeBinPath [ (step p) (fusion p) (dxf p) (pdfLinks p) p.poppler-utils ]} \
+              --prefix PATH : ${p.lib.makeBinPath [ (step p) (cadPreview p) (dxf p) (pdfLinks p) p.poppler-utils ]} \
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${mediaPath p} \
               --prefix LD_LIBRARY_PATH : ${p.lib.makeLibraryPath (graphics p)}
           '';
@@ -91,7 +91,7 @@
 
       devShells = eachLinux (p: {
         default = p.mkShell {
-          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) (fusion p) (dxf p) (pdfLinks p) p.gst_all_1.gstreamer ];
+          packages = [ p.cargo p.rustc p.rustfmt p.clippy p.pkg-config p.poppler-utils (step p) (cadPreview p) (dxf p) (pdfLinks p) p.gst_all_1.gstreamer ];
           buildInputs = graphics p ++ mediaDev p;
           GST_PLUGIN_SYSTEM_PATH_1_0 = mediaPath p;
           LD_LIBRARY_PATH = p.lib.makeLibraryPath (graphics p);

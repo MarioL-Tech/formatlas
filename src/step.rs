@@ -1,12 +1,11 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-use crate::loaders::{LoadResult, run};
+use crate::loaders::{LoadResult, run, source_stamp};
 
 const MAGIC: &[u8] = b"formatlas-mesh-v4\n";
 const TRIANGLE_LIMIT: usize = 3_000_000;
@@ -132,10 +131,32 @@ pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
     Ok(mesh)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Preview {
+    Inventor,
+    Fusion,
+    SolidCraft,
+}
+
+impl Preview {
+    pub fn label(self, coarse: bool) -> &'static str {
+        match (self, coarse) {
+            (Self::Inventor, false) => "Inventor · Experimental conversion · Geometry only",
+            (Self::Inventor, true) => "Inventor · Experimental conversion (coarse) · Geometry only",
+            (Self::Fusion, false) => "Fusion · Experimental conversion · Hidden bodies may appear",
+            (Self::Fusion, true) => {
+                "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"
+            }
+            (Self::SolidCraft, false) => "SolidCraft · Experimental saved cache preview",
+            (Self::SolidCraft, true) => "SolidCraft · Experimental saved cache preview (coarse)",
+        }
+    }
+}
+
 // A conversion is neither the original CAD geometry nor a cacheable STEP file.
-pub fn fusion(path: &Path, stdin: std::process::Stdio) -> LoadResult<Geometry> {
+pub fn converted(path: &Path, stdin: std::process::Stdio) -> LoadResult<Geometry> {
     open_with_cache(path, None, || {
-        crate::loaders::run_with_stdin("formatlas-f3d-mesh", &["--watch"], path, stdin)
+        crate::loaders::run_with_stdin("formatlas-cad-preview", &["--watch"], path, stdin)
     })
 }
 
@@ -145,19 +166,6 @@ fn cache_dir() -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
     Some(root.join("formatlas"))
-}
-
-fn source_stamp(path: &Path) -> Option<String> {
-    let meta = File::open(path).ok()?.metadata().ok()?;
-    // ctime also detects replacement and in-place changes with restored mtime.
-    Some(format!(
-        "{} {} {} {} {}\n",
-        meta.dev(),
-        meta.ino(),
-        meta.len(),
-        meta.ctime(),
-        meta.ctime_nsec()
-    ))
 }
 
 fn cache_entry(dir: &Path, stamp: &str) -> PathBuf {

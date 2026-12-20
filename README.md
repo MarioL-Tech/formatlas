@@ -16,8 +16,10 @@ The prototype changes tools with the active file:
 | Supported formats | What you can do | Access |
 | --- | --- | --- |
 | Fusion (`.f3d`, experimental) | [Preview single- or multi-body parts](docs/fusion.md) converted locally. Hidden bodies may appear. No measurements, assemblies, history or `.f3z`. Export STEP from Fusion if a file is refused. | Read-only |
+| Inventor (`.ipt`, experimental) | [View a single converted solid](docs/inventor.md) from selected files. No assemblies, drawings, model-state switching, annotations, history or measurements. | Read-only |
+| SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows finely tessellated surfaces with smooth curved shading, not an assembly tree; OBJ shows geometry without materials. | Read-only |
-| DXF | Pan and zoom model space, measure supported lines, circles and arcs, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
+| DXF | Switch between model space and supported paper sheets. Pan and zoom either view. Measure supported lines, circles and arcs or export SVG in model space only. | Read-only |
 | PDF | Scroll continuously, jump by page number or an internal link, and open web links by clicking. Use **Ctrl+wheel** to zoom, or export the page at the center of the view as PNG. | Read-only |
 | DOCX | Read body and table text, follow bookmark links, or open HTTP(S) links by clicking. No page layout, embedded content, or field-based cross-references. | Read-only |
 | Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Use the centered play/pause and 10-second skip controls, seek on the timeline, or adjust volume on the right. Switching tabs pauses playback. Codec support depends on the GStreamer plugins installed. | Read-only |
@@ -33,6 +35,7 @@ The prototype changes tools with the active file:
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |
 | FreeCAD (`.FCStd`, experimental) | Orbit, pan and zoom one visible saved Part shape or Part Design body. No recompute, assembly links, groups, materials or measurements. | Read-only |
 | 3MF (`.3mf`) | Preview triangle build items and placed components. No materials, textures, slicing, or non-mesh geometry. | Read-only |
+| glTF 2.0 (`.glb`, `.gltf`) | View the default scene's static triangle meshes with node placements. Requires a single embedded binary or base64 buffer. No external resources, materials, textures, animation, skinning, morphs, sparse geometry or required extensions. | Read-only |
 
 Use **Files → Settings → CAD controls** to choose a preset or set your
 orbit and pan buttons and wheel direction. The default **Fusion 360** preset uses middle
@@ -59,13 +62,15 @@ The measurements use the original CAD surfaces and curves, not the
 display mesh. Open Cascade calculates within model tolerances.
 STEP and IGES results are in millimeters; BREP results are in source units.
 
-Use **Measure mesh** in STL, OBJ or 3MF. Click just inside the model near
+Use **Measure mesh** in STL, OBJ, 3MF or glTF. Click just inside the model near
 two vertices for their distance, or choose **Edge length**, **Angle**
 (two triangle edges) or **Overall size**. Picks snap to the frontmost
 triangle under the pointer. These are measurements of the loaded mesh,
 not the original CAD features. Triangulation can introduce diagonal edges.
 STL and OBJ show source units, not assumed millimeters. 3MF uses the model
-unit and includes build-item and component transforms.
+unit and includes build-item and component transforms. glTF uses meters
+after node transforms. Its Y-up axes are rotated to Z-up in the viewer:
+X, Y and Z in **Overall size** correspond to glTF's X, Z and Y spans.
 
 In DXF model space, **Measure** highlights supported strokes on hover.
 Click a line for its length, a circle for its diameter and radius, or an
@@ -74,6 +79,13 @@ units, not from preview pixels. Only simple, solid, top-level LINE, CIRCLE
 and ARC entities in the XY plane are eligible. The preview remains available
 without measurement data, including drawings over the 2,048-entity
 measurement limit. SVG export never includes measurement overlays.
+
+The DXF layout picker lists nonempty sheets (up to 128). Sheets load on
+selection; returning to **Model space** restores its zoom, position and
+measurement pins. Paper previews support millimeter sheets with 1:1 paper
+limits and rectangular, untwisted top-view viewports. Unsupported projections
+show an error rather than a partial sheet. These previews use the built-in
+palette, not linked plot styles or images. They are not scale prints.
 
 With a 3D measurement tool active, pause the pointer over the model to
 preview a target in cyan. A face is outlined by its boundary curves;
@@ -96,7 +108,10 @@ limited to 128 MiB, with up to 4,096 entries and 4 MiB per XML descriptor.
 Export STEP from FreeCAD if a preview is refused.
 
 STL and OBJ can also display up to 3 million triangles, with input size
-limits of 192 MiB for STL and 64 MiB for OBJ. DXF uses a separate 2D renderer.
+limits of 192 MiB for STL and 64 MiB for OBJ. glTF counts placed triangles
+against the same limit. GLB files are limited to 128 MiB and their JSON
+to 16 MiB. The 16 MiB JSON limit includes embedded data in `.gltf` files.
+DXF uses a separate 2D renderer.
 
 The first opening of a complex STEP file can take time while Open Cascade
 translates and repairs its geometry. Formatlas caches up to 16 recent STEP
@@ -196,7 +211,7 @@ PATH="$PWD/build/native:$PWD/tools:$PWD/build/dxf-venv/bin:$PATH" \
   cargo run -- tests/fixtures/two-pages.pdf tests/fixtures/drawing.dxf
 ```
 
-Optional Fusion previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
+Optional Fusion, Inventor and SolidCraft previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
 Bubblewrap (`bwrap`), Python 3 and the rebuilt `formatlas-step-mesh` on
 PATH along with `tools/`. The Nix package includes these on x86-64 Linux;
 on ARM Linux supply cadmpeg separately. The preview requires permission

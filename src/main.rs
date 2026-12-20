@@ -4,6 +4,7 @@ mod controls;
 mod dimensions;
 mod documents;
 mod docx;
+mod dxf;
 mod dxf_measure;
 mod export;
 mod freecad;
@@ -53,10 +54,11 @@ enum Kind {
     Pdf,
     Docx,
     Cad(step::Format),
-    Fusion,
+    Converted(step::Preview),
     Stl,
     Obj,
     ThreeMf,
+    Gltf,
     Dxf,
     Svg,
     Raster,
@@ -73,10 +75,13 @@ fn kind(path: &Path) -> Option<Kind> {
         "igs" | "iges" => Kind::Cad(step::Format::Iges),
         "fcstd" => Kind::Cad(step::Format::FreeCad),
         "brep" => Kind::Cad(step::Format::Brep),
-        "f3d" => Kind::Fusion,
+        "f3d" => Kind::Converted(step::Preview::Fusion),
+        "ipt" => Kind::Converted(step::Preview::Inventor),
+        "sc" | "solidcraft" => Kind::Converted(step::Preview::SolidCraft),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
         "3mf" => Kind::ThreeMf,
+        "glb" | "gltf" => Kind::Gltf,
         "dxf" => Kind::Dxf,
         "svg" => Kind::Svg,
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico" => Kind::Raster,
@@ -98,7 +103,7 @@ enum Loaded {
     Docx(Docx),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
-    Dxf(egui::ColorImage, Option<dxf_measure::Geometry>),
+    Dxf(loaders::DxfPreview),
     Animation(gif_preview::Animation),
     Media(Box<Media>),
     Document(Box<Document>),
@@ -110,6 +115,7 @@ enum View {
     Docx(Docx),
     Model(Model),
     Picture(Picture),
+    Dxf(Box<dxf::Drawing>),
     Media(Box<Media>),
     Document(Box<Document>),
     Error(String),
@@ -151,6 +157,7 @@ impl Tab {
         match &self.view {
             View::Pdf(pdf) => pdf.can_export(),
             View::Picture(picture) => picture.can_export(),
+            View::Dxf(drawing) => drawing.can_export(),
             _ => false,
         }
     }
@@ -162,6 +169,7 @@ impl Tab {
         match &mut self.view {
             View::Pdf(pdf) => pdf.request_export(&self.path),
             View::Picture(picture) => picture.request_export(&self.path),
+            View::Dxf(drawing) => drawing.request_export(&self.path),
             _ => {}
         }
     }
@@ -348,12 +356,8 @@ impl Formatlas {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
-            Kind::Fusion => step::fusion(&source, stdin).map(|mesh| {
-                let label = if mesh.coarse {
-                    "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"
-                } else {
-                    "Fusion · Experimental conversion · Hidden bodies may appear"
-                };
+            Kind::Converted(preview) => step::converted(&source, stdin).map(|mesh| {
+                let label = preview.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
             Kind::Stl => mesh_files::stl(&source)
@@ -362,9 +366,9 @@ impl Formatlas {
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "OBJ geometry only")),
             Kind::ThreeMf => mesh_files::three_mf::open(&source)
                 .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "3MF geometry only")),
-            Kind::Dxf => {
-                loaders::dxf(&source).map(|(image, geometry)| Loaded::Dxf(image, geometry))
-            }
+            Kind::Gltf => mesh_files::gltf::open(&source)
+                .map(|mesh| Loaded::Model(CadMesh::Triangles(mesh), "glTF · Static mesh only")),
+            Kind::Dxf => loaders::dxf(&source).map(Loaded::Dxf),
             Kind::Svg => loaders::svg(&source).map(|(image, label)| Loaded::Picture(image, label)),
             Kind::Raster => {
                 if source
@@ -383,7 +387,7 @@ impl Formatlas {
                 Document::open(&source, kind).map(|doc| Loaded::Document(Box::new(doc)))
             }
         };
-        let view = View::Loading(Job::file(ctx, kind == Kind::Fusion, load));
+        let view = View::Loading(Job::file(ctx, matches!(kind, Kind::Converted(_)), load));
         self.active = self.tabs.len();
         self.tabs.push(Tab {
             path,
@@ -573,8 +577,8 @@ impl Formatlas {
                         description,
                         matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)),
                     )),
-                    Ok(Loaded::Dxf(image, geometry)) => {
-                        View::Picture(Picture::dxf(ctx, image, geometry))
+                    Ok(Loaded::Dxf(preview)) => {
+                        View::Dxf(Box::new(dxf::Drawing::new(ctx, preview, &tab.path)))
                     }
                     Ok(Loaded::Media(media)) => View::Media(media),
                     Ok(Loaded::Animation(animation)) => {
@@ -809,6 +813,9 @@ impl eframe::App for Formatlas {
                         ui.weak("Text-focused preview · Read-only");
                     }),
                     View::Picture(picture) => document_bar(ui, &tab.path, |ui| picture.toolbar(ui)),
+                    View::Dxf(drawing) => {
+                        document_bar(ui, &tab.path, |ui| drawing.toolbar(ui, &tab.path))
+                    }
                     View::Media(_) => document_bar(ui, &tab.path, |ui| {
                         ui.weak("Media playback · Read-only");
                     }),
@@ -833,6 +840,7 @@ impl eframe::App for Formatlas {
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.show(ui, &tab.path),
                     View::Picture(picture) => picture.show(ui, &tab.path),
+                    View::Dxf(drawing) => drawing.show(ui, &tab.path),
                     View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
                     View::Docx(doc) => doc.show(ui),
