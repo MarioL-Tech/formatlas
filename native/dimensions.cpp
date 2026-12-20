@@ -4,6 +4,8 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
@@ -15,6 +17,7 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Lin.hxx>
@@ -105,6 +108,10 @@ public:
         if (command == "bounds" && !hover) {
             end_args(in);
             bounds(out);
+        } else if (command == "thickness" && !hover) {
+            const auto ray = read_ray(in);
+            end_args(in);
+            thickness(out, ray);
         } else if (command == "faces" && !hover) {
             const auto first = read_ray(in);
             const auto second = read_ray(in);
@@ -145,6 +152,7 @@ private:
     const ModelFrame& frame_;
     IntCurvesFace_ShapeIntersector intersector_;
     bool loaded_ = false;
+    std::optional<bool> closed_solid_;
 
     Ray read_ray(std::istream& in) const {
         double ox, oy, oz, dx, dy, dz;
@@ -184,6 +192,56 @@ private:
         if (intersector_.NbPnt() == 0) throw std::runtime_error("No visible CAD face at this pick.");
         // Results are sorted by the parameter along the ray, starting at its near end.
         return {intersector_.Face(1), intersector_.Pnt(1)};
+    }
+
+    bool single_closed_solid() const {
+        auto solid = shape_;
+        while (solid.ShapeType() == TopAbs_COMPOUND) {
+            TopoDS_Iterator it(solid);
+            if (!it.More()) return false;
+            solid = it.Value();
+            it.Next();
+            if (it.More()) return false;
+        }
+        if (solid.ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(solid).IsValid()) return false;
+        for (TopExp_Explorer it(solid, TopAbs_SHELL); it.More(); it.Next()) {
+            if (!BRep_Tool::IsClosed(it.Current())) return false;
+        }
+        BRepClass3d_SolidClassifier classifier(solid);
+        classifier.PerformInfinitePoint(Precision::Confusion());
+        return classifier.State() == TopAbs_OUT;
+    }
+
+    void thickness(std::ostream& out, const Ray& ray) {
+        const auto hit = pick(ray);
+        if (!closed_solid_) closed_solid_ = single_closed_solid();
+        if (!*closed_solid_) throw std::runtime_error("Wall thickness needs one valid closed solid.");
+        if (intersector_.State(1) != TopAbs_IN || intersector_.Transition(1) != IntCurveSurface_In)
+            throw std::runtime_error("Pick inside a face, away from edges and seams.");
+
+        gp_Pnt start;
+        gp_Vec du, dv;
+        BRepAdaptor_Surface(hit.face).D1(intersector_.UParameter(1), intersector_.VParameter(1),
+                                        start, du, dv);
+        auto inward = du.Crossed(dv);
+        if (hit.face.Orientation() == TopAbs_FORWARD) inward.Reverse();
+        if (inward.Magnitude() <= gp::Resolution())
+            throw std::runtime_error("No unique surface normal here.");
+
+        // Include the starting face in the ordered intersections. Require a
+        // clean entry followed by an exit; never skip an ambiguous near wall
+        // to report a farther surface across a void.
+        const double tol = std::max(Precision::Confusion(), BRep_Tool::Tolerance(hit.face));
+        intersector_.Perform(gp_Lin(start, gp_Dir(inward)), -tol, 2 * frame_.units_per_normalized + tol);
+        if (!intersector_.IsDone() || intersector_.NbPnt() < 2 ||
+            !intersector_.Face(1).IsSame(hit.face) || std::abs(intersector_.WParameter(1)) > tol ||
+            intersector_.Transition(1) != IntCurveSurface_In ||
+            intersector_.Transition(2) != IntCurveSurface_Out || intersector_.State(2) != TopAbs_IN ||
+            intersector_.WParameter(2) <= tol + BRep_Tool::Tolerance(intersector_.Face(2)))
+            throw std::runtime_error("No unambiguous wall exit. Pick another point.");
+        write_length(out, intersector_.WParameter(2));
+        write_xyz(out, normalize(start));
+        write_xyz(out, normalize(intersector_.Pnt(2)));
     }
 
     void bounds(std::ostream& out) const {

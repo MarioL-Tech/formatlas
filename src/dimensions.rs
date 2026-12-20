@@ -28,6 +28,7 @@ enum Tool {
     Round,
     Angle,
     Centers,
+    Thickness,
     Bounds,
 }
 
@@ -41,6 +42,7 @@ impl Tool {
             Self::Round => "Diameter / radius",
             Self::Angle => "Angle",
             Self::Centers => "Center distance",
+            Self::Thickness => "Wall thickness",
             Self::Bounds => "Overall size",
         }
     }
@@ -58,6 +60,7 @@ impl Tool {
             Self::Angle => "Click the first flat face or straight edge",
             Self::Centers if first => "Pick a second, parallel rim or cylinder",
             Self::Centers => "Pick the first circular rim or cylindrical wall",
+            Self::Thickness => "Click inside a face to measure inward along its normal",
             Self::Bounds => "",
         }
     }
@@ -267,10 +270,15 @@ fn parse(tool: Tool, line: &str, unit: LengthUnit) -> LoadResult<Reading> {
                 },
             )
         }
-        Tool::Faces => {
+        Tool::Faces | Tool::Thickness => {
             let size = format!("{} {label}", number(fields.length()?));
+            let name = if tool == Tool::Thickness {
+                "Local thickness"
+            } else {
+                "Minimum distance"
+            };
             (
-                format!("Minimum distance: {size}"),
+                format!("{name}: {size}"),
                 Some(size),
                 Marks::Between([fields.point()?, fields.point()?]),
             )
@@ -534,6 +542,7 @@ impl Dimensions {
                 Tool::Round,
                 Tool::Angle,
                 Tool::Centers,
+                Tool::Thickness,
                 Tool::Bounds,
             ],
             CadMesh::Step(_) => return,
@@ -652,6 +661,7 @@ impl Dimensions {
             Tool::Round => (tool, format!("round {ray} {snap}"), None),
             Tool::Angle => (tool, format!("angle {ray} {snap}"), None),
             Tool::Centers => (tool, format!("center {ray} {snap}"), None),
+            Tool::Thickness => (tool, format!("thickness {ray}"), None),
             Tool::Faces => {
                 if let Some(first) = self.first.take() {
                     (tool, format!("faces {first} {ray}"), None)
@@ -816,6 +826,59 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn thickness_measures_to_the_first_exit_along_the_inward_normal() {
+        use crate::step;
+        for (file, ray, expected) in [
+            // Oblique view: ray travel would be longer than the normal dimension.
+            ("box.step", "0 0 2 1 0 -4", 6.0),
+            // Bore to outside and outside to bore, not across the void.
+            ("measurement-hole.step", "0 0 0 0 2 0", 3.0),
+            ("measurement-hole.step", "0 -2 0 0 4 0", 3.0),
+            ("angle-wedge.step", "0 0 2 0 0 -4", 2.0 * 3.0_f64.sqrt()),
+        ] {
+            let path =
+                std::fs::canonicalize(std::path::Path::new("tests/fixtures").join(file)).unwrap();
+            let model = step::open(&path, step::Format::Step).unwrap();
+            let source = model.measure_source.unwrap();
+            let session = SharedSession::default();
+            let line = session
+                .request(&source, &format!("thickness {ray}"))
+                .unwrap();
+            let reading = parse(Tool::Thickness, &line, model.length_unit).unwrap();
+            let size = format!("{} mm", number(expected));
+            assert_eq!(reading.text, format!("Local thickness: {size}"));
+            assert_eq!(reading.label, Some(size));
+            let Marks::Between([a, b]) = reading.marks else {
+                panic!()
+            };
+            let length = a.distance(b) as f64 * model.units_per_normalized;
+            assert!((length - expected).abs() < 1e-5);
+            source.verify().unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn thickness_refuses_unsewn_faces_but_keeps_other_tools_available() {
+        use crate::step;
+        let path = std::fs::canonicalize("tests/fixtures/hole-spacing.iges").unwrap();
+        let model = step::open(&path, step::Format::Iges).unwrap();
+        let source = model.measure_source.unwrap();
+        let session = SharedSession::default();
+        let error = session
+            .request(&source, "thickness 0 0 2 0 0 -4")
+            .unwrap_err();
+        assert!(error.contains("closed solid"));
+        assert!(
+            session
+                .request(&source, "bounds")
+                .unwrap()
+                .starts_with("ok ")
+        );
+    }
 
     #[test]
     fn center_distance_uses_parallel_native_axes_not_display_positions() {

@@ -52,6 +52,10 @@ Choose **Center distance** and click two circular rims or cylindrical
 walls to measure the perpendicular spacing between their parallel axes.
 Clicking at different depths does not change the result. If the second
 pick misses or selects the same axis, the first stays selected.
+Choose **Wall thickness** and click inside a face of a single closed solid.
+The line runs perpendicular to that face into the material and stops at
+the first exit, including a cavity. This is a local reading, not a search
+for the thinnest wall. Avoid edges, seams and grazing intersections.
 Choose **Angle** and select two flat faces, two straight edges, or one
 of each. For two edges that share a corner, the arc marks the angle
 inside that corner. Otherwise it shows the smaller angle between the
