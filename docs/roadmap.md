@@ -34,7 +34,7 @@ ordinary Linux as well as NixOS before claiming distribution support.
 
 ## Next and blocked
 
-**Next: CAD-10, STEP assemblies.** CAD-01–08 evaluated readers; that
+**Next: CAD-12, broader CAD coverage.** CAD-01–08 evaluated readers; that
 did not finish CAD support. Continue CAD before document layout work.
 Keep measurement pins temporary and tab-local by default.
 
@@ -44,7 +44,8 @@ all 32 placed corners (overall 30 × 20 × 16 mm), but a flattened STEP
 with the same geometry had no occurrence hierarchy. Corrupting one
 occurrence reference still yielded four plausible shapes in XCAF,
 despite a global reader failure. Check diagnostics, not just shape counts.
-XCAF can open external files: prevent that before integrating the reader.
+XCAF can open external files. The component tree instead uses the existing
+STEP reader and matches local placements against the original transfer.
 
 - **CAD-02 — FreeCAD links:** FreeCAD 1.1.1 produced three visible solids
   for a rotated block, rotated parent with a child, and an internal linked
@@ -148,6 +149,15 @@ XCAF can open external files: prevent that before integrating the reader.
   face area and single-solid area and volume. Analytic checks covered
   a box, sphere, through holes, internal cavity and transformed parts.
   Open surface sets allow face area but not volume or wall thickness.
+- **CAD-10/11** — STEP component tree and visibility. Checked every
+  placed corner and all four leaf ranges in the nested assembly, including
+  from cache. Hiding or isolating occurrences filters rendering, native
+  picks, measurements and printing. Two faces on different blocks measured
+  √13 mm. A mock print of an isolated block omitted the selection color.
+  The broken link, an OCCT multi-file assembly and a saved invisible block
+  were refused. File tracing found no access to the linked block.
+  Four Alibre exports produced trees. Three IronCAD exports had STEP
+  solid-angle unit errors and opened as surfaces without component controls.
 
 ## Linux prototype
 

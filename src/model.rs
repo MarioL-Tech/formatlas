@@ -13,6 +13,8 @@ use crate::{
     orientation_cube::{self, CubeAction, OrientationCube},
 };
 
+mod components;
+
 pub struct Model {
     mesh: Arc<CadMesh>,
     description: &'static str,
@@ -22,6 +24,7 @@ pub struct Model {
     zoom: f32,
     viewport_size: Vec2,
     dimensions: Box<Dimensions>,
+    components: components::Panel,
 }
 
 const ISO: Vec3 = Vec3::new(1.0, -1.0, 1.0);
@@ -62,6 +65,7 @@ impl Model {
             zoom: 1.0,
             viewport_size: Vec2::ZERO,
             dimensions: Box::default(),
+            components: components::Panel::default(),
         }
     }
 
@@ -114,6 +118,16 @@ impl Model {
             self.zoom = 1.0;
         }
         ui.weak(self.description);
+        if let CadMesh::Step(model) = self.mesh.as_ref()
+            && !model.components.is_empty()
+        {
+            let label = if self.components.visible.is_some() {
+                "Components · filtered"
+            } else {
+                "Components"
+            };
+            ui.toggle_value(&mut self.components.open, label);
+        }
         self.dimensions.toolbar(ui, &self.mesh);
     }
 
@@ -144,10 +158,13 @@ impl Model {
         renderer.lock().map_err(|error| error.to_string())?.capture(
             gl,
             &self.mesh,
-            self.viewport_size,
-            self.rotation,
-            self.offset,
-            self.zoom,
+            CadView::new(
+                Rect::from_min_size(egui::Pos2::ZERO, self.viewport_size),
+                self.rotation,
+                self.offset,
+                self.zoom,
+            ),
+            self.components.visible.as_deref(),
         )
     }
 
@@ -158,6 +175,15 @@ impl Model {
         cube: &OrientationCube,
         controls: Controls,
     ) {
+        let selected = match self.mesh.as_ref() {
+            CadMesh::Step(model) => {
+                if let Some(mask) = self.components.show(ui, &model.components) {
+                    self.dimensions.set_visibility(mask);
+                }
+                self.components.highlight(&model.components)
+            }
+            CadMesh::Triangles(_) => None,
+        };
         let sense = if self.dimensions.picking() {
             Sense::click_and_drag()
         } else {
@@ -193,7 +219,14 @@ impl Model {
 
         let view = CadView::new(rect, self.rotation, self.offset, self.zoom);
         let overlays_visible = rect.contains_rect(overlay);
-        CadRenderer::draw(renderer, &painter, &self.mesh, view);
+        CadRenderer::draw(
+            renderer,
+            &painter,
+            &self.mesh,
+            view,
+            selected,
+            self.components.visible.clone(),
+        );
         let can_pick = |point| {
             self.dimensions.picking()
                 && rect.is_positive()

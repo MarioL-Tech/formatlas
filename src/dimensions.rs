@@ -289,6 +289,7 @@ fn parse(tool: Tool, line: &str, unit: LengthUnit) -> LoadResult<Reading> {
 }
 
 struct Session {
+    visible: Arc<str>,
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -307,6 +308,7 @@ impl Session {
             .spawn()
             .map_err(|error| format!("Could not start CAD measurements: {error}"))?;
         let mut session = Self {
+            visible: Arc::default(),
             // Both handles exist because both were explicitly piped.
             input: child.stdin.take().unwrap(),
             output: BufReader::new(child.stdout.take().unwrap()),
@@ -371,12 +373,15 @@ impl Drop for Session {
 // Only workers lock the session. A click during the initial CAD import
 // shares the import with the outstanding highlight instead of opening twice.
 #[derive(Clone, Default)]
-struct SharedSession(Arc<Mutex<Option<Session>>>);
+struct SharedSession {
+    worker: Arc<Mutex<Option<Session>>>,
+    visible: Arc<str>,
+}
 
 impl SharedSession {
     fn request(&self, source: &MeasureSource, command: &str) -> LoadResult<String> {
         let mut slot = self
-            .0
+            .worker
             .lock()
             .map_err(|_| "The CAD measurement worker stopped.")?;
         source.verify()?;
@@ -384,6 +389,19 @@ impl SharedSession {
             Some(session) => session,
             None => Session::start(source)?,
         };
+        // Each job snapshots its own filter. A late hover must never change
+        // the geometry used by a subsequent measurement.
+        if self.visible != session.visible {
+            let mask = if self.visible.is_empty() {
+                "all"
+            } else {
+                &self.visible
+            };
+            if session.query(&format!("visible {mask}"))?.trim_end() != "ok" {
+                return Err("Cannot match the visible STEP components. Reopen the file.".into());
+            }
+            session.visible = self.visible.clone();
+        }
         let response = session.query(command)?;
         source.verify()?;
         *slot = Some(session);
@@ -404,7 +422,7 @@ pub struct Dimensions {
     hover: hover::Hover,
     pending: Option<Pending>,
     result: Option<LoadResult<Reading>>,
-    pins: Pins<Reading>,
+    pins: Pins<(Arc<str>, Reading)>,
 }
 
 struct Pending {
@@ -413,6 +431,13 @@ struct Pending {
 }
 
 impl Dimensions {
+    pub fn set_visibility(&mut self, mask: String) {
+        self.pending = None;
+        self.hover = hover::Hover::default();
+        self.select(None);
+        self.session.visible = mask.into();
+    }
+
     pub fn picking(&self) -> bool {
         self.tool.is_some_and(|tool| tool != Tool::Bounds) && self.pending.is_none()
     }
@@ -509,8 +534,12 @@ impl Dimensions {
             .result
             .as_ref()
             .and_then(|r| r.as_ref().ok())
-            .filter(|reading| reading.label.is_some());
-        if self.pins.toolbar(ui, current, |reading| &reading.text) {
+            .filter(|reading| reading.label.is_some())
+            .map(|reading| (self.session.visible.clone(), reading.clone()));
+        if self
+            .pins
+            .toolbar(ui, current.as_ref(), |(_, reading)| &reading.text)
+        {
             self.result = None;
         }
         match &self.result {
@@ -620,8 +649,10 @@ impl Dimensions {
 
     pub fn paint(&mut self, ui: &egui::Ui, painter: &egui::Painter, view: CadView) {
         self.hover.paint(painter, view);
-        for (index, reading, offset) in self.pins.iter_mut() {
-            reading.paint(ui, painter, view, Some((index, offset)));
+        for (index, (mask, reading), offset) in self.pins.iter_mut() {
+            if mask == &self.session.visible {
+                reading.paint(ui, painter, view, Some((index, offset)));
+            }
         }
         if let Some(Ok(reading)) = &self.result {
             reading.paint(ui, painter, view, None);
@@ -763,6 +794,57 @@ mod tests {
             matches!(face.marks, Marks::FirstFace(point) if point == Vec3::new(0.0, 0.0, 0.25))
         );
         assert!(parse(Tool::Auto, "ok unknown 1 2 3\n", unit).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn assembly_filters_share_world_coordinates_but_not_hidden_picks() {
+        use crate::step;
+        let path = std::path::Path::new("tests/fixtures/nested.step");
+        let model = step::open(path, step::Format::Step).unwrap();
+        let source = model.measure_source.unwrap();
+        let all = SharedSession::default();
+        let left = "auto -.55 -.43 2 0 0 -4 .001";
+        let right = "auto .55 .43 2 0 0 -4 .001";
+        let across = "faces -.55 -.43 2 0 0 -4 -.12 -.35 -2 0 0 4";
+        let bounds = |session: &SharedSession| {
+            parse(
+                Tool::Bounds,
+                &session.request(&source, "bounds").unwrap(),
+                model.length_unit,
+            )
+            .unwrap()
+            .text
+        };
+        assert_eq!(bounds(&all), "X 30 × Y 20 × Z 16 mm");
+        let mut subset = all.clone();
+        subset.visible = "1100".into();
+        assert_eq!(bounds(&subset), "X 14 × Y 8 × Z 6 mm");
+        // Top of the long block to the bottom of its turned neighbour:
+        // 3 mm horizontal gap and 2 mm vertical gap.
+        let distance = subset.request(&source, across).unwrap();
+        assert_eq!(
+            parse(Tool::Faces, &distance, model.length_unit)
+                .unwrap()
+                .text,
+            "Minimum distance: 3.605551 mm"
+        );
+        subset.visible = "0010".into();
+        assert_eq!(bounds(&subset), "X 8 × Y 3 × Z 2 mm");
+        assert!(subset.request(&source, left).is_err());
+        assert!(subset.request(&source, &format!("hover {left}")).is_err());
+        assert!(subset.request(&source, across).is_err());
+        assert_eq!(
+            subset.request(&source, right).unwrap(),
+            all.request(&source, right).unwrap()
+        );
+        assert!(all.request(&source, left).is_ok());
+        assert!(subset.request(&source, left).is_err());
+        assert_eq!(bounds(&all), "X 30 × Y 20 × Z 16 mm");
+        for bad in ["0000", "100", "10000", "1x00"] {
+            subset.visible = bad.into();
+            assert!(subset.request(&source, "bounds").is_err());
+        }
     }
 
     #[test]

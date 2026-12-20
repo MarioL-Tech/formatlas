@@ -3,10 +3,10 @@ project(formatlas_step_mesh LANGUAGES C CXX)
 include(CTest)
 find_package(OpenCASCADE REQUIRED)
 
-add_executable(formatlas-step-mesh step_mesh.cpp dimensions.cpp)
+add_executable(formatlas-step-mesh step_mesh.cpp dimensions.cpp step_assembly.cpp)
 target_compile_features(formatlas-step-mesh PRIVATE cxx_std_17)
 target_include_directories(formatlas-step-mesh SYSTEM PRIVATE "${OpenCASCADE_INCLUDE_DIR}")
-target_link_libraries(formatlas-step-mesh PRIVATE TKDESTEP TKDEIGES TKMesh TKTopAlgo TKBRep TKGeomAlgo)
+target_link_libraries(formatlas-step-mesh PRIVATE TKDESTEP TKDEIGES TKXSBase TKMesh TKTopAlgo TKBRep TKGeomAlgo)
 install(TARGETS formatlas-step-mesh RUNTIME DESTINATION bin)
 
 find_package(PkgConfig QUIET)
