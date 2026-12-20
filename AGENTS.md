@@ -8,10 +8,11 @@
   and evidence in the roadmap, not here.
 - Documentation-only changes, including `AGENTS.md`, `README.md`, and
   files under `docs/`, may be committed and pushed directly to `main`
-  without review. Changes that include non-documentation work need a pull
-  request for Mario to review and merge.
-- Mario prefers delegated PR merges wherever the applicable review rules
-  permit them. Do not pause other authorized tasks while a PR awaits review.
+  without review. All other changes require a pull request.
+- Mario delegates review and merging of PRs for authorized work to
+  Actuarius. Verify the changes and merge passing PRs without asking Mario
+  for separate approval. Respect required checks and branch protections.
+  If a merge is blocked, report why and continue with the next unblocked task.
 - Use `Actuarius <actuarius@formatlas.invalid>` as both Git author and
   committer for your commits. Set this per commit; don't change Mario's Git
   identity. Sign pull request descriptions as **Actuarius**.
