@@ -19,7 +19,7 @@ The prototype changes tools with the active file:
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows finely tessellated surfaces with smooth curved shading, not an assembly tree; OBJ shows geometry without materials. | Read-only |
 | DXF | Pan and zoom model space, measure supported lines, circles and arcs, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
 | PDF | Scroll continuously, jump by page number or an internal link, and open web links by clicking. Use **Ctrl+wheel** to zoom, or export the page at the center of the view as PNG. | Read-only |
-| DOCX | Read body and table text, follow bookmark links, or open HTTP(S) links by clicking. No page layout, embedded content, or field-based cross-references. | Read-only |
+| DOCX | Read body and table text, follow bookmarks and saved cross-references, or click HTTP(S) links. No page layout or embedded content. | Read-only |
 | Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Use the centered play/pause and 10-second skip controls, seek on the timeline, or adjust volume on the right. Switching tabs pauses playback. Codec support depends on the GStreamer plugins installed. | Read-only |
 | GIF | Pan, zoom, fit, and play or pause animated GIFs within the preview limits. Draw and export on the first frame. Larger GIFs fall back to a still preview. | Read-only |
 | PNG, JPEG, WebP, BMP, TIFF, ICO, SVG | Pan, zoom, and fit a still preview. Animation and multi-image navigation aren't supported. | Read-only |
@@ -117,6 +117,11 @@ anything. PDFs and images print without temporary drawings. CAD prints
 the current model view as a picture, without the toolbar, sidebar or
 view cube; it is not a scale drawing. A print-capable desktop portal is
 required.
+
+DOCX previews link saved `REF` and `PAGEREF` results with the `\h` switch
+to bookmarks in the document. Formatlas never recalculates fields, so
+page numbers may be out of date. Nested and multi-paragraph fields
+aren't supported.
 
 Toggle **Draw** in a PDF or image toolbar to add freehand marks. They stay
 on their page or image as you scroll and zoom. **Files → Export** writes a
