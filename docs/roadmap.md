@@ -1,5 +1,43 @@
 # Development roadmap
 
+## Work queue
+
+Start with CAD. Take one task at a time and keep each change independently
+reviewable. **In review** means tested on a branch, not available on
+`main`. Mark a task shipped only after verifying the merge. If a reader
+cannot reproduce geometry, record the failing case and move on.
+
+| Order | Task | Acceptance check |
+| --- | --- | --- |
+| CAD-01 | FreeCAD `.FCStd` saved part preview | Read a visible saved BREP without loading scripts or recomputing the document. Compare against FreeCAD. Reject unsupported placement, visibility or link cases rather than showing the wrong solid. |
+| CAD-02 | FreeCAD placement and link coverage | Check translated and rotated parents, repeated instances, hidden objects and missing references against world-space bounds. Never fetch external files automatically. |
+| CAD-03 | Inventor `.ipt` reader evaluation | Compare local open-source readers on recent parts with known dimensions, including curved surfaces. Report failures by version. Gate `.iam` separately on component placement and missing references. |
+| CAD-04 | SolidCraft `.sc` and `.solidcraft` | Check the versioned format and license. Test saved shapes and unsupported features without executing a project. |
+| CAD-05 | Fusion assembly fidelity | Reproduce the six-visible versus eight-exported case and three broken links in [the conversion tests](fusion.md). Keep `.f3z` disabled until visibility and missing references are reliable. |
+| CAD-06 | Static GLB, then glTF | Test indexed and non-indexed triangles, nested transforms, units and missing buffers. Label as mesh geometry. No network resources. |
+| CAD-07 | Drawing formats | Verify DXF layers and paper space separately, then test DWG and DGN readers against dimensions, arc sweeps and block transforms. |
+| CAD-08 | Larger CAD families | Evaluate IFC, JT, SOLIDWORKS, CATIA, Creo, NX and Solid Edge separately. Require real samples and an offline open-source reader for each capability. |
+
+For each import, check a successful case and a refusal, source hashes,
+size limits and the actual desktop view. Check orientation and scale
+against a known reference, not just a successful parser exit. Only original
+CAD curves and surfaces may supply native dimensions. Separate mesh
+measurements, converted previews and embedded thumbnails in the UI.
+
+After CAD, work through document layouts and links, searchable structured
+text, media tracks and subtitles, and Linux packaging. Verify each on
+ordinary Linux as well as NixOS before claiming distribution support.
+
+## In review
+
+- [#41](https://github.com/MarioL-Tech/formatlas/pull/41) includes
+  [#39](https://github.com/MarioL-Tech/formatlas/pull/39) and
+  [#40](https://github.com/MarioL-Tech/formatlas/pull/40): pinned
+  measurements, mesh and DXF measurements, and target highlighting.
+- [#42](https://github.com/MarioL-Tech/formatlas/pull/42): experimental
+  Fusion part previews, including multiple solids in one product.
+- [#43](https://github.com/MarioL-Tech/formatlas/pull/43): INI editing.
+
 ## Linux prototype
 
 The first slice uses Rust with `egui` for the desktop shell, Poppler for PDF
