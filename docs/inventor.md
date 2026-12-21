@@ -18,6 +18,13 @@ be visible, consistently oriented and have one closed outer shell.
 Selected sheet-metal parts show the saved form only. The reader does
 not reconstruct bends, calculate allowances or generate a flat pattern.
 
+Some parts store sketch members that the converter cannot reconstruct.
+For these parts, Formatlas can show a saved solid with up to 512 planar
+or cylindrical faces. It checks every face's type, trimmed area and
+tight bounds against the original before display. Missing sketch records,
+uncertain body selection and unsupported operations still block opening.
+Face colors may be absent. The preview never reruns a sketch or feature.
+
 For a STEP warning about normalized analytic surfaces, Formatlas makes
 an additional check. The warning can refer to a sign convention or to
 a self-intersecting surface. Only parts with up to 512 faces, all planes,

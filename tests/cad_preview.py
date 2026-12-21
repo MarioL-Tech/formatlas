@@ -240,6 +240,38 @@ class ConversionTests(unittest.TestCase):
         self.report["export"]["losses"].append(loss("step", "geometry.analytic-surface-normalized"))
         self.assertFalse(supported(self.report, "ipt"))
 
+    def test_retained_sketch_requires_known_history_and_checked_faces(self):
+        self.inventor()
+        self.step.update(PLANE=5, CYLINDRICAL_SURFACE=1)
+
+        def warning(code, message, kind="feature_history_retained"):
+            item = loss("inventor", code)
+            item["code"]["value"]["kind"] = kind
+            item["message"] = message
+            self.source["losses"].append(item)
+            return item
+
+        graph = warning("sketch.graph-open", "Sketch graph not closed")
+        member = warning("sketch.member-native", "Retained 2 Inventor sketch member record(s) "
+                         f"of type {'a'*32}: byte grammar and curve operands remain unresolved.")
+        operation = warning("feature.design-operation-native",
+                            "Feature inventor:design:feature#example-42 has sketch members that are not stated.")
+        warning("appearance.face-override-unresolved", "Missing style", "material_not_transferred")
+        self.assertTrue(supported(self.report, "ipt"))
+        for record, key, value in [
+                (graph["code"]["value"], "kind", "geometry_not_transferred"),
+                (member, "message", "Retained 1 Inventor sketch member reference(s) whose source record is absent."),
+                (operation, "message", "Feature inventor:design:feature#example-42 has an incomplete operation."),
+                (operation, "severity", "error"), (self.step, "PLANE", 4),
+                (self.source["coverage"], "kernel_unknown_records", 1)]:
+            with self.subTest(key=key):
+                old = record[key]
+                record[key] = value
+                self.assertFalse(supported(self.report, "ipt"))
+                record[key] = old
+        self.source["losses"].append(loss("inventor", "feature.result-body-assumed"))
+        self.assertFalse(supported(self.report, "ipt"))
+
     def test_inventor_normalization_needs_individual_ring_face_checks(self):
         self.inventor()
         self.source["losses"].append(loss("inventor", "sketch.spatial-member-native"))
@@ -285,6 +317,7 @@ class ConversionTests(unittest.TestCase):
 
     def test_inventor_rejects_non_ring_or_unmeasured_faces(self):
         self.inventor()
+        self.report["export"]["losses"] = [loss("step", "geometry.analytic-surface-normalized")]
         self.model["faces"] = 1
         self.step["TOROIDAL_SURFACE"] = 1
         radius = dict(status="measured", value=2, unit="mm")
@@ -300,7 +333,7 @@ class ConversionTests(unittest.TestCase):
                       decode_report=self.source, measure=dict(faces=[face], input=original))
 
         def checks():
-            return helper["ring_face_checks"](result, self.report, "solid")
+            return helper["inventor_face_checks"](result, self.report, "solid")
 
         self.assertEqual(checks(), "torus 14 -3 -3 -1 3 3 1")
         self.model["faces"] = 3
@@ -340,6 +373,29 @@ class ConversionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     checks()
                 record[key] = old
+
+    def test_inventor_unreconstructed_sketch_checks_every_trim(self):
+        self.inventor()
+        self.model["faces"] = 2
+        self.step.update(PLANE=1, CYLINDRICAL_SURFACE=1)
+        area = dict(status="measured", value=12, unit="mm2")
+        box = dict(status="measured", unit="mm", kind="tight",
+                   min=dict(x=-2, y=-2, z=0), max=dict(x=2, y=2, z=1))
+        face = dict(face="A", body="solid", status="measured", orientation=dict(consistent=True),
+                    carrier=dict(kind="plane", analytic=True), measures=dict(bbox=box, area=area), caveats=[])
+        side = face | dict(face="B", carrier=dict(kind="cylinder", analytic=True))
+        original = dict(format="inventor", origin="decoded")
+        result = dict(status="ok", refusal=None, generator=self.report["generator"],
+                      decode_report=self.source, measure=dict(faces=[face, side], input=original))
+        checks = helper["inventor_face_checks"]
+        self.assertEqual(checks(result, self.report, "solid"),
+                         "plane 12 -2 -2 0 2 2 1 cylinder 12 -2 -2 0 2 2 1")
+        for bad in (side | {"body": "other"}, side | {"caveats": ["partial"]},
+                    side | {"carrier": dict(kind="plane", analytic=True)},
+                    side | {"carrier": dict(kind="cone", analytic=True)}):
+            result["measure"]["faces"] = [face, bad]
+            with self.assertRaises(ValueError):
+                checks(result, self.report, "solid")
 
     def test_inventor_is_not_fusion_or_an_assembly(self):
         self.inventor()

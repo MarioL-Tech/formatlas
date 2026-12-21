@@ -98,6 +98,12 @@ INVENTOR_ANALYTIC = INVENTOR_DECODE | {
     ("inventor", "appearance.face-override-unresolved", "warning"),
 }
 INVENTOR_FACE_LIMIT = 512
+INVENTOR_SKETCH = {
+    "sketch.graph-open": "feature_history_retained",
+    "sketch.member-native": "feature_history_retained",
+    "feature.design-operation-native": "feature_history_retained",
+    "appearance.face-override-unresolved": "material_not_transferred",
+}
 SOLIDCRAFT_DECODE = {
     ("solidcraft", "document.section-undecoded", "info"),
     ("solidcraft", "container.entry-retained", "info"),
@@ -434,7 +440,29 @@ def normalized_inventor(report):
                for loss in report["export"]["losses"])
 
 
-def ring_face_checks(result, report, body):
+def retained_sketch(report):
+    return any(loss["code"]["value"]["code"] == "sketch.member-native"
+               for loss in report["decode_report"]["losses"])
+
+
+def sketch_warning(loss):
+    """A retained sketch isn't a missing source record or a guessed result body."""
+    code = loss["code"]["value"]
+    name = code["code"]
+    if (code["namespace"] != "inventor" or loss["severity"] != "warning"
+            or name not in INVENTOR_SKETCH or code.get("kind") != INVENTOR_SKETCH[name]):
+        return False
+    if name == "sketch.member-native":
+        return re.fullmatch(r"Retained [1-9][0-9]* Inventor sketch member record\(s\) of type "
+                            r"[a-f0-9]{32}: byte grammar and curve operands remain unresolved\.",
+                            loss.get("message", "")) is not None
+    if name == "feature.design-operation-native":
+        return re.fullmatch(r"Feature inventor:design:feature#[a-zA-Z0-9._:-]+ "
+                            r"has sketch members that are not stated\.", loss.get("message", "")) is not None
+    return True
+
+
+def inventor_face_checks(result, report, body):
     # The STEP warning covers both radius sign changes and self-intersection.
     # Only ordinary ring tori are eligible, and OCCT must verify every trim.
     faces = result["measure"]["faces"]
@@ -444,6 +472,9 @@ def ring_face_checks(result, report, body):
     records = []
     seen = set()
     rings = 0
+    cylinders = 0
+    normalized = normalized_inventor(report)
+    step = report["export"]["census"]["counts"]
     for face in faces:
         carrier = face["carrier"]
         kind = carrier["kind"]
@@ -457,7 +488,11 @@ def ring_face_checks(result, report, body):
             raise ValueError(UNSUPPORTED)
         seen.add(face["face"])
         record = [kind]
-        if kind == "torus":
+        if not normalized and kind not in ("plane", "cylinder"):
+            raise ValueError(UNSUPPORTED)
+        if kind == "cylinder":
+            cylinders += 1
+        elif kind == "torus":
             params = carrier["parameters"]
             major, minor = params["major_radius"], params["minor_radius"]
             if not (params["form"] == "ring" and major["value"] > minor["value"] > 0
@@ -474,7 +509,10 @@ def ring_face_checks(result, report, body):
             record.append(angle)
         bounds = tight_bounds(face["measures"]["bbox"])
         records.append(" ".join(map(str, [*record, area["value"], *bounds])))
-    if not rings or rings != report["export"]["census"]["counts"]["TOROIDAL_SURFACE"]:
+    if normalized:
+        if not rings or rings != step.get("TOROIDAL_SURFACE", 0):
+            raise ValueError(UNSUPPORTED)
+    elif cylinders != step.get("CYLINDRICAL_SURFACE", 0) or len(faces)-cylinders != step.get("PLANE", 0):
         raise ValueError(UNSUPPORTED)
     checks = " ".join(records)
     if len(checks) > 96 * 1024:  # Bound the single argument passed to the native reader.
@@ -491,6 +529,7 @@ def supported(report, extension="f3d", cache_app=None):
     step = export["census"]["counts"]
     coverage = source["coverage"]
     admission = "admitted"
+    decode_losses = source["losses"]
     export_losses = export["losses"]
     if extension == "ad_prt":
         if not alibre_part(source, check):
@@ -529,9 +568,15 @@ def supported(report, extension="f3d", cache_app=None):
         if normalized_inventor(report):
             if not 1 <= step.get("TOROIDAL_SURFACE", 0) <= model["faces"] <= INVENTOR_FACE_LIMIT:
                 return False
-            # Conditional on ring_face_checks and native face checks in preview().
+            # Conditional on individual native face checks in preview().
             decode_policy = INVENTOR_ANALYTIC
             export_policy = INVENTOR_EXPORT | {("step", "geometry.analytic-surface-normalized", "warning")}
+        elif retained_sketch(report):
+            # Only the saved solid is displayed, never a sketch rebuild.
+            if (not 1 <= model["faces"] <= INVENTOR_FACE_LIMIT
+                    or step.get("PLANE", 0) + step.get("CYLINDRICAL_SURFACE", 0) != model["faces"]):
+                return False
+            decode_losses = [loss for loss in decode_losses if not sketch_warning(loss)]
         # STEP can represent a degenerate pole of a cone by a vertex loop
         # instead of an edge loop with one zero-length edge.
         poles = step.get("VERTEX_LOOP", 0)
@@ -569,7 +614,7 @@ def supported(report, extension="f3d", cache_app=None):
         and step["EDGE_CURVE"] + poles == model["edges"]
         and step["ORIENTED_EDGE"] + poles == model["coedges"]
         and step["VERTEX_POINT"] == model["vertices"]
-        and allowed(source["losses"], decode_policy) and allowed(export_losses, export_policy)
+        and allowed(decode_losses, decode_policy) and allowed(export_losses, export_policy)
     )
 
 
@@ -614,9 +659,9 @@ def preview(extension):
         args.append(str(saved_volume(measured, result, volume_formats[extension])))
         if model["bodies"] > 1 or extension == "ipt":
             args.append(body_checks(measured["measure"]["bodies"]))
-        if extension == "ipt" and normalized_inventor(result):
+        if extension == "ipt" and (normalized_inventor(result) or retained_sketch(result)):
             body = measured["measure"]["bodies"][0]["body"]
-            args.append(ring_face_checks(measure(report, extension, "--faces"), result, body))
+            args.append(inventor_face_checks(measure(report, extension, "--faces"), result, body))
     subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL)
 
 
