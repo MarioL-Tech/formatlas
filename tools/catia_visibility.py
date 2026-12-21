@@ -6,6 +6,7 @@ with container/body_metadata.rs for the positional visualization grammar.
 
 import math
 from struct import unpack_from
+from typing import NamedTuple
 
 
 _CATALOG_PREFIX = ('CATCatalogManager', 'catalogManager', 'catalogLinks', '')
@@ -170,7 +171,8 @@ def _dimension_style(reader, catalog):
              and math.isfinite(unpack_from('<d', reader.data, at+4)[0]))
 
 
-def _visibility(reader, catalog, count, ancestors, *, extended_visual=False, annotations=()):
+def _visibility(reader, catalog, count, ancestors, *, extended_visual=False, annotations=(),
+                strict_flags=False):
     vp_global = catalog.index('VPGlobal')
     for ordinal in range(count):
         properties = reader.integer('visual') - 1
@@ -185,12 +187,14 @@ def _visibility(reader, catalog, count, ancestors, *, extended_visual=False, ann
                 _dimension_style(reader, catalog)
                 continue
             flags = _visual_value(reader)
-            if ordinal in ancestors and key == vp_global:
-                _require(not seen and flags is not None,
+            if key == vp_global and (strict_flags or ordinal in ancestors):
+                _require(not seen and flags is not None
+                         and (not strict_flags or flags in (0, 1, 9)),
                          'unknown or ambiguous VPGlobal visibility')
                 seen = True
                 # NoShow overrides the visible BagRep path only when bit 0 is set.
-                _require((flags & 0x09) != 0x09, 'hidden CATPrtCont ancestor')
+                _require(ordinal not in ancestors or (flags & 0x09) != 0x09,
+                         'hidden CATPrtCont ancestor')
     _require(reader.at == reader.end, 'CATPrtCont visualization count mismatch')
 
 
@@ -206,8 +210,8 @@ def _class_name(prt, info, catalog):
     return catalog[index]
 
 
-def _graph_fields(record, catalog, expected):
-    """Read requested scalar/list fields from the bounded paired 7C09 payload."""
+def _graph_payload(record):
+    """Locate the unique length-closing payload of a paired 7C09 record."""
     data = record.data
     pos = record.at
     payload = None
@@ -217,6 +221,18 @@ def _graph_fields(record, catalog, expected):
                      'missing or ambiguous CATPrtCont part root payload')
             payload = _Reader(data, pos+6, record.end)
         pos += 2
+    return payload
+
+
+class _FieldOf(NamedTuple):
+    owner: int
+    field: str
+
+
+def _graph_fields(record, catalog, expected, *, payload=None):
+    """Read requested scalar/list/field-of values without leaving unparsed segments."""
+    data = record.data
+    payload = _graph_payload(record) if payload is None else payload
     _require(payload is not None and data[record.end-1] == 0xfe)
 
     def field(reader):
@@ -231,9 +247,7 @@ def _graph_fields(record, catalog, expected):
         key = field(payload)
         if payload.peek() == 0xfd:
             payload.byte()
-            payload.integer('feature')
-            field(payload)
-            value = None
+            value = _FieldOf(payload.integer('feature'), field(payload))
         else:
             value = payload.integer('feature')
             if payload.peek() == 0x81:
@@ -258,12 +272,212 @@ def _main_tool(record, catalog):
     return _graph_fields(record, catalog, {'MainTool': int}).get('MainTool')
 
 
-def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None) -> None:
+def _mixed_terminal_row(source, graph, options, catalog):
+    """Disambiguate the terminal inline CATMmrTTRS field, not arbitrary EA bytes."""
+    _require(source.byte() == 3 and graph.byte() == 0x10,
+             'unsupported CATPrtCont terminal ambiguity')
+    display = source.selector(feature=True)
+    kind = source.selector(feature=True)
+    _require(0 <= display < len(catalog) and 0 <= kind < len(catalog)
+             and catalog[kind] == 'CATMmrTTRS', 'unsupported CATPrtCont terminal ambiguity')
+    delimiter = source.at
+    _require(source.byte() == 0xea)
+    identity = source.word()
+    _require((identity, delimiter) in options)
+
+    # §7.3.1: parse the corresponding inline object and its declared fields.
+    owner = graph.integer('feature')
+    count = graph.integer('feature')
+    _require(0 < count <= min(256, (graph.end - graph.at) // 5))
+    schemas = set()
+    for _ in range(count):
+        start = graph.at
+        pair = tuple(graph.selector(feature=True) for _ in range(2))
+        _require(all(0 <= index < len(catalog) for index in pair))
+        schemas.add(graph.data[start:graph.at])
+        group_counts = []
+        for _ in range(2):
+            items = graph.byte() - 0x81
+            _require(0 <= items <= graph.end - graph.at)
+            group_counts.append(items)
+            for _ in range(items):
+                if graph.peek() == 0xfe:
+                    graph.byte()
+                elif graph.peek() == 0xe5:
+                    graph.byte()
+                    graph.skip(graph.word())
+                    _require(graph.byte() == 0x81)
+                else:
+                    graph.integer('feature')
+        _require(graph.byte() == (2 if group_counts[0] else 0) + (4 if group_counts[1] else 0))
+    _require(graph.at == graph.end)
+
+    # Lossless inline declaration token walk (§7.3.1). Only an EA inside a
+    # complete finite binary64 operand is removed by this narrow extension.
+    unresolved = {at for _, at in options if at != delimiter}
+    data = source.data
+    while source.at < source.end:
+        start = source.at
+        width = 5 if source.peek() == 0x32 else 1
+        if start + width < source.end:
+            pair_width = width + (5 if data[start + width] == 0x32 else 1)
+            if data[start:start+pair_width] in schemas:
+                source.skip(pair_width)
+                continue
+        tag = source.byte()
+        if tag in (0x32, 0x80):
+            source.skip(4)
+        elif tag == 0xe6:
+            operand = source.skip(8)
+            _require(math.isfinite(unpack_from('<d', data, operand)[0]))
+            unresolved.difference_update(range(operand, source.at))
+        elif tag == 0xe5:
+            source.skip(source.word())
+        elif tag == 0xfe and source.peek() == 0xf6:
+            source.skip(17)
+        elif 0xd1 <= tag <= 0xe4:
+            source.skip(1)
+        elif tag == 0x8e and start + 3 <= source.end and 0xe8 <= data[start+1] <= 0xef and data[start+2] == 0x84:
+            source.skip(2 + data[start+1] - 0xe7)
+    _require(not unresolved, 'ambiguous CATPrtCont inline delimiter outside scalar')
+    return (identity, delimiter), owner
+
+
+def _mixed_fields(prt, info, source, graph, catalog, parent, expected):
+    """Bind a compact class's paired 7C09 payload to its separator head."""
+    entity = _Reader(prt, source.at, source.end)
+    _require(entity.byte() in (0, 2))
+    definition = entity.frame(6)
+    _require(info[2] + 7 <= definition.end and prt[definition.end-2] == 3)
+    runtime = prt[definition.end-1]
+    payload = _graph_payload(graph)
+    _require(payload is not None, 'missing CATPrtCont feature payload')
+    head = _Reader(prt, graph.at, payload.at-6)
+    lead = head.byte()
+    _require(head.byte() == 1 and head.byte() == runtime, 'mismatched CATPrtCont runtime class')
+    if parent is None:
+        _require(lead == 4, 'invalid CATPrtCont part root head')
+    else:
+        _require(lead in (0x14, 0x54) and head.integer('feature') == parent,
+                 'invalid CATPrtCont feature owner')
+        if lead == 0x54:
+            head.integer('feature')  # Storage is not an owner reference.
+    _require(head.at == head.end, 'unexpected CATPrtCont owner head data')
+    return _graph_fields(graph, catalog, expected, payload=payload)
+
+
+def _check_mixed(prt, rows, sources, graph, visual, catalog, ancestors, datums):
+    objects = [graph.frame(9) for _ in rows]
+    _require(graph.at == graph.end and all(r.at < r.end for r in objects),
+             'CATPrtCont graph count mismatch')
+    _require(rows, 'missing CATPrtCont entity table')
+    start, options = rows[-1]
+    _require(start is None)
+    terminal, owner = _mixed_terminal_row(sources[-1], objects[-1], options, catalog)
+    rows[-1] = (None, [terminal])
+    entities = _unique_entities(rows)
+    root_id, body_id, result_id = ancestors
+    tool, axes = datums
+    roster = {'_FtrList': tuple}
+
+    def cls(ident):
+        _require(ident in entities, 'unresolved CATPrtCont feature identity')
+        return _class_name(prt, entities[ident], catalog)
+
+    def fields(ident, parent, expected=roster):
+        info = entities[ident]
+        ordinal = info[0]
+        return _mixed_fields(prt, info, sources[ordinal], objects[ordinal], catalog, parent, expected)
+
+    _require(tuple(cls(i) for i in (*ancestors, *datums)) ==
+             ('MechanicalPart', 'HybridBody', 'EdgeFillet', 'GSMTool', 'AxisSystem'),
+             'not a supported mixed CATPrtCont solid path')
+    root = fields(root_id, None, dict(roster, MainTool=int, CurrentFeature=int, _ReferencePlanes=tuple))
+    _require(root.get('MainTool') == body_id and root.get('CurrentFeature') == result_id,
+             'mixed CATPrtCont main body or current feature mismatch')
+    members = root.get('_FtrList', ())
+    _require(len(members) == len(set(members)) == 9 and all(i in entities for i in members)
+             and root_id not in members and result_id not in members
+             and members[3] == body_id and members[5] == tool and members[8] == axes
+             and root.get('_ReferencePlanes') == members[:3]
+             and tuple(cls(i) for i in (*members[:3], members[4], members[6])) ==
+             ('GSMPlane', 'GSMPlane', 'GSMPlane', 'MechanicalPartProperties', 'TTRSSet'),
+             'unexpected mixed CATPrtCont root membership')
+    pmi = members[7]
+    pmi_info = entities[pmi]
+    pmi_source = sources[pmi_info[0]]
+    inline = _Reader(prt, pmi_source.at, pmi_info[2])
+    _require(pmi_info[1] is None and inline.byte() == 3)
+    annotation_alias, annotation_class = (inline.selector(feature=True) for _ in range(2))
+    _require(0 <= annotation_alias < len(catalog) and 0 <= annotation_class < len(catalog)
+             and catalog[annotation_class] == 'CATTPSSet' and inline.at == inline.end,
+             'invalid mixed CATPrtCont annotation set')
+    ttrs = fields(members[6], root_id).get('_FtrList', ())
+    _require(owner == members[6] and ttrs and ttrs[-1] == terminal[0]
+             and len(set(ttrs)) == len(ttrs)
+             and all(i in entities for i in ttrs), 'unresolved CATPrtCont TTRS membership')
+    for ident in (*members[:3], members[4]):
+        fields(ident, root_id)
+    axis_members = fields(axes, root_id).get('_FtrList', ())
+    _require(len(axis_members) == len(set(axis_members)) == 12
+             and tuple(cls(i) for i in axis_members) == ('LENGTH',)*3 + ('Real',)*9,
+             'unexpected mixed CATPrtCont axis membership')
+    for ident in axis_members:
+        _require(not fields(ident, axes), 'unexpected mixed CATPrtCont axis member roster')
+
+    # Design-history members are distinct from the *empty saved-scene* BagRep.
+    datum_members = fields(tool, root_id).get('_FtrList', ())
+    _require(len(datum_members) == len(set(datum_members)) == 4
+             and tuple(cls(i) for i in datum_members) == ('GSMPoint', 'GSMExtract', 'GSMExtract', 'GSMAssemble'),
+             'unexpected mixed CATPrtCont geometrical set membership')
+    for ident in datum_members:
+        fields(ident, tool)
+
+    history = fields(body_id, root_id).get('_FtrList', ())
+    _require(len(history) == len(set(history)) == 4 and history[-1] == result_id
+             and tuple(cls(i) for i in history) == ('Solid', 'GSMPoint', 'Pocket', 'EdgeFillet')
+             and not set(history).intersection((*members, *datum_members, root_id)),
+             'unexpected mixed CATPrtCont body history')
+    seed, point, pocket, fillet = history
+    _require(not fields(seed, body_id), 'unexpected mixed CATPrtCont seed membership')
+    fields(point, body_id)
+    pocket_fields = fields(pocket, body_id, dict(roster, ResultIN=int, ResultOUT=int, Profile=int))
+    fillet_fields = fields(fillet, body_id, dict(roster, ResultIN=_FieldOf, ResultOUT=int))
+    _require(pocket_fields.get('ResultIN') == seed
+             and fillet_fields.get('ResultIN') == _FieldOf(pocket, 'ResultOUT'),
+             'broken mixed CATPrtCont solid result chain')
+    for ident, feature in ((pocket, pocket_fields), (fillet, fillet_fields)):
+        output = feature.get('ResultOUT')
+        children = feature.get('_FtrList', ())
+        _require(children and children[0] == output and cls(output) == 'Solid'
+                 and len(set(children)) == len(children) and all(i in entities for i in children),
+                 'missing or ambiguous mixed CATPrtCont feature output')
+        fields(output, ident)
+
+    profile = pocket_fields.get('Profile')
+    _require(profile in pocket_fields['_FtrList'] and cls(profile) == 'Profile')
+    sketches = fields(profile, pocket, {'ProfileList': tuple}).get('ProfileList', ())
+    _require(len(sketches) == 1 and sketches[0] in pocket_fields['_FtrList']
+             and cls(sketches[0]) == 'PRTSketch', 'unresolved mixed CATPrtCont pocket profile')
+    sketch = fields(sketches[0], pocket, dict(roster, AbsoluteAxis=int))
+    support = sketch.get('AbsoluteAxis')
+    _require(sketch.get('_FtrList', ()).count(support) == 1 and cls(support) == 'SketchSupport')
+    _require(fields(support, sketches[0], {'OriginElts': tuple}).get('OriginElts') == (point,),
+             'mixed CATPrtCont point is not the sketch support origin feature')
+
+    annotations = {ordinal for ordinal, start, _ in entities.values() if start is None}
+    visible = {entities[ident][0] for ident in (*ancestors, *datums)}
+    _visibility(visual, catalog, len(rows), visible, annotations=annotations, strict_flags=True)
+
+
+def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
+                     mixed=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
     The caller must already have verified all BagRep vis bytes are 1 and
-    that the allocation slot appears in CATSeeBodyCont.
+    that the allocation slot appears in CATSeeBodyCont. For mixed=True, the
+    caller must also verify the empty *saved-scene* datum group and axis triad.
     """
     _require(isinstance(prt, bytes), 'expected CATPrtCont bytes')
     _require(isinstance(ancestors, list) and len(ancestors) == 3
@@ -273,15 +487,25 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     _require(pos >= 0)
     stream = _Reader(prt, pos)
     rows = []
+    entity_frames = []
     while prt.startswith(b'\x7c\x05', stream.at):
         _require(len(rows) < 16_384, 'CATPrtCont entity limit exceeded')
-        rows.append(_entity(stream.frame(5)))
+        frame = stream.frame(5)
+        if mixed:
+            entity_frames.append(_Reader(prt, frame.at, frame.end))
+        rows.append(_entity(frame))
     _require(stream.byte() == 0xde)
     graph = stream.frame(8)
     visual = stream.frame(0x0b)
     _require(stream.byte() == 0xfe)
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
+    if mixed:
+        _require(sibling is None and isinstance(datums, tuple) and len(datums) == 2
+                 and all(type(i) is int and 0 < i < 1 << 32 for i in datums)
+                 and len(set((*ancestors, *datums))) == 5, 'expected mixed CATPrtCont datums')
+        _check_mixed(prt, rows, entity_frames, graph, visual, catalog, ancestors, datums)
+        return
     entities = _unique_entities(rows)
     _require(all(ident in entities for ident in ancestors), 'unknown CATPrtCont ancestor')
     chain = [entities[ident] for ident in ancestors]

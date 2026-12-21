@@ -196,6 +196,83 @@ class DatumVisibility(unittest.TestCase):
                 check(**bad)
 
 
+def fillet_fixture(*, current=19, prior=17, link='ResultOUT', owner=5, output=20, origin=16,
+                   terminal_owner=8, scalar=b'\xe6', target=19, flags=1):
+    """A Solid -> Pocket -> EdgeFillet history with separate datums."""
+    names = NAMES + ('GSMPlane', 'MechanicalPartProperties', 'TTRSSet', 'CATTPSSet',
+                     'AxisSystem', 'GSMPoint', 'GSMExtract', 'GSMAssemble', 'Pocket',
+                     'EdgeFillet', 'CATMmrTTRS', 'CurrentFeature', '_ReferencePlanes',
+                     'ResultIN', 'ResultOUT', 'Profile', 'PRTSketch', 'SketchSupport',
+                     'ProfileList', 'AbsoluteAxis', 'OriginElts', 'LENGTH', 'Real')
+    entities, objects = [], []
+
+    def key(name):
+        return sel(name, names=names)
+
+    def ref(i):
+        return bytes([0x81+i])
+
+    def members(*ids, role='_FtrList'):
+        return key(role) + ref(len(ids)) + b'\x81' + b''.join(ref(i)+b'\x81' for i in ids)
+
+    def node(name, parent, fields=b''):
+        entities.append(entity(len(entities)+1, name, b'\x03\x82', names=names))
+        head = b'\x14\x01\x82' + ref(parent) if parent else b'\x04\x01\x82'
+        objects.append(frame(9, head + frame(10, fields + b'\xfe')))
+
+    node('MechanicalPart', None, key('MainTool') + ref(5) + key('CurrentFeature') + ref(current)
+         + members(*range(2, 11)) + members(2, 3, 4, role='_ReferencePlanes'))
+    for _ in range(3):
+        node('GSMPlane', 1)
+    node('HybridBody', 1, members(15, 16, 17, 19))
+    node('MechanicalPartProperties', 1)
+    node('GSMTool', 1, members(11, 12, 13, 14))
+    node('TTRSSet', 1, members(36))
+    entities.append(frame(5, b'\x03' + key('CATTPSSet')*2 + b'\xea' + word(9)))
+    objects.append(frame(9, b'\x10'))
+    node('AxisSystem', 1, members(*range(24, 36)))
+    for kind in ('GSMPoint', 'GSMExtract', 'GSMExtract', 'GSMAssemble'):
+        node(kind, 7)
+    node('Solid', 5)
+    node('GSMPoint', 5)
+    node('Pocket', 5, members(18, 21, 22) + key('Profile') + ref(21)
+         + key('ResultIN') + ref(15) + key('ResultOUT') + ref(18))
+    node('Solid', 17)
+    node('EdgeFillet', owner, members(20) + key('ResultIN') + b'\xfd' + ref(prior)
+         + key(link) + key('ResultOUT') + ref(output))
+    node('Solid', 19)
+    node('Profile', 17, members(22, role='ProfileList'))
+    node('PRTSketch', 17, members(23) + key('AbsoluteAxis') + ref(23))
+    node('SketchSupport', 22, members(origin, role='OriginElts'))
+    for kind in ['LENGTH']*3 + ['Real']*9:
+        node(kind, 10)
+    # EA can look like another delimiter inside a finite binary64 field.
+    entities.append(frame(5, b'\x03' + key('CATMmrTTRS')*2 + b'\xea' + word(36)
+                          + scalar + b'\xea' + word(37) + bytes(3)))
+    objects.append(frame(9, b'\x10' + ref(terminal_owner) + ref(1) + key('DisplayField')*2
+                         + b'\x81\x81\0'))
+    groups = [b'\x81'] * len(objects)
+    groups[target-1] = b'\x82' + property_packet(flags)
+    return (b''.join(entities) + b'\xde' + frame(8, b''.join(objects))
+            + frame(11, b''.join(groups)) + b'\xfe' + catalog(names))
+
+
+class FilletVisibility(unittest.TestCase):
+    def test_feature_result_links_and_owner_must_agree(self):
+        def check(**changes):
+            check_visibility(fillet_fixture(**changes), [1, 5, 19], datums=(7, 10), mixed=True)
+
+        check()
+        for bad in (dict(current=17), dict(prior=15), dict(link='ResultIN'), dict(owner=1),
+                    dict(output=18), dict(terminal_owner=9), dict(origin=11),
+                    dict(scalar=b'\x81'), dict(flags=2)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check(**bad)
+        for ident in (1, 5, 7, 10, 19):
+            with self.subTest(hidden=ident), self.assertRaises(ValueError):
+                check(target=ident, flags=9)
+
+
 class SplitVisibility(unittest.TestCase):
     def test_selected_split_ignores_sibling_vpedge(self):
         self.assertIsNone(check_visibility(split_fixture(), PATH, sibling=28))

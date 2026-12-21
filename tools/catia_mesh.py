@@ -165,6 +165,7 @@ def representation(data):
         return h + 42, le(main, h + 28)
 
     sibling = datums = None
+    mixed = False
     if count == 1:
         # A root with a fixed appearance extension, one body, an empty
         # sibling group and the current Split. Do not infer extra shapes.
@@ -199,12 +200,17 @@ def representation(data):
     if count == 1:
         require(main[end:] == unit and rep[5] < 255)
     elif count == 2:
-        # An empty nested group and a single auxiliary axis allocation.
+        # Either an empty tool or one empty child, then the datum triad.
         empty = FRAME[:-1] + b"\0"
-        pos, parent = group(end, b"\0\x62\0\0\x04", 1, empty)
-        require(main.startswith(b"\0\x62\0\0\x04" + empty, pos)
-                and main[pos+33:pos+47] == bytes(4) + b"\xff\xff\0\0\0\xff" + bytes(4))
-        pos, axes = group(pos+47, b"\0\x62\0\0\x04", 1)
+        mixed = main.startswith(b"\0\x62\0\x20\x04", end)
+        if mixed:
+            pos, parent = group(end, b"\0\x62\0\x20\x04", 0, empty)
+        else:
+            pos, parent = group(end, b"\0\x62\0\0\x04", 1, empty)
+            require(main.startswith(b"\0\x62\0\0\x04" + empty, pos)
+                    and main[pos+33:pos+47] == bytes(4) + b"\xff\xff\0\0\0\xff" + bytes(4))
+            pos += 47
+        pos, axes = group(pos, b"\0\x62\0\0\x04", 1)
         require(rep[5] == 255 and main[-4:] == struct.pack("<f", 1.)
                 and 0 not in (parent, axes) and len({root, body, feature, parent, axes}) == 5)
         axis_system(main[pos:-4], slots[1])
@@ -214,16 +220,18 @@ def representation(data):
         require(rep[5] == 255 and end + 51 == len(main)
                 and main.startswith(b"\0\x62\0\0\x14\x04\xff\xff\xff\xff\xff", end)
                 and main[end+37:] == b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
-    check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature], sibling=sibling, datums=datums)
-    return rep, surf, count == 2
+    check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature],
+                     sibling=sibling, datums=datums, mixed=mixed)
+    return rep, surf, count == 2, mixed
 
 
-def positions(rep):
+def positions(rep, mixed=False):
     require(rep.startswith(b"\xff\xff\x02\0\x01"))
     if rep[5] == 255:
         n = le(rep, 6)
-        require(rep[10] == 255 and rep[15:19] == bytes(4)
-                and 4 <= n <= 65535 and le(rep, 11) == n)
+        normals = le(rep, 11)
+        require(rep[10] == 255 and rep[15:19] == bytes(4) and 4 <= n <= 65535
+                and (0 < normals < n if mixed else normals == n))
         controls = 19
     else:
         n = rep[5]
@@ -246,6 +254,40 @@ def positions(rep):
         previous = point
     require(p == stop)
     return points, stop
+
+
+def packed_normals(rep, start):
+    """The second count covers the prefix of handles used on curved faces."""
+    count = le(rep, 11)
+    words = le(rep, start+1)
+    require(rep[start] == 255 and 0 < words <= 2*count and words % 2 == 0)
+    pos = start + 5
+    flags = pos + 2*words
+    end = flags + (count+1)//2
+    require(rep.startswith(b"\0\x04\x02\x0a", end+4)
+            and (count % 2 == 0 or rep[end-1] < 16))
+    detail, = struct.unpack_from("<f", rep, end)
+    require(0 < detail <= 1)
+    result = []
+    for i in range(count):
+        # Low nibble first. 0..5 omit the signed dominant component;
+        # 6..11 encode a signed coordinate axis without any words.
+        tag = (rep[flags+i//2] >> (4*(i % 2))) & 15
+        require(tag < 12)
+        if tag < 6:
+            require(pos+4 <= flags)
+            a, b = struct.unpack_from("<hh", rep, pos)
+            pos += 4
+            x, y = a/32767, b/32767
+        else:
+            x = y = 0.
+        z = math.sqrt(1-x*x-y*y)
+        require(z + 1e-4 >= max(abs(x), abs(y)))
+        vector = [x, y]
+        vector.insert(tag % 6 // 2, -z if tag & 1 else z)
+        result.append(tuple(vector))
+    require(pos == flags)
+    return result
 
 
 def packet(rep, pos, wide, width=2):
@@ -321,6 +363,13 @@ def trim_faces(rep, start, width):
     return one(candidates), rows[-1] + 8
 
 
+def coordinate_roundoff(center):
+    # One binary32 spacing covers independent rounding of a point and
+    # its center. Never use a large world offset to excuse a poor fit.
+    magnitude = max(map(abs, center))
+    return min(2e-6, math.ldexp(1., math.frexp(magnitude)[1] - 24)) if magnitude else 0.
+
+
 def check_face(surf, pos, cells, frame, points, compact, axes=False):
     """Match the saved display against the parallel analytic face roster."""
     length, zero, marker, kind = struct.unpack_from("4B", surf, pos+4)
@@ -347,6 +396,8 @@ def check_face(surf, pos, cells, frame, points, compact, axes=False):
     elif kind is not None:
         origin_x, origin_y, origin_z, x, y, value = struct.unpack_from(">6f", surf, pos+8)
         require(x*x + y*y <= 1.0001 and math.isfinite(value) and value != 0)
+        if axes and kind == 0x33:
+            tolerance = max(tolerance, coordinate_roundoff((origin_x, origin_y, origin_z)))
         axis = (x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value))
         if kind == 0x38:
             # Only ring tori have an unambiguous radial direction everywhere.
@@ -367,7 +418,7 @@ def check_face(surf, pos, cells, frame, points, compact, axes=False):
     return bounds + 41
 
 
-def edge_support(surf, pos, line, boundaries, circles):
+def edge_support(surf, pos, line, boundaries, circles, axes):
     """Each native edge lists the two faces sharing its display segments."""
     require(surf[pos] == 0x60 and le(surf, pos + 1) != 0)
     kind = struct.unpack_from("<H", surf, pos+5)[0]
@@ -378,6 +429,8 @@ def edge_support(surf, pos, line, boundaries, circles):
         if kind == 18:
             circle = struct.unpack_from(">4f", surf, pos)
             tolerance = max(1e-6, circle[3]*1e-6)
+            if axes:
+                tolerance = max(tolerance, coordinate_roundoff(circle[:3]))
             require(math.isfinite(circle[3]) and circle[3] > 0 and all(
                 abs(math.dist(p, circle[:3]) - circle[3]) <= tolerance for p in line))
             for a, b in zip(line, line[1:]):
@@ -390,7 +443,7 @@ def edge_support(surf, pos, line, boundaries, circles):
     return pos + 2
 
 
-def check_edges(rep, pos, points, boundaries, surf, support, width):
+def check_edges(rep, pos, points, boundaries, surf, support, width, axes):
     """Match both directed uses of every polyline and its original endpoints."""
     endpoints = set()
     circles = {}
@@ -411,7 +464,7 @@ def check_edges(rep, pos, points, boundaries, surf, support, width):
             tag = le(surf, support+1)
             require(tag not in tags)
             tags.add(tag)
-            support = edge_support(surf, support, line, boundaries, circles)
+            support = edge_support(surf, support, line, boundaries, circles, axes)
         require(rep.startswith(DELIMITER, pos))
         pos += len(DELIMITER)
     require(not boundaries and rep.startswith(b"\x01\x06", pos)
@@ -582,8 +635,11 @@ def refine(triangles, surfaces, circles):
     return [(a, b, c, face) for (a, b), (c, face) in pairs.items() if a < b and a < c]
 
 
-def mesh(rep, surf, axes=False):
-    points, start = positions(rep)
+def mesh(rep, surf, axes=False, mixed=False):
+    require(not mixed or axes)
+    points, start = positions(rep, mixed)
+    normals = packed_normals(rep, start) if axes else []
+    curved = set()
     compact = rep[5] != 255
     width = 1 if compact else 2
     if compact:
@@ -602,6 +658,11 @@ def mesh(rep, surf, axes=False):
         previous = le(surf, support)
         next_face = check_face(surf, support, cells, frame, points, compact, axes)
         surfaces.append(None if compact or surf[support+7] == 0x32 else Revolution(surf, support))
+        if axes and surfaces[-1]:
+            for i in {i for ids in cells for i in ids}:
+                normal = surfaces[-1].normal(points[i])
+                require(i < len(normals) and normal and math.dist(normal, normals[i]) < 1e-4)
+                curved.add(i)
         support = next_face
         local = set()
         for ids in cells:
@@ -622,8 +683,8 @@ def mesh(rep, surf, axes=False):
                 local.add(edge)
             triangles.append((a, b, c, face))
         boundaries.update({(x, y): face for x, y in local if (y, x) not in local})
-    require(len(used) == len(points))
-    circles = check_edges(rep, pos, points, boundaries, surf, support, width)
+    require(len(used) == len(points) and len(curved) == len(normals))
+    circles = check_edges(rep, pos, points, boundaries, surf, support, width, axes)
     # No missing, detached or multiply-covered surfaces.
     reached = set()
     pending = [0]
