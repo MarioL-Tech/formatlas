@@ -48,6 +48,15 @@ Keep measurement pins temporary and tab-local by default.
   identity placements. Verify nontrivial parent and world placements,
   suppression, flexible and virtual components separately. Never follow
   stored paths automatically.
+- **CAD-12 — version-10000 virtual parts remain Structure-only:** in
+  [CodeStack](https://github.com/xarial/codestack/tree/0cde3849a184cdbbface61238ef431a6ebb9d530)
+  the rotated and translated assemblies each embed one visible six-face
+  solid (45,012.178 mm³). Both outer displays have six face tables,
+  but neither embedded part has its own display list. Their update stamp
+  is 102 versus model stamp 110. The rotated part still names the other
+  assembly in its embedded configuration and filename. The sketch example
+  has neither a measured solid nor any face tables. Do not equate matching
+  box dimensions with verified virtual-part identity or cache selection.
 
 An isolated Open Cascade XCAF probe resolved a two-level STEP assembly
 with four occurrences of one block. The ordinary mesh reader reproduced
