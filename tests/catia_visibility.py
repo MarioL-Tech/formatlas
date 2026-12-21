@@ -6,7 +6,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.catia_visibility import check_visibility
+from tools.catia_visibility import _PLACED_HEADER, check_visibility
 
 
 NAMES = ('CATCatalogManager', 'catalogManager', 'catalogLinks', '',
@@ -196,14 +196,7 @@ class DatumVisibility(unittest.TestCase):
                 check(**bad)
 
 
-def fillet_fixture(*, current=19, prior=17, link='ResultOUT', owner=5, output=20, origin=16,
-                   terminal_owner=8, scalar=b'\xe6', target=19, flags=1):
-    """A Solid -> Pocket -> EdgeFillet history with separate datums."""
-    names = NAMES + ('GSMPlane', 'MechanicalPartProperties', 'TTRSSet', 'CATTPSSet',
-                     'AxisSystem', 'GSMPoint', 'GSMExtract', 'GSMAssemble', 'Pocket',
-                     'EdgeFillet', 'CATMmrTTRS', 'CurrentFeature', '_ReferencePlanes',
-                     'ResultIN', 'ResultOUT', 'Profile', 'PRTSketch', 'SketchSupport',
-                     'ProfileList', 'AbsoluteAxis', 'OriginElts', 'LENGTH', 'Real')
+def history_builder(names):
     entities, objects = [], []
 
     def key(name):
@@ -219,6 +212,19 @@ def fillet_fixture(*, current=19, prior=17, link='ResultOUT', owner=5, output=20
         entities.append(entity(len(entities)+1, name, b'\x03\x82', names=names))
         head = b'\x14\x01\x82' + ref(parent) if parent else b'\x04\x01\x82'
         objects.append(frame(9, head + frame(10, fields + b'\xfe')))
+
+    return entities, objects, key, ref, members, node
+
+
+def fillet_fixture(*, current=19, prior=17, link='ResultOUT', owner=5, output=20, origin=16,
+                   terminal_owner=8, scalar=b'\xe6', target=19, flags=1):
+    """A Solid -> Pocket -> EdgeFillet history with separate datums."""
+    names = NAMES + ('GSMPlane', 'MechanicalPartProperties', 'TTRSSet', 'CATTPSSet',
+                     'AxisSystem', 'GSMPoint', 'GSMExtract', 'GSMAssemble', 'Pocket',
+                     'EdgeFillet', 'CATMmrTTRS', 'CurrentFeature', '_ReferencePlanes',
+                     'ResultIN', 'ResultOUT', 'Profile', 'PRTSketch', 'SketchSupport',
+                     'ProfileList', 'AbsoluteAxis', 'OriginElts', 'LENGTH', 'Real')
+    entities, objects, key, ref, members, node = history_builder(names)
 
     node('MechanicalPart', None, key('MainTool') + ref(5) + key('CurrentFeature') + ref(current)
          + members(*range(2, 11)) + members(2, 3, 4, role='_ReferencePlanes'))
@@ -271,6 +277,87 @@ class FilletVisibility(unittest.TestCase):
         for ident in (1, 5, 7, 10, 19):
             with self.subTest(hidden=ident), self.assertRaises(ValueError):
                 check(target=ident, flags=9)
+
+
+def placed_fixture(*, current=22, prior=12, output=15, owner=14, origin=20,
+                   target=14, packet=None, later='GSMPoint', coord=26, offset=0):
+    """Pad and fillet followed by four construction points and three triads."""
+    names = NAMES + ('GSMPlane', 'MechanicalPartProperties', 'TTRSSet', 'CATTPSSet',
+                     'DefaultValuesBag', 'AxisSystem', 'GSMPoint', 'GSMPointCenter',
+                     'EdgeFillet', 'CstEdgeRibbon', 'CurrentFeature', '_ReferencePlanes',
+                     '_PartProperties', '_DefaultValuesObject', 'ResultIN', 'ResultOUT',
+                     'ConicRatio', 'RibbonList', 'TypeObject', '_Coord', '_Origin',
+                     'LENGTH', 'Real', 'CATTPSToleranceWithDRF', 'NUM.DINC', 'TPSTolNumDisplay',
+                     'CATTPSCapture', 'TPSManageHideShowBody')
+    entities, objects, key, ref, members, node = history_builder(names)
+
+    def annotation(name):
+        entities.append(frame(5, b'\x03' + key(name)*2 + b'\xea' + word(len(entities)+1)))
+        objects.append(frame(9, b'\x10'))
+
+    node('MechanicalPart', None, key('MainTool') + ref(5) + key('CurrentFeature') + ref(current)
+         + key('_PartProperties') + ref(6) + key('_DefaultValuesObject') + ref(23)
+         + members(*range(2, 12)) + members(2, 3, 4, role='_ReferencePlanes'))
+    for _ in range(3):
+        node('GSMPlane', 1)
+    node('HybridBody', 1, members(12, 14, 19, 20, 21, 22))
+    node('MechanicalPartProperties', 1, key('ResultIN') + ref(5))
+    node('TTRSSet', 1)
+    for i, point in enumerate((origin, 21, 22)):
+        values = range(28+i*12, 40+i*12)
+        node('AxisSystem', 1, members(*values) + members(*values, role='_Coord')
+             + key('_Origin') + ref(point))
+    annotation('CATTPSSet')
+    node('Pad', 5, members(13) + key('ResultOUT') + ref(13))
+    node('Solid', 12)
+    node('EdgeFillet', 5, members(15, 16, 17) + key('ResultIN') + b'\xfd' + ref(prior)
+         + key('ResultOUT')*2 + ref(output) + key('ConicRatio') + ref(16)
+         + members(17, role='RibbonList'))
+    node('Solid', owner)
+    node('Real', 14)
+    node('CstEdgeRibbon', 14)
+    annotation('CATTPSToleranceWithDRF')
+    for i in range(4):
+        node(later if i == 3 else 'GSMPoint', 5, key('TypeObject') + ref(coord if i == 2 else 24+i))
+    node('DefaultValuesBag', None)
+    for i in range(4):
+        node('GSMPointCenter', 19+i)
+    for axis in (8, 9, 10):
+        for kind in ['LENGTH']*3 + ['Real']*9:
+            node(kind, axis)
+    annotation('CATTPSCapture')
+    groups = [b'\x81']*len(objects)
+    groups[17] = (b'\x82' + key('NUM.DINC') + b'\x8d\x84\x8f' + key('TPSTolNumDisplay')
+                  + b'\x83\x82\x87\xe6' + bytes(8))
+    groups[-1] = (b'\x83' + key('TPSManageHideShowBody') + b'\x83\x81'
+                  + b'\x32' + word(len(names)) + b'\x83\x81')
+    groups[target-1] = packet or (b'\x82' + property_packet(1))
+    body = (frame(12, b'') + b'\xe3\x1a' + frame(4, b''.join(entities) + b'\xde')
+            + frame(8, b''.join(objects)) + frame(11, b''.join(groups)) + b'\xfe')
+    return _PLACED_HEADER + word(len(_PLACED_HEADER)+4+len(body)+offset) + body + catalog(names)
+
+
+class PlacedVisibility(unittest.TestCase):
+    def check(self, **kw):
+        check_visibility(placed_fixture(**kw), [1, 5, 14], datums=(8, 9, 10), mixed=True)
+
+    def test_feature_chain_is_separate_from_last_datum(self):
+        self.check()
+        for change in (dict(current=14), dict(prior=13), dict(output=16), dict(owner=12),
+                       dict(origin=19), dict(later='Pad'), dict(coord=25), dict(offset=1)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.check(**change)
+
+    def test_result_and_datum_visibility_is_scoped(self):
+        hidden = b'\x82' + property_packet(9)
+        self.check(target=12, packet=hidden)
+        for target in (1, 5, 14, 15, 8, 9, 10):
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, 'hidden'):
+                self.check(target=target, packet=hidden)
+        for packet in (b'\x82' + property_packet(2), b'\x83' + property_packet(1)*2,
+                       b'\x82' + sel('DisplayField') + b'\x81'):
+            with self.assertRaises(ValueError):
+                self.check(packet=packet)
 
 
 class SplitVisibility(unittest.TestCase):

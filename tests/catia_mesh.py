@@ -172,6 +172,50 @@ class SavedDisplay(unittest.TestCase):
     def test_center_roundoff_is_bounded(self):
         self.assertEqual(reader.coordinate_roundoff((0., -22., 3.)), 2**-19)
         self.assertEqual(reader.coordinate_roundoff((1.e6, 0., 0.)), 2e-6)
+        self.assertEqual(reader.coordinate_roundoff((400., 0., 0.), 3), 2**-15)
+        self.assertEqual(reader.coordinate_roundoff((1.e6, 0., 0.), 3), 2**-15)
+
+    def test_offset_circle_needs_placed_datum_layout(self):
+        # A radius of 1.1 at x=400 rounds the rim by about 0.000006 mm.
+        x, = struct.unpack("<f", pack("<f", 401.1))
+        line = [(x, 0., 0.), (400., 1.1, 0.), (400., 0., 1.1)]
+        edges = {(a, b): i for i, points in enumerate((line, line[::-1]))
+                 for a, b in zip(points, points[1:])}
+        data = pack("<BIH", 0x60, 12, 18) + b"\x33\x37" + pack(">4f", 400, 0, 0, 1.1) + b"\0\1"
+        self.assertEqual(reader.edge_support(data, 0, line, edges.copy(), {}, 3), len(data))
+        with self.assertRaises(ValueError):
+            reader.edge_support(data, 0, line, edges.copy(), {}, 1)
+        line[0] = (401.1001, 0., 0.)
+        with self.assertRaises(ValueError):
+            reader.edge_support(data, 0, line, edges.copy(), {}, 3)
+
+    def test_extended_trim_count_must_close_both_edge_tables(self):
+        points = [(float(i), float(i*i), 0.) for i in range(24)]
+        rows = list(combinations(range(24), 2))
+        incidence = {(a, b): 0 for a, b in combinations(points, 2)}
+        incidence.update({(b, a): 1 for a, b in list(incidence)})
+        rep = b"\1\1\xff" + pack("<I", 255)
+        surf = b""
+        for i, (a, b) in enumerate(rows):
+            if i == 255:
+                rep += reader.DELIMITER + bytes((1, 2, len(rows)-i))
+            rep += b"\2\2" + pack(">2H", a, b)
+            surf += pack("<BIH", 0x60, i+1, 2) + b"\x33\x36\0\1"
+        rep += reader.DELIMITER + bytes((1, 6, len(points)))
+        for i, p in enumerate(points):
+            rep += b"\5\x08\1" + pack("<3f", *p)
+            surf += pack("<BIH", 0x54, i+1, 0)
+        rep += reader.DELIMITER + b"\0"
+
+        def verify(data, axes):
+            return reader.check_edges(data, 0, points, incidence.copy(), surf, 0, 2, axes)
+
+        self.assertEqual(verify(rep, 3), {})
+        with self.assertRaises(ValueError):
+            verify(rep, 1)
+        for count in (0, 254, 256, 1025):
+            with self.assertRaises(ValueError):
+                verify(rep[:3] + pack("<I", count) + rep[7:], 3)
 
     def test_torus_halves_share_refined_trims_and_keep_source_points(self):
         data = bytes(7) + b"\x38" + pack(">7f", 0, 0, 0, 0, 0, 4, 1) + bytes(40) + b"\1"
@@ -261,6 +305,23 @@ class SavedDisplay(unittest.TestCase):
             altered[at] ^= 1
             with self.subTest(at=at), self.assertRaises(ValueError):
                 reader.axis_system(altered, 20)
+
+        # Rotate the labelled directions 90 degrees about Z and move the
+        # planes with them. A placed reference must not transform the solid.
+        rotated = bytearray(triad.replace(b"\0\x14\x04" + b"\xff"*5, b"\0\x14\x0c" + b"\xff"*5))
+        rotated[26:38] = origin
+        basis = [xyz[1], (-1., 0., 0.), xyz[2]]
+        for i, vector in enumerate(basis):
+            struct.pack_into("<3f", rotated, 76+44*i+19, *vector)
+            struct.pack_into("<6f", rotated, 208+56*i+19, *vector, *basis[(i+1) % 3])
+        reader.axis_system(rotated, 20, placed=True)
+        with self.assertRaises(ValueError):
+            reader.axis_system(rotated, 20)
+        for at in (26, 70, 120+19+3, 208+19+6):
+            altered = rotated.copy()
+            altered[at] ^= 128
+            with self.subTest(at=at), self.assertRaises(ValueError):
+                reader.axis_system(altered, 20, placed=True)
 
     def test_fragmented_stream_and_internal_length_lookalike(self):
         name = "abc8" + "x"*27
