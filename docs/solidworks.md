@@ -16,10 +16,15 @@ state. Selecting a row cannot highlight anything in it. Formatlas never
 opens referenced files or solves mates. Neither the structure nor the
 optional mesh needs a converter.
 
-This reader supports selected version-4 block containers, not older
-compound files. It checks the directory against local member headers
-and verifies the sizes and CRCs of the members it reads. The file limit
-is 128 MiB, with up to 4,096 directory entries, 4 MiB of component XML
+The reader checks the directory of version-4 block containers against
+local member headers and verifies the sizes and CRCs of the members it
+reads. The file limit is 128 MiB. Older CFB version 3 assemblies up to
+16 MiB can open in **Structure only**, with a static picture if present.
+The compound reader uses strict directory parsing and requires a single
+ZLB-wrapped component inventory with exact compressed and expanded sizes.
+It does not load the legacy 3D display cache.
+
+Both routes allow up to 4,096 directory entries, 4 MiB of component XML
 (4,096 nodes, no DTD) and 8 MiB of PNG data (up to 2,048 × 2,048).
 The tree requires one active configuration, unambiguous IDs, consistent
 configuration references, explicit flags and no cycles. Expansion stops at 4,096

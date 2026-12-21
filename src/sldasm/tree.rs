@@ -197,9 +197,33 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
         let assembly = files.get(&file).ok_or(INVALID)?.assembly;
         let configuration = label(attr(node, "swConfigurationName")?)?;
         let mut occurrences = Vec::new();
-        for occurrence in elements(node, &["swReference"])? {
+        for occurrence in elements(node, &["swReference", "swPropertyList"])? {
             if !assembly {
                 return Err(INVALID.into());
+            }
+            // Version 5000 may end an assembly model with saved color
+            // overrides. They have object IDs, but are not occurrences.
+            if occurrence.has_tag_name("swPropertyList") {
+                if root.attribute("swVersion") != Some("5000")
+                    || occurrence.next_sibling_element().is_some()
+                    || occurrences.is_empty()
+                    || occurrence.attributes().len() != 1
+                    || occurrence.first_element_child().is_none()
+                {
+                    return Err(INVALID.into());
+                }
+                id_attr(occurrence, "id")?;
+                for property in elements(occurrence, &["swProperty"])? {
+                    leaf(property)?;
+                    id_attr(property, "id")?;
+                    if property.attributes().len() != 3
+                        || attr(property, "swReference")?.is_empty()
+                        || attr(property, "swColor")?.is_empty()
+                    {
+                        return Err(INVALID.into());
+                    }
+                }
+                continue;
             }
             leaf(occurrence)?;
             id_attr(occurrence, "id")?;
@@ -484,6 +508,32 @@ mod tests {
             <swModelList>{models}</swModelList><swConfigurationList>{configs}</swConfigurationList>
             <swExtFeatureList/></swSolidWorks>"#
         )
+    }
+
+    #[test]
+    fn trailing_color_properties_are_not_assembly_occurrences() {
+        let props = r#"<swPropertyList id="30"><swProperty id="31" swReference="Sub-2@Top"
+            swColor="16777215 0 12632256 1 1 0.7 0.1 0.75 0"/></swPropertyList>"#;
+        let text = document(
+            &MODELS.replacen("</swModel>", &format!("{props}</swModel>"), 1),
+            CONFIGS,
+        )
+        .replace("<swSolidWorks ", r#"<swSolidWorks swVersion="5000" "#);
+        let tree = parse(text.as_bytes()).unwrap();
+        assert_eq!(tree.rows.len(), 5);
+        assert!(tree.graphics.is_none() && tree.split.is_none() && tree.inline.is_none());
+        for bad in [
+            text.replace("5000", "9000"),
+            text.replace("swColor", "swHidden"),
+            text.replace("swProperty ", "swReference "),
+            text.replace("31\"", "21\""),
+            text.replace(
+                "/></swPropertyList>",
+                "><child/></swProperty></swPropertyList>",
+            ),
+        ] {
+            assert!(parse(bad.as_bytes()).is_err());
+        }
     }
 
     #[test]
