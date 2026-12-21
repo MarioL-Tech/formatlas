@@ -12,7 +12,11 @@ one active kernel carrier and one solid, no assembly placements or external
 references, and at most one model state. Unsupported diagnostics and
 topology mismatches block display. An Inventor cone tip may be encoded
 in STEP as a vertex loop rather than a loop with one degenerate edge.
-Open Cascade checks the imported shape and the expected face count.
+Open Cascade checks validity, face count, volume (within 0.001%) and
+tight bounds (within 0.001 mm) against the decoded body. The body must
+be visible, consistently oriented and have one closed outer shell.
+Selected sheet-metal parts show the saved form only. The reader does
+not reconstruct bends, calculate allowances or generate a flat pattern.
 
 ## Verification
 
@@ -23,4 +27,13 @@ Their volumes agreed within the decoder's reported uncertainty.
 The [separately published STEP design](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/corpus/nist-pmi/README.md#solid-geometry-twins)
 has a different origin, face partition and volume. It is not an exact
 reference for this part. A second local part also produced one valid
-solid. These checks do not establish fidelity for other versions or files.
+solid.
+
+Of the 11 Inventor 2021 parts in the NIST FTC/CTC collection, three
+passed: CTC-01, CTC-03 and FTC-09. The latter two contain sheet-metal
+history or annotations that do not need to be rebuilt to show the solid.
+FreeCAD read the converted solids with 131 and 91 faces respectively,
+matching the decoded tight bounds and volumes within 0.001 mm and
+0.001 mm³. In contrast, one rejected conversion differed by more than
+10 mm on a bound despite matching face counts. These checks do not
+establish fidelity for other versions or files.

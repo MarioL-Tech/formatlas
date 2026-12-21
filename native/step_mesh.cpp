@@ -295,12 +295,11 @@ void check_volume(const TopoDS_Shape& shape, double expected) {
 // Match the converter's saved body order before exposing independent leaves.
 // Reject reordered records rather than guessing which body goes where.
 void check_bodies(const TopoDS_Shape& shape, const char* records, std::vector<Component>& components) {
-    if (shape.ShapeType() != TopAbs_COMPOUND) throw std::runtime_error("Expected multiple solids.");
     std::istringstream input(records);
     input.imbue(std::locale::classic());
     components.push_back({0, "Solid bodies", {}});
-    for (TopoDS_Iterator it(shape); it.More(); it.Next()) {
-        const auto& solid = it.Value();
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        const auto& solid = it.Current();
         int faces = 0;
         for (TopExp_Explorer face(solid, TopAbs_FACE); face.More(); face.Next()) ++faces;
         int expected_faces;
@@ -324,6 +323,7 @@ void check_bodies(const TopoDS_Shape& shape, const char* records, std::vector<Co
         components.push_back({1, "Body " + std::to_string(components.size()), solid});
     }
     if (!(input >> std::ws).eof()) throw std::runtime_error("Unexpected extra body data.");
+    if (components.size() == 2) components.clear(); // No selector for a single solid.
 }
 
 // The viewer and measurement rays must share this frame, before any meshing.

@@ -16,7 +16,7 @@ The prototype changes tools with the active file:
 | Supported formats | What you can do | Access |
 | --- | --- | --- |
 | Fusion (`.f3d`, experimental) | [Preview single- or multi-body parts](docs/fusion.md) converted locally. Hidden bodies may appear. No measurements, assemblies, history or `.f3z`. Export STEP from Fusion if a file is refused. | Read-only |
-| Inventor (`.ipt`, experimental) | [View a single converted solid](docs/inventor.md) from selected files. No assemblies, drawings, model-state switching, annotations, history or measurements. | Read-only |
+| Inventor (`.ipt`, experimental) | [View a single saved solid](docs/inventor.md), including selected formed sheet-metal parts. No assemblies, drawings, flat pattern generation, model-state switching, annotations, history or measurements. | Read-only |
 | Alibre (`.AD_PRT`, experimental) | [Preview one saved solid](docs/alibre.md) from selected Alibre Design parts. No assemblies, sheet metal, history or measurements. | Read-only |
 | SOLIDWORKS (`.sldprt`, experimental) | [Preview saved solids](docs/solidworks.md) from selected single-configuration parts. Select, hide and isolate individual bodies. No assemblies, drawings, history, PMI or measurements. | Read-only |
 | SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |

@@ -126,6 +126,14 @@ STEP reader and matches local placements against the original transfer.
 
 ## In review
 
+- **CAD-12 — Inventor and native format checks:** the
+  [NIST FTC/CTC archive](https://www.nist.gov/document/nist-ftc-ctc-pmi-cad-models)
+  yielded 69 native part tests. Three of 11 Inventor files passed the
+  preview checks, including CTC-03 and FTC-09 after separating saved
+  sheet-metal geometry from feature history. All 11 older SOLIDWORKS
+  parts remain unsupported. Strict conversion refused all 14 CATPart
+  and 22 Creo files. All 11 NX parts converted but reported unresolved
+  delta selection, so their saved model state is uncertain.
 - **CAD-12 — SOLIDWORKS multi-body parts:** two previously refused parts
   passed individual solid, volume and placement checks, bringing the
   public sample result to 21/23. Both include a 3,200 mm³ solid; the

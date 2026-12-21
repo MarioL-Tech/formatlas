@@ -66,6 +66,21 @@ INVENTOR_DECODE = {
     ("inventor", "parameter.scope-unresolved", "warning"),
     ("inventor", "sketch.curve-native", "warning"),
     ("inventor", "pmi.leader-native", "warning"),
+    # These affect annotations and feature reconstruction, not the
+    # already formed solid. Never infer bends or generate a flat pattern.
+    ("inventor", "sketch.text-member-native", "warning"),
+    ("inventor", "pmi.frame-native", "warning"),
+    ("inventor", "pmi.target-unresolved", "warning"),
+    ("inventor", "pmi.hole-parameters-assumed", "warning"),
+    ("inventor", "feature.mirror-instance-map-native", "warning"),
+    ("inventor", "feature.operation-graph-open", "warning"),
+    ("inventor", "feature.sheet-metal-attachment-controls-retained", "warning"),
+    ("inventor", "feature.sheet-metal-attachment-unresolved", "warning"),
+    ("inventor", "feature.sheet-metal-bend-controls-retained", "warning"),
+    ("inventor", "feature.sheet-metal-bend-line-unresolved", "warning"),
+    ("inventor", "feature.sheet-metal-corner-controls-retained", "warning"),
+    ("inventor", "feature.sheet-metal-relief-native", "warning"),
+    ("inventor", "feature.sheet-metal-style-forms-native", "warning"),
 }
 INVENTOR_EXPORT = EXPORT | {
     ("step", "pmi.annotation-not-written", "warning"),
@@ -401,16 +416,16 @@ def preview(extension):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
-    if extension in ("sldprt", "ad_prt"):
+    volume_formats = {"sldprt": "sldprt", "ad_prt": "alibre", "ipt": "inventor"}
+    if extension in volume_formats:
         with report.open("wb") as stream:
             subprocess.run(["/cadmpeg", "measure", "--json", f"/input.{extension}"], check=True,
                            timeout=60, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.DEVNULL)
         if report.stat().st_size > 8 * MIB:
             sys.exit(UNSUPPORTED)
-        source_format = "alibre" if extension == "ad_prt" else "sldprt"
         measured = json.loads(report.read_bytes())
-        args.append(str(saved_volume(measured, result, source_format)))
-        if model["bodies"] > 1:
+        args.append(str(saved_volume(measured, result, volume_formats[extension])))
+        if model["bodies"] > 1 or extension == "ipt":
             args.append(body_checks(measured["measure"]["bodies"]))
     subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL)
 

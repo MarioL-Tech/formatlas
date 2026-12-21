@@ -222,6 +222,20 @@ class ConversionTests(unittest.TestCase):
             kernel_unknown_records=0, kernel_unknown_surface_faces=0,
         )
 
+    def test_inventor_saved_sheet_metal_is_not_a_feature_rebuild(self):
+        self.inventor()
+        self.source["losses"].extend([
+            loss("inventor", "feature.sheet-metal-attachment-unresolved"),
+            loss("inventor", "feature.sheet-metal-relief-native"),
+            loss("inventor", "pmi.frame-native"),
+        ])
+        self.assertTrue(supported(self.report, "ipt"))
+        self.source["losses"].append(loss("inventor", "feature.result-body-assumed"))
+        self.assertFalse(supported(self.report, "ipt"))
+        self.source["losses"].pop()
+        self.report["export"]["losses"].append(loss("step", "geometry.analytic-surface-normalized"))
+        self.assertFalse(supported(self.report, "ipt"))
+
     def test_inventor_is_not_fusion_or_an_assembly(self):
         self.inventor()
         self.assertTrue(supported(self.report, "ipt"))
