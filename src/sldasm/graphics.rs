@@ -16,6 +16,7 @@ const MAX_VERTICES: usize = 1_500_000;
 const MAX_INDICES: usize = 3_000_000;
 const MAX_PARTS: usize = 1024;
 
+pub(super) mod inline;
 pub(crate) mod part;
 pub(super) mod split;
 #[cfg(test)]
@@ -214,8 +215,18 @@ fn placement(
     input: &mut &[u8],
     rotation: DMat3,
     translation: DVec3,
-    [low, high]: [DVec3; 2],
+    bounds: [DVec3; 2],
 ) -> Option<()> {
+    let radius = placement_record(input, rotation, translation, bounds)?;
+    ((radius - (bounds[1] - bounds[0]).length() * 0.5).abs() <= 1e-9).then_some(())
+}
+
+fn placement_record(
+    input: &mut &[u8],
+    rotation: DMat3,
+    translation: DVec3,
+    [low, high]: [DVec3; 2],
+) -> Option<f64> {
     let axes = match input.split_off_first()? {
         0 => DMat3::IDENTITY,
         1 => DMat3::from_cols(vector(input)?, vector(input)?, vector(input)?),
@@ -232,13 +243,7 @@ fn placement(
         return None;
     }
     let radius = f64::from_le_bytes(take(input, 8)?.try_into().ok()?);
-    if !radius.is_finite()
-        || (radius - (high - low).length() * 0.5).abs() > 1e-9
-        || word(input)? != 0
-    {
-        return None;
-    }
-    Some(())
+    (radius.is_finite() && word(input)? == 0).then_some(radius)
 }
 
 // Skip descriptive strings by their framing, never by searching for the
@@ -503,15 +508,6 @@ pub(super) fn decode(bytes: &[u8], tree: &Tree) -> Option<(Geometry, DisplayStat
     offsets.push(root.len());
     let mut prototypes = HashMap::new();
     let mut aliases = HashMap::new();
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    let mut components = vec![Component {
-        depth: 0,
-        name: layout.name.clone(),
-        indices: 0..0,
-    }];
-    let mut min = DVec3::splat(f64::INFINITY);
-    let mut max = -min;
     for (i, (part, row)) in layout.parts.iter().zip(&tree.rows).enumerate() {
         let mut data = root.get(offsets[i] + 2..offsets[i + 1])?;
         if string(&mut data)? != format!("{}@{}", row.name, layout.name) {
@@ -527,12 +523,12 @@ pub(super) fn decode(bytes: &[u8], tree: &Tree) -> Option<(Geometry, DisplayStat
         // Use the independently matched model for ownership, not the
         // opaque MFC object index. Require a consistent one-to-one mapping
         // between repeated model IDs and non-inline object references.
-        let mesh = match prototypes.entry(part.model) {
+        match prototypes.entry(part.model) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 if alias != 0 {
                     return None;
                 }
-                slot.insert((part_mesh(payload, i == 0)?, None, &tail[18..]))
+                slot.insert((part_mesh(payload, i == 0)?, None, &tail[18..]));
             }
             std::collections::hash_map::Entry::Occupied(slot) => {
                 let item = slot.into_mut();
@@ -544,10 +540,28 @@ pub(super) fn decode(bytes: &[u8], tree: &Tree) -> Option<(Geometry, DisplayStat
                 {
                     return None;
                 }
-                item
             }
-        };
-        let mesh = &mesh.0;
+        }
+    }
+    place(layout, tree, |id| Some(&prototypes.get(&id)?.0))
+}
+
+fn place<'a>(
+    layout: &Layout,
+    tree: &Tree,
+    prototype: impl Fn(u64) -> Option<&'a Mesh>,
+) -> Option<(Geometry, DisplayStates)> {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut components = vec![Component {
+        depth: 0,
+        name: layout.name.clone(),
+        indices: 0..0,
+    }];
+    let mut min = DVec3::splat(f64::INFINITY);
+    let mut max = -min;
+    for (part, row) in layout.parts.iter().zip(&tree.rows) {
+        let mesh = prototype(part.model)?;
         let base = vertices.len();
         if base + mesh.vertices.len() > MAX_VERTICES
             || indices.len() + mesh.indices.len() > MAX_INDICES

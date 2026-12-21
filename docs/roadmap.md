@@ -316,6 +316,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   names, display-state columns or shared mesh ranges. Saved visibility
   applies to leaves only. The nested sample's packed geometry is
   byte-identical; this does not add new placement or file layouts.
+- **CAD-12 — SOLIDWORKS 11000 flat assemblies:** the
+  [ROS exporter examples](https://github.com/ros/solidworks_urdf_exporter/tree/882169e28952f0d17c87d7eab98826454421aabf/examples)
+  include a four-occurrence arm (3,406 triangles) and a five-occurrence
+  vehicle (1,620). All 61 saved face tables matched the five standalone
+  parts byte for byte. Independently placed every triangle in XML order;
+  every index and both scales matched. The vehicle's root radius matches
+  the furthest placed part-box corner, not the assembly half-diagonal.
+  Both examples have one all-visible state. Refused 711 altered inputs,
+  including mismatched stamps, transforms and face keys. Other examples
+  use older compound containers or different configuration and nesting
+  layouts. No mate solving, reference traversal or solid reconstruction.
 
 ### NX saved graphics and Creo
 

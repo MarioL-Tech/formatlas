@@ -48,11 +48,14 @@ pub fn open(path: &Path) -> LoadResult<Saved> {
     let mesh = members.display.as_deref().and_then(|bytes| {
         if tree.split.is_some() {
             graphics::split::decode(bytes, &tree, members.split.as_ref()?)
+        } else if let Some(layout) = &tree.inline {
+            graphics::inline::decode(bytes, &tree, layout, members.stamps.as_ref()?)
         } else {
             graphics::decode(bytes, &tree)
         }
     });
     tree.graphics = None;
+    tree.inline = None;
     tree.split = None;
     Ok(Saved {
         tree,

@@ -161,7 +161,7 @@ fn decode(data: &[u8], reply: &[u8], version: u32) -> Option<Geometry> {
 
 // Faces have separate vertex arrays. Only collapse near-zero roundoff at
 // coordinate planes for the edge comparison, never for drawing or volume.
-fn key(p: Vec3) -> [u32; 3] {
+pub(super) fn key(p: Vec3) -> [u32; 3] {
     p.to_array()
         .map(|x| if x.abs() < 1e-12 { 0 } else { x.to_bits() })
 }
