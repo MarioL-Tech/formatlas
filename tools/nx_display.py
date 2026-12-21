@@ -1,5 +1,6 @@
 """Read the embedded NX DisplayJT scene, not the FastLoad proxy or a Parasolid solid."""
 
+from bisect import bisect_left, bisect_right
 import hashlib
 import json
 import math
@@ -180,11 +181,31 @@ def staggered(short, edges, groups):
     return sorted(pairs)
 
 
+class Candidates:
+    """Search the sparsest coordinate interval with a hard total work limit."""
+
+    def __init__(self, points):
+        self.axes = [sorted((p[i], p) for p in points) for i in range(3)]
+        self.remaining = 4_000_000
+
+    def near(self, a, b, margin):
+        spans = []
+        for i, axis in enumerate(self.axes):
+            low, high = sorted((a[i], b[i]))
+            start = bisect_left(axis, (low-margin,))
+            end = bisect_right(axis, (high+margin, (math.inf,)))
+            spans.append((end-start, i, start, end))
+        count, i, start, end = min(spans)
+        self.remaining -= count
+        require(self.remaining >= 0)
+        return (p for _, p in self.axes[i][start:end])
+
+
 def closed(edges, groups, euler):
     """Match T-junctions for the topology check only. Never edit the display."""
     open_edges = [(a, b) for a, b in edges if (b, a) not in edges]
-    require(len(open_edges) <= 2048)
-    ends = {p for pair in open_edges for p in pair}
+    require(len(open_edges) <= 8192)
+    ends = Candidates({p for pair in open_edges for p in pair})
     short = {}
     for a, b in open_edges:
         direction = sub(b, a)
@@ -194,7 +215,7 @@ def closed(edges, groups, euler):
         # Each candidate must lie strictly inside the segment and within
         # 0.00005 mm of its line at the saved single-precision scale.
         chain = [(0, a), (length, b)]
-        for p in ends:
+        for p in ends.near(a, b, 5e-5):
             if lo < p[axis] < hi:
                 delta = sub(p, a)
                 if math.hypot(*cross(direction, delta)) <= 5e-5*length:
@@ -256,11 +277,10 @@ def verify_body(geometry, product, points, groups):
     records = geometry["points"]
     require(4 <= len(records) == len(geometry["vertices"]) <= 2048
             and {v["point"] for v in geometry["vertices"]} == {p["id"] for p in records})
-    # Bound the comparisons even on a file whose points share an X coordinate.
-    require(len(points)*len(records) <= 4_000_000)
+    candidates = Candidates(points)
     for record in records:
         v = vector(record["position"])
-        require(any(math.dist(v, p) < 0.001 for p in points))
+        require(any(math.dist(v, p) < 0.001 for p in candidates.near(v, v, 0.001)))
     edges = geometry["edges"]
     loops = geometry["loops"]
     uses = geometry["coedges"]
@@ -316,7 +336,79 @@ def corners(native, source, tessellation):
     return groups, output
 
 
-def mesh(shape, vertices, groups, euler):
+def radial_patch(cylinder, samples):
+    x, y, _ = vector(cylinder["origin"])
+    radius = cylinder["radius"]
+    return (0 < radius < 1e6 and all(
+        abs(math.hypot(x-p[0], y-p[1])-radius) < 5e-5
+        and math.dist(n, ((x-p[0])/radius, (y-p[1])/radius, 0)) < 2e-6
+        for p, n in samples))
+
+
+def check_cylinders(geometry, groups, vertices, slivers):
+    """Verify whole inward cylinder patches, not just the narrow end facets."""
+    def index(key):
+        table = {r["id"]: r for r in geometry[key]}
+        require(len(table) == len(geometry[key]))
+        return table
+
+    surfaces, loops, uses, edges, nodes, points = map(
+        index, ("surfaces", "loops", "coedges", "edges", "vertices", "points"))
+    candidates = []
+    for face in geometry["faces"]:
+        carrier = surfaces[face["surface"]]["geometry"]
+        if (face["sense"] == "reversed" and carrier["kind"] == "solved"
+                and carrier["value"]["kind"] == "cylinder"):
+            cylinder = carrier["value"]
+            if vector(cylinder["axis"]) == (0, 0, 1) and len(face["loops"]["loops"]) == 1:
+                candidates.append((face, cylinder))
+    used = set()
+    for group in {groups[i] for i in slivers}:
+        rows = [i for i, g in enumerate(groups) if g == group]
+        tips = [{p for p, _ in vertices[3*i:3*i+3]} for i in rows if i in slivers]
+        require(len(tips) == 2 and 4 <= len(rows) <= 512)
+        patch = [v for i in rows for v in vertices[3*i:3*i+3]]
+        # A thin chord across a cylindrical trim can have a poor facet
+        # normal even when the saved corner normals are exactly radial.
+        face, = (f for f, c in candidates if radial_patch(c, patch))
+        require(face["id"] not in used)
+        used.add(face["id"])
+        loop = loops[face["loops"]["loops"][0]]
+        refs = loop["boundary"]["coedges"]
+        require(loop["face"] == face["id"] and loop["boundary"]["kind"] == "ring"
+                and len(set(refs)) == len(refs) == 4
+                and all(uses[r]["owner_loop"] == loop["id"] for r in refs))
+        boundary = []
+        for ref in refs:
+            use = uses[ref]
+            ends = edges[use["edge"]]["ends"]
+            pair = ends["start"], ends["end"]
+            boundary.append(pair if use["sense"] == "forward" else pair[::-1])
+        corners = [start for start, _ in boundary]
+        require(len(set(corners)) == 4 and [end for _, end in boundary] == corners[1:]+corners[:1])
+        witnesses = set()
+        for node in corners:
+            p = vector(points[nodes[node]["point"]]["position"])
+            q, = {q for q, _ in patch if math.dist(p, q) < 5e-5}
+            witnesses.add(q)
+        # The two exceptional tips must be disjoint, each containing
+        # a different original trim vertex.
+        require(len(witnesses) == 4 and tips[0].isdisjoint(tips[1])
+                and all(tip & witnesses for tip in tips))
+
+
+def grouped_area(groups, areas):
+    """Corroborate the binary32 scene field in m², preserving order within each face."""
+    def single(x):
+        return unpack("<f", pack("<f", x))[0]
+
+    total = 0.0
+    for i in sorted(range(len(groups)), key=groups.__getitem__):
+        total = single(total + single(areas[i]*1e-6))
+    return total
+
+
+def mesh(shape, vertices, groups, euler, geometry=None):
     count = len(vertices)//3
     require(4 <= count == len(groups) <= 30000 and shape["polygon_count_range"] == [count, count])
     cols = list(zip(*(p for p, _ in vertices)))
@@ -326,16 +418,28 @@ def mesh(shape, vertices, groups, euler):
     center = tuple((x+y)/2 for x, y in zip(lo, hi))
     scale = math.dist(lo, hi)/2
     require(1e-3 < scale < 1e6)
+    if geometry is not None:
+        # These larger scenes store binary32 metres. Scale in powers of
+        # two from that unit, avoiding another arbitrary significand change.
+        scale = 1000 * 2.0**round(math.log2(scale/1000))
     result = bytearray(f"formatlas-mesh-v4\n{count} {len(vertices)} detail mm {scale}\n".encode())
     edges, packed_edges = {}, {}
-    area = volume = 0.0
+    areas = []
+    volume = 0.0
+    slivers = {}
     for i in range(count):
         tri = vertices[3*i:3*i+3]
         a, b, c = (p for p, _ in tri)
         face = cross(sub(b, a), sub(c, a))
         size = math.hypot(*face)
-        require(size > 0 and all(dot(face, n) > 0.9*size for _, n in tri))
-        area += size/2
+        require(size > 0)
+        alignment = min(dot(face, n) for _, n in tri)/size
+        if alignment <= 0.9:
+            require(geometry is not None and alignment > 0.65 and len(slivers) < 16
+                    and size < 0.03*max(math.dist(a, b), math.dist(b, c), math.dist(c, a))**2
+                    and all(dot(n, m) > 0.97 for _, n in tri for _, m in tri))
+            slivers[i] = size/2
+        areas.append(size/2)
         volume += dot(sub(a, center), face)/6
         packed = []
         for p, n in tri:
@@ -343,8 +447,12 @@ def mesh(shape, vertices, groups, euler):
             result.extend(record)
             packed.append(unpack("<6f", record))
         a, b, c = packed
-        face = cross(sub(b[:3], a[:3]), sub(c[:3], a[:3]))
-        require(all(dot(face, v[3:]) > 0.9*math.hypot(*face) for v in packed))
+        packed_face = cross(sub(b[:3], a[:3]), sub(c[:3], a[:3]))
+        length = math.hypot(*packed_face)
+        threshold = 0.65 if i in slivers else 0.9
+        require(all(dot(packed_face, v[3:]) > threshold*length for v in packed))
+        if i in slivers:
+            require(dot(face, packed_face) > 0.999999*size*length)
         # Compare roundoff-level duplicates only in the edge maps, in mm.
         for table, points in ((edges, [p for p, _ in tri]),
                               (packed_edges, [tuple(x*scale for x in v[:3]) for v in packed])):
@@ -352,7 +460,20 @@ def mesh(shape, vertices, groups, euler):
             for u, v in zip(keys, keys[1:]+keys[:1]):
                 require(math.dist(u, v) > 1e-4 and (u, v) not in table)
                 table[u, v] = i
-    require(volume > 0 and math.isclose(area, shape["area"]*1e6, rel_tol=1e-5))
+    area = math.fsum(areas)
+    if slivers:
+        require(sum(slivers.values()) < 1e-5*area)
+        check_cylinders(geometry, groups, vertices, slivers)
+    declared = shape["area"]
+    require(volume > 0 and declared > 0)
+    if geometry is not None:
+        # On large leading-cache scenes require both the wide area and
+        # the face-ordered float sum. The latter must agree within two ULPs.
+        ulp = 2.0**(math.frexp(declared)[1]-24)
+        require(math.isclose(area, declared*1e6, rel_tol=2e-5)
+                and abs(grouped_area(groups, areas)-declared) <= 2*ulp)
+    else:
+        require(math.isclose(area, declared*1e6, rel_tol=1e-5))
     require(closed(edges, groups, euler) == closed(packed_edges, groups, euler))
     result.extend(pack(f"<{len(vertices)}I", *range(len(vertices))))
     return result
@@ -371,13 +492,31 @@ def check_report(report, document, native):
                 "admission": {"kind": "admitted"}})
     links = sorted(native["segment_stream_links"], key=lambda x: x["stream_ordinal"])
     require(2 <= len(links) <= 64
-            and [r["stream_ordinal"] for r in links] == list(range(len(links)))
-            and [r["stream_kind"] for r in links] == ["partition", "deltas"] + ["plain"]*(len(links)-2))
+            and [r["stream_ordinal"] for r in links] == list(range(len(links))))
+    kinds = [r["stream_kind"] for r in links]
+    cached = len(links)-2
     bindings = sorted(native["segment_body_bindings"], key=lambda x: x["stream_ordinal"])
-    for row, link in zip(bindings, [links[0], *links[2:]], strict=True):
+    leading = kinds[0] == "plain"
+    if leading:
+        require(cached >= 2 and kinds == ["plain"]*cached + ["partition", "deltas"]
+                and [b["stream_role"] for b in bindings] == [14]*(cached-1) + [16, 19])
+        # Unselected images can leave unused carriers, but not topology
+        # or face supports from a different stream in the selected body.
+        prefix = f"nx:s{cached}:"
+        geometry = document["geometry"]
+        supports = {s["id"] for s in geometry["surfaces"] if s["id"].startswith(prefix)}
+        require(all(row["id"].startswith(prefix)
+                    for key in ("bodies", "regions", "shells", "faces", "loops", "coedges",
+                                "edges", "vertices", "points") for row in geometry[key])
+                and all(f["surface"] in supports for f in geometry["faces"]))
+    else:
+        require(kinds == ["partition", "deltas"] + ["plain"]*cached
+                and all(b["stream_role"] in (5, 13) for b in bindings[1:]))
+    bodies = [link for link in links if link["stream_kind"] != "deltas"]
+    for row, link in zip(bindings, bodies, strict=True):
         require(row["stream_link"] == link["id"] and row["stream_kind"] == link["stream_kind"]
                 and row["stream_ordinal"] == link["stream_ordinal"]
-                and row["stream_role"] in ((19,) if link["stream_kind"] == "partition" else (5, 13)))
+                and (row["stream_role"] == 19) == (link["stream_kind"] == "partition"))
     # Only the DisplayJT stream is selected. Never apply the unresolved
     # Parasolid deltas, feature history or plain cached-body images.
     census = withheld = 0
@@ -399,7 +538,7 @@ def check_report(report, document, native):
             withheld += 1
         elif code == "topology.body-child-parts-assumed":
             # Never excuse this diagnostic on the corroborating partition.
-            require(len(links) > 2 and tag["kind"] == "topology_not_transferred"
+            require(not leading and len(links) > 2 and tag["kind"] == "topology_not_transferred"
                     and loss["message"].startswith("parasolid#2 BODY "))
         else:
             require(code in ("deltas.selection-unresolved", "source.kernel-dialect-unverified",
@@ -408,11 +547,12 @@ def check_report(report, document, native):
                              "feature.family-construction-unresolved", "history.name-merged-from-groups",
                              "history.stored-state-unread"))
     require(census == 1 and withheld == int(len(links) > 2))
+    return leading
 
 
 def decode(data, document, report):
     native = document["native"]["nx"]
-    check_report(report, document, native)
+    leading = check_report(report, document, native)
     model = document["model"]
     product, = model["product_definitions"]
     tess, = model["tessellations"]
@@ -423,7 +563,7 @@ def decode(data, document, report):
             and tess["source_object"] == {"format": "nx", "object_id": shape["id"], "instance_path": []})
     groups, vertices = corners(native, source, tess)
     euler = verify_body(document["geometry"], product, {p for p, _ in vertices}, set(groups))
-    return mesh(shape, vertices, groups, euler)
+    return mesh(shape, vertices, groups, euler, document["geometry"] if leading else None)
 
 
 def preview():
@@ -434,5 +574,5 @@ def preview():
     subprocess.run(["/cadmpeg", "convert", "/input.prt", "--no-salvage", "--report", report, "-o", doc],
                    check=True, timeout=45, stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    require(doc.stat().st_size <= 32*MIB and report.stat().st_size <= 4*MIB)
+    require(doc.stat().st_size <= 64*MIB and report.stat().st_size <= 4*MIB)
     return decode(data, json.loads(doc.read_bytes()), json.loads(report.read_bytes()))

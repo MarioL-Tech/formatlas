@@ -63,6 +63,88 @@ class NxDisplay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 nx.scene(shape, guid, limits)
 
+    def test_leading_caches_must_be_withheld_and_partition_owned(self):
+        identity = dict(dialects=dict(primary=dict(dialect="nx:splmsstr",
+                        declared=dict(splmsstr_version="6"), admission=dict(kind="admitted"))))
+        def loss(code, severity, message):
+            return dict(code=dict(value=dict(namespace="nx", code=code)), severity=severity, message=message)
+
+        withheld = loss("history.plain-images-withheld", "warning",
+                        "Withheld 2 body image(s) of plain cached-body streams because the part also has "
+                        "partition-stream bodies and RMFastLoad membership selects no body. "
+                        "The plain streams remain retained source records.")
+        census = loss("carrier.tessellation-census", "info", "Decoded 1 embedded JT display tessellation(s) ")
+        report = dict(generator="cadmpeg 0.7.11", ir_version="11", command="convert", status="ok",
+                      export=dict(losses=[]), check_report=dict(findings=[]),
+                      decode_report=dict(identity=identity, losses=[withheld, census]))
+        geometry = {k: [] for k in ("bodies", "regions", "shells", "loops", "coedges", "edges",
+                                    "vertices", "points")}
+        geometry.update(faces=[dict(id="nx:s2:f", surface="nx:s2:s")], surfaces=[dict(id="nx:s2:s")])
+        doc = dict(ir_version="11", fragment=False, units=dict(length="millimeter"),
+                   source=dict(identity=identity), geometry=geometry)
+        links = [dict(id=i, stream_ordinal=i, stream_kind=k)
+                 for i, k in enumerate(("plain", "plain", "partition", "deltas"))]
+        bindings = [dict(links[i], stream_link=i, stream_role=r) for i, r in enumerate((14, 16, 19))]
+        native = dict(segment_stream_links=links, segment_body_bindings=bindings)
+        self.assertTrue(nx.check_report(report, doc, native))
+        for obj, key, wrong in ((links[0], "stream_kind", "partition"), (bindings[1], "stream_role", 14),
+                                (bindings[2], "stream_link", 1), (geometry["faces"][0], "surface", "nx:s0:s"),
+                                (report["decode_report"], "losses", [census]), (withheld, "message", "Withheld 1")):
+            original, obj[key] = obj[key], wrong
+            with self.assertRaises(ValueError):
+                nx.check_report(report, doc, native)
+            obj[key] = original
+
+    def test_candidates_use_sparse_axis_and_limit_total_comparisons(self):
+        points = {(1, i, 1) for i in range(1000)}
+        index = nx.Candidates(points)
+        index.remaining = 3
+        a, b = (1, 21, 1), (1, 19, 1)
+        self.assertEqual(list(index.near(a, b, 0.00005)), [(1, i, 1) for i in range(19, 22)])
+        with self.assertRaises(ValueError):
+            index.near(a, a, 0.001)
+
+    def test_grouped_area_rounds_each_addition_in_face_order(self):
+        # Half an ULP added twice to 1 rounds away; summed first it survives.
+        half = 1e6*2**-24
+        self.assertEqual(nx.grouped_area([0, 0, 1], [1e6, half, half]), 1.0)
+        self.assertEqual(nx.grouped_area([1, 0, 0], [1e6, half, half]), 1.0+2**-23)
+        shape, corners = tetrahedron()
+        # The leading-cache check also binds the ordinary wide-area sum.
+        nx.mesh(shape, corners, range(4), 2, {})
+        with self.assertRaises(ValueError):
+            nx.mesh(shape | {"area": shape["area"]*1.000005}, corners, range(4), 2, {})
+
+    def test_cylinder_tips_need_one_inward_carrier_and_all_trim_corners(self):
+        def xyz(p):
+            return dict(zip("xyz", p))
+
+        cylinder = dict(kind="cylinder", origin=xyz((0, 0, 0)), axis=xyz((0, 0, 1)), radius=5)
+        face = dict(id=1, surface=1, sense="reversed", loops=dict(loops=[1]))
+        rim = [(5, 0, 0), (0, 5, 0), (0, 5, 1), (5, 0, 1)]
+        geometry = dict(
+            surfaces=[dict(id=1, geometry=dict(kind="solved", value=cylinder))],
+            faces=[face], loops=[dict(id=1, face=1, boundary=dict(kind="ring", coedges=list(range(4))))],
+            coedges=[dict(id=i, owner_loop=1, edge=i, sense="forward") for i in range(4)],
+            edges=[dict(id=i, ends=dict(start=i, end=(i+1) % 4)) for i in range(4)],
+            vertices=[dict(id=i, point=i) for i in range(4)],
+            points=[dict(id=i, position=xyz(p)) for i, p in enumerate(rim)])
+        positions = rim + [(3, 4, 0), (3, 4, 1)]
+        patch = [(positions[i], tuple(-x/5 for x in positions[i][:2])+(0,))
+                 for i in (0, 3, 4, 3, 5, 4, 4, 5, 1, 1, 5, 2)]
+        nx.check_cylinders(geometry, [0]*4, patch, {0, 3})
+        for obj, key, wrong in ((cylinder, "radius", 5.01), (face, "sense", "forward"),
+                                (geometry["coedges"][0], "sense", "reversed"),
+                                (geometry["points"][0], "position", xyz((5, 0, 0.5))),
+                                (patch, 4, (patch[4][0], (0, 0, 1)))):
+            original, obj[key] = obj[key], wrong
+            with self.assertRaises(ValueError):
+                nx.check_cylinders(geometry, [0]*4, patch, {0, 3})
+            obj[key] = original
+        for tips in ({0}, {0, 1}, {0, 2, 3}):
+            with self.assertRaises(ValueError):
+                nx.check_cylinders(geometry, [0]*4, patch, tips)
+
     def test_seam_subdivision_is_only_for_validation(self):
         for split, count in ((False, 4), (True, 5)):
             shape, corners = tetrahedron(split)
