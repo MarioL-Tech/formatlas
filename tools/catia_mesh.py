@@ -508,6 +508,7 @@ class Revolution:
         x, y, value = struct.unpack_from(">3f", surf, pos+20)
         self.axis = unit((x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value)))
         self.torus = surf[pos+7] == 0x38
+        self.minor = struct.unpack_from(">f", surf, pos+32)[0] if self.torus else None
         self.radius = abs(value) if surf[pos+7] != 0x34 else None
         self.angle = 0 if self.radius else abs(value)
         self.sign = 1 if surf[pos+(76 if self.torus else 72)] == 1 else -1
@@ -540,6 +541,28 @@ class Revolution:
         return tuple(o + z*height + r*radius
                      for o, z, r in zip(self.origin, self.axis, direction))
 
+    def ring_midpoint(self, a, b):
+        """Bisect both angles, not the chord through the inside of the tube."""
+        direction = bisect(self.radial(a), self.radial(b))
+        height = dot(subtract(a, self.origin), self.axis)
+        if self.torus:
+            def profile(p):
+                v = subtract(p, self.origin)
+                return unit((math.hypot(*cross_product(v, self.axis))-self.radius, dot(v, self.axis)))
+
+            cosine, sine = bisect(profile(a), profile(b))
+            radius = self.radius + self.minor*cosine
+            height = self.minor*sine
+        else:
+            radius = self.radius
+            height = (height + dot(subtract(b, self.origin), self.axis))/2
+        return tuple(o + r*radius + z*height for o, r, z in zip(self.origin, direction, self.axis))
+
+
+def bisect(u, v):
+    require(u and v and dot(u, v) > 0.25)
+    return unit(tuple(x+y for x, y in zip(u, v)))
+
 
 def area_vector(a, b, c):
     return cross_product(subtract(b, a), subtract(c, a))
@@ -560,7 +583,7 @@ def safe_split(a, b, c, p, surface):
     return True
 
 
-def refine(triangles, surfaces, circles):
+def refine(triangles, surfaces, circles, *, caps=None):
     """Split both sides together. Never change a straight or unknown trim."""
     if not any(surfaces):
         return triangles
@@ -572,7 +595,8 @@ def refine(triangles, surfaces, circles):
         pairs[c, a] = b, face
 
     for a, b, c, face in triangles:
-        add(a, b, c, face)
+        if caps is None or face in caps:
+            add(a, b, c, face)
     for level in range(7):
         # Shorten interior diagonals on planar caps so thin annular
         # shoulders can follow both rims without folding across a trim.
@@ -581,6 +605,8 @@ def refine(triangles, surfaces, circles):
             if a > b or (a, b) not in pairs:
                 continue
             c, left = pairs[a, b]
+            if (b, a) not in pairs:
+                continue
             d, right = pairs[b, a]
             if left != right or surfaces[left] or (c, d) in pairs:
                 continue
@@ -593,6 +619,10 @@ def refine(triangles, surfaces, circles):
             add(c, d, b, left)
             add(d, c, a, left)
             flipped = True
+        if caps is not None:
+            if not flipped:
+                break
+            continue
         before = len(pairs)
         for a, b in list(pairs):
             if a > b or len(pairs) + 6 > 300_000:
@@ -633,6 +663,104 @@ def refine(triangles, surfaces, circles):
         if before == len(pairs) and not flipped:
             break
     return [(a, b, c, face) for (a, b), (c, face) in pairs.items() if a < b and a < c]
+
+
+def split_cell(a, b, c, mids):
+    """Split all marked edges in one pass so narrow fillets cannot fold mid-step."""
+    u, v, w = mids.get((a, b)), mids.get((b, c)), mids.get((c, a))
+    if not (u or v or w):
+        return [(a, b, c)]
+    while not u or (not v and w):
+        a, b, c = b, c, a
+        u, v, w = v, w, u
+    if not v:
+        return [(a, u, c), (u, b, c)]
+    if not w:
+        if math.dist(u, c) < math.dist(v, a):
+            return [(u, b, v), (a, u, c), (u, v, c)]
+        return [(u, b, v), (a, u, v), (a, v, c)]
+    return [(a, u, w), (b, v, u), (c, w, v), (u, v, w)]
+
+
+def check_packing(triangles, center, scale):
+    """Keep distinct points, edge pairing and winding at display precision."""
+    packed = {}
+    edges = set()
+    for a, b, c, _ in triangles:
+        for p in (a, b, c):
+            if p not in packed:
+                data = struct.pack("<3f", *(x/scale for x in subtract(p, center)))
+                packed[p] = struct.unpack("<3f", data)
+        normal = unit(area_vector(packed[a], packed[b], packed[c]))
+        require(normal and dot(normal, unit(area_vector(a, b, c))) > .9999)
+        edges.update(((a, b), (b, c), (c, a)))
+    require(len(packed) == len(set(packed.values())) and len(edges) == 3*len(triangles)
+            and all((b, a) in edges for a, b in edges))
+
+
+def ring_display(triangles, surfaces, circles):
+    """Only refine coaxial rings. Leave engraving and other off-axis features alone."""
+    if len(triangles) * 4**3 > 100_000:
+        return triangles
+    # Subdivision must not hide a failed check on the original display.
+    for a, b, c, i in triangles:
+        if surfaces[i]:
+            n = area_vector(a, b, c)
+            require(all(dot(n, surfaces[i].normal(q)) > 0 for q in (a, b, c)))
+    axis = next(s for s in surfaces if s and s.torus)
+    active = {i for i, s in enumerate(surfaces) if s and s.radius
+              and abs(dot(s.axis, axis.axis)) > 1-1e-12
+              and math.hypot(*cross_product(subtract(s.origin, axis.origin), axis.axis)) < 1e-6}
+    points = {p for a, b, c, _ in triangles for p in (a, b, c)}
+    normals = {}
+    for level in range(3):
+        sides = {(p, q): i for a, b, c, i in triangles for p, q in ((a, b), (b, c), (c, a))}
+        mids, next_circles, caps = {}, {}, set()
+        for (a, b), left in sides.items():
+            if a > b:
+                continue
+            right = sides[b, a]
+            if left not in active and right not in active:
+                continue
+            if left == right:
+                p = surfaces[left].ring_midpoint(a, b)
+            else:
+                circle = circles.get((a, b))
+                if not circle:
+                    continue
+                center, radius = circle
+                direction = bisect(unit(subtract(a, center)), unit(subtract(b, center)))
+                p = tuple(x + y*radius for x, y in zip(center, direction))
+                for i in (left, right):
+                    if surfaces[i]:
+                        require(i in active and math.dist(surfaces[i].ring_midpoint(a, b), p) < 3e-6)
+                    else:
+                        caps.add(i)
+                for q in (a, b):
+                    next_circles[tuple(sorted((p, q)))] = circle
+            require(p not in points)
+            points.add(p)
+            mids[a, b] = mids[b, a] = p
+        if level == 0:
+            triangles = refine(triangles, surfaces, circles, caps=caps) + [
+                t for t in triangles if t[3] not in caps]
+        result = []
+        for a, b, c, i in triangles:
+            for x, y, z in split_cell(a, b, c, mids):
+                n = unit(area_vector(x, y, z))
+                require(n)
+                if i in active:
+                    for q in (x, y, z):
+                        if (i, q) not in normals:
+                            normals[i, q] = surfaces[i].normal(q)
+                        require(normals[i, q] and dot(n, normals[i, q]) > .5)
+                elif i in caps:
+                    plane = unit(area_vector(a, b, c))
+                    require(plane and dot(n, plane) > .99999 and all(
+                        abs(dot(subtract(q, a), plane)) < 3e-6 for q in (x, y, z)))
+                result.append((x, y, z, i))
+        triangles, circles = result, next_circles
+    return triangles
 
 
 def mesh(rep, surf, axes=False, mixed=False):
@@ -697,6 +825,8 @@ def mesh(rep, surf, axes=False, mixed=False):
     require(len(reached) == len(triangles))
 
     center = tuple((min(axis) + max(axis)) / 2 for axis in zip(*points))
+    scale = math.hypot(*(max(axis) - min(axis) for axis in zip(*points))) / 2
+    require(1e-6 <= scale <= 1e6)
     require(math.fsum(dot(subtract(a, center), area_vector(a, b, c))
                       for a, b, c, _ in triangles) > 0)
     if compact:
@@ -704,13 +834,17 @@ def mesh(rep, surf, axes=False, mixed=False):
         # positions and boundaries, including adjoining analytic faces.
         handles = iter(ids for cells, _ in faces for ids in cells)
     elif axes:
-        # Preserve the complete saved trims. Cylinder/cone subdivision
-        # is not appropriate for boundaries shared with tori.
         require(any(s and s.torus for s in surfaces))
+        if mixed:
+            try:
+                refined = ring_display(triangles, surfaces, circles)
+                if refined is not triangles:
+                    check_packing(refined, center, scale)
+                    triangles = refined
+            except (ValueError, KeyError):
+                pass  # Keep the complete saved mesh rather than a partial refinement.
     else:
         triangles = refine(triangles, surfaces, circles)
-    scale = math.hypot(*(max(axis) - min(axis) for axis in zip(*points))) / 2
-    require(1e-6 <= scale <= 1e6)
     count = 3 * len(triangles)
     output = bytearray(f"formatlas-mesh-v4\n{len(triangles)} {count} detail mm {scale}\n".encode())
     for a, b, c, face in triangles:

@@ -36,8 +36,11 @@ or for original-geometry measurements, export a self-contained STEP file.
   with origin, labelled axes and three planes. Only the part is drawn.
   Decode the packed normals and match them against the curved faces.
   Handles beyond the normal table must occur only on flat faces.
-  Use the analytic shading normals without moving or subdividing
-  the saved triangles.
+  Use analytic shading normals. For coarse, mixed-normal rings, refine
+  coaxial cylinders and tori together. Bisect both torus angles and
+  split a shared circular trim only at a point that agrees with both
+  faces. Keep the saved mesh if the three subdivision passes could
+  exceed 100,000 triangles, change winding or collapse display vertices.
 - Limits: 16 MiB file, 512 KiB per directory, 1,024 stream descriptors
   with up to eight extents each,
   2 MiB main display stream, 16,384 part entities, 254 faces, 65,535
@@ -69,9 +72,11 @@ profile.
 FTC-11 CT5315 has 526 position handles but only 502 curved-face
 normals. The other 24 handles belong exclusively to flat faces.
 All 940 saved triangles, 128 native edges and 84 native vertices
-matched independently. The display is coarse: sampled points between
-vertices on the toroidal faces were up to 0.333 mm off the surface.
-This is a view of the saved graphics, not a precision model.
+matched independently. The outer and inner rims went from 28 and 20
+segments to 224 and 160. Across the coaxial curved faces, the largest
+deviation sampled at triangle edge midpoints and centroids fell from
+0.333 mm to under 0.0057 mm. This is a display check on one part,
+not a tolerance guarantee or a precision model.
 
 Format reference: the cadmpeg project's
 [CATIA specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/catia.md),
