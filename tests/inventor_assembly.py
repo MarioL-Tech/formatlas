@@ -1,9 +1,13 @@
 """Synthetic Inventor display streams; no Autodesk documents required."""
 import bz2
+import hashlib
+import io
+import math
 from pathlib import Path
 import struct
 import sys
 import unittest
+import zlib
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -30,7 +34,7 @@ def scene():
     # A regular tetrahedron and a second rotated and translated placement.
     first = iam.IDENTITY
     second = (0., -1., 0., 4., 1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.)
-    parts = {1: ("One", "p", first), 2: ("Two", "p", second)}
+    parts = {1: ("One", "p", first, ()), 2: ("Two", "p", second, ())}
     buff = bytearray()
     for p in ((1, 1, 1), (-1, -1, 1), (-1, 1, -1), (1, -1, -1)):
         buff += struct.pack("<8f", *p, *(x/3**0.5 for x in p), 0, 0)
@@ -106,6 +110,115 @@ class AssemblyTests(unittest.TestCase):
                 iam.occurrences(doc, report)
             obj[key] = old
 
+    def test_missing_instances_need_complete_insert_evidence(self):
+        primary = dict(dialect="inventor:cfb3-rse31-meta8", declared={"cfb_major_version": "3"},
+                       admission={"kind": "admitted"})
+        identity = dict(dialects=dict(primary=primary))
+        decode = dict(identity=identity, losses=[], coverage=dict(
+            assembly_occurrences=0, assembly_occurrences_transferred=0,
+            ufrx_occurrences=2, assembly_placements=2, external_references=2))
+        report = dict(status="ok", refusal=None, decode_report=decode, check_report=dict(findings=[]))
+        state = dict(schema=12, occurrence_count=2, model_state_count=0, embedded_reference_count=0,
+                     reference_count=2, legacy_active_design_view="Default")
+        offset = dict(role=3, value=0, nominal=0)
+        joint = dict(kind=5, flags=0x1c00200, status=0, bits=0, suppressed=False,
+                     segment_token="A", holders=[offset], sides=[])
+        native = dict(ufrx=[state], design_view_representations=[dict(name="Default")],
+                      structural_issues=[], assembly_record_issues=[], design_view_visibility=[],
+                      embedded_references=[], ufrx_model_states=[], assembly_groundings=[],
+                      external_references=[], ufrx_occurrences=[], assembly_placements=[],
+                      am_dc_constraints=[joint], assembly_occurrences=[])
+        for i, key in enumerate((12, 27)):
+            msg = (f"record inventor:assembly:instance#{key} given up: an assembly occurrence placement "
+                   "is not transferred: AmDc occurrence is missing or ambiguous; dropped=[]")
+            code = dict(namespace="decode", code="record.undecoded", kind="decode_diagnostic")
+            decode["losses"].append(dict(severity="warning", message=msg, code=dict(value=code)))
+            transform = [list(iam.IDENTITY[j:j+4]) for j in range(0, 16, 4)]
+            transform[2][3] = i
+            native["assembly_placements"].append(dict(occurrence_id=key, state=1, graphics_state=7,
+                                                      branch=0, graphics_index=41+i, transform=transform))
+            native["assembly_groundings"].append(dict(record_ordinal=i, segment_token="A",
+                                                      flags=512 if i else 0x2000200))
+            native["external_references"].append(dict(reference_id=key, document_id="shared", ordinal=i,
+                database_id=str(i), path=f"plate{i}.ipt", occurrence_count=1, state=[0, 0], flags=1, state_groups=[]))
+            native["ufrx_occurrences"].append(dict(id=str(i), occurrence_id=key, reference_id=key,
+                prototype_document_id="shared", title=f"Disk{i}.ipt:1", component_name=f"plate{i}",
+                occurrence_key=i+1, ordinal=i))
+            circle = dict(kind="circle", centre=[0, 0, 1-i], normal=[0, 0, 1-2*i], radius=2)
+            joint["sides"].append(dict(path=[key], occurrence_ordinal=i, occurrence_reference=0x80000001+i,
+                                       geometry=circle))
+        root = dict(id="inventor:document:product#root", occurrences=[], bodies=[],
+                    instance_bodies=[], storage=dict(kind="file"))
+        doc = dict(ir_version="11", fragment=False, source=dict(identity=identity), units=dict(length="millimeter"),
+                   model=dict(occurrences=[], product_definitions=[root]), native=dict(inventor=native))
+        parts = iam.occurrences(doc, report)
+        self.assertEqual(parts[27], ("Disk1", 27, tuple(sum(transform, [])), [([0, 0, 0], 2)]))
+        ref = native["external_references"][1]
+        diag = decode["losses"][1]
+        for obj, key, value in [(ref, "database_id", "0"), (ref, "state", [8192, 0]), (ref, "path", "plate0.ipt"),
+                                (ref, "ordinal", 0), (native["assembly_placements"][1], "graphics_index", 41),
+                                (joint, "suppressed", True), (joint, "kind", 2), (offset, "nominal", 1),
+                                (joint["sides"][1], "occurrence_reference", 0x80000001),
+                                (joint["sides"][1], "path", [12, 27]), (circle, "normal", [0, 0, 1]),
+                                (circle, "radius", 1), (circle, "centre", [0, 0, 0.1]),
+                                (diag, "message", diag["message"]+" extra"), (diag, "severity", "error"),
+                                (diag, "message", decode["losses"][0]["message"])]:
+            old = obj[key]
+            obj[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                iam.occurrences(doc, report)
+            obj[key] = old
+
+    def test_insert_state_must_point_back_to_unsuppressed_identity(self):
+        token = "a"*26
+        owner = 0x80000001
+        identity = (struct.pack("<IHIIIIii", 0, 10, 0, 512, owner, 2, -1, -1)
+                    + ints(0x30000002, 0, 9, 0x30000002, 1, 1, 0, owner+1, owner+3)
+                    + struct.pack("<HII6sH", 512, 27, 3, "DCx".encode("utf-16le"), 1))
+        state = struct.pack("<IH7I", 0, 12, 0, 512, owner, 3, 0xffffffff, 7, owner+2)
+        types = ["634d8790d011f8d10008cabc0663dc09", "614d8790d011f8d10008cabc0663dc09",
+                 "a9efdc06d2113e2200000f9800000000", "3b2b07cbd3116f656000f888cf29fbb0"]
+
+        def verify(record, other):
+            data = b""
+            rows = []
+            for i, payload in enumerate([b"group", other, record, b"child"]):
+                data += ints(i)
+                rows.append(dict(token=token, type_id=types[i], ordinal=i, payload_len=len(payload),
+                                 payload_offset=len(data), payload_sha256=hashlib.sha256(payload).hexdigest()))
+                data += payload
+            bulk = dict(token=token, record_state="framed", expanded_len=len(data), record_count=4,
+                        expanded_sha256=hashlib.sha256(data).hexdigest())
+            native = dict(rse_records=rows, segment_meta=[dict(kind="am_dc", token=token)],
+                          segment_bulk=[bulk], assembly_groundings=[dict(record_ordinal=1,
+                          segment_token=token, next_reference=0, flags=512)],
+                          am_dc_constraints=[dict(sides=[dict(path=[27], occurrence_ordinal=1)])])
+
+            class Storage:
+                def openstream(self, path):
+                    return io.BytesIO(bytes(16)+b"\x04\x01"+zlib.compress(data))
+
+            iam.insert_states(Storage(), native)
+
+        verify(identity, state)
+        for offset in (10, 11, 22, 66, 68, 76):
+            bad = bytearray(identity)
+            bad[offset] ^= 1
+            with self.assertRaises(ValueError):
+                verify(bad, state)
+        with self.assertRaises(ValueError):
+            verify(identity, state[:30]+ints(owner+3))
+
+    def test_insert_needs_complete_mesh_rim(self):
+        ring = [(math.cos(i*math.tau/16), math.sin(i*math.tau/16), 0.) for i in range(16)]
+        edges = list(zip(ring, ring[1:]+ring[:1]))
+        iam.check_rim(edges, [0, 0, 0], 1)
+        for bad in (edges[:-1], edges[:-1]+[(ring[-1], ring[1])]):
+            with self.assertRaises(ValueError):
+                iam.check_rim(bad, [0, 0, 0], 1)
+        with self.assertRaises(ValueError):
+            iam.check_rim(edges, [0, 0, 0.1], 1)
+
     def test_exact_stream_ownership(self):
         data = packet("test", b"sample")
         compressed = bz2.compress(data)
@@ -129,7 +242,7 @@ class AssemblyTests(unittest.TestCase):
     def test_refuse_incomplete_ambiguous_or_moved_instances(self):
         parts, aux, meta, buff, world = scene()
         bad = parts.copy()
-        bad[2] = ("Other", "other", parts[2][2])
+        bad[2] = ("Other", "other", parts[2][2], ())
         for args in [(bad, aux, meta, buff, world), (parts, aux, meta, buff+b"!", world),
                      (parts, aux, meta, buff, world[:-1]), (parts, aux, meta, buff,
                       world.replace(iam.tag("RenderItem"), iam.tag("HiddenItem"), 1))]:
