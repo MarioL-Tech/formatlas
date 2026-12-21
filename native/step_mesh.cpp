@@ -12,6 +12,7 @@
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
+#include <Geom_BSplineSurface.hxx>
 #include <IGESControl_Reader.hxx>
 #include <IGESData_IGESModel.hxx>
 #include <Poly_Triangulation.hxx>
@@ -309,7 +310,8 @@ bool read_number(std::istringstream& input, double& value) {
         std::isspace(static_cast<char>(input.peek()), std::locale::classic()));
 }
 
-void check_bounds(const TopoDS_Shape& shape, std::istringstream& input, const std::string& entity) {
+void check_bounds(const TopoDS_Shape& shape, std::istringstream& input, const std::string& entity,
+                  double tolerance = 0.001) {
     Bnd_Box bounds;
     BRepBndLib::AddOptimal(shape, bounds, false, false);
     if (bounds.IsVoid() || bounds.IsOpen()) throw std::runtime_error("Missing " + entity + " bounds.");
@@ -317,7 +319,7 @@ void check_bounds(const TopoDS_Shape& shape, std::istringstream& input, const st
         for (double coordinate : {point.X(), point.Y(), point.Z()}) {
             double expected;
             if (!read_number(input, expected) || !std::isfinite(coordinate)
-                || std::abs(coordinate - expected) > 0.001) {
+                || std::abs(coordinate - expected) > tolerance) {
                 throw std::runtime_error("Converted " + entity + " disagrees with saved bounds.");
             }
         }
@@ -347,9 +349,51 @@ void check_bodies(const TopoDS_Shape& shape, const char* records, std::vector<Co
     if (components.size() == 2) components.clear(); // No selector for a single solid.
 }
 
+// Compare the entire saved polynomial surface, not a few sampled points.
+// Knot multiplicities are encoded by repeating the knot in the input.
+bool matches_blend(const BRepAdaptor_Surface& surface, std::istringstream& input) {
+    if (surface.GetType() != GeomAbs_BSplineSurface || surface.UDegree() != 3
+        || surface.VDegree() != 3 || surface.IsUPeriodic() || surface.IsVPeriodic()
+        || surface.IsURational() || surface.IsVRational()) return false;
+    const int rows = surface.NbUPoles(), cols = surface.NbVPoles();
+    double count;
+    if (rows < 4 || rows > 64 || cols < 4 || cols > 64
+        || !read_number(input, count) || count != rows
+        || !read_number(input, count) || count != cols) return false;
+    const auto spline = surface.BSpline(); // Includes the placement of the imported face.
+    auto matches = [&](double actual) {
+        double expected;
+        return read_number(input, expected) && std::abs(actual - expected) <= 1e-8;
+    };
+    auto knots = [&](const auto& values, const auto& multiplicities) {
+        double previous = 0;
+        for (int i = 1; i <= values.Length(); ++i) {
+            double knot;
+            if (!read_number(input, knot) || (i > 1 && knot <= previous)
+                || std::abs(values(i) - knot) > 1e-8) return false;
+            for (int j = 1; j < multiplicities(i); ++j) {
+                double repeated;
+                if (!read_number(input, repeated) || repeated != knot) return false;
+            }
+            previous = knot;
+        }
+        return true;
+    };
+    if (!knots(spline->UKnots(), spline->UMultiplicities())
+        || !knots(spline->VKnots(), spline->VMultiplicities())) return false;
+    for (int i = 1; i <= rows; ++i) {
+        for (int j = 1; j <= cols; ++j) {
+            const auto& p = spline->Pole(i, j);
+            if (!matches(p.X()) || !matches(p.Y()) || !matches(p.Z())) return false;
+        }
+    }
+    return true;
+}
+
 bool matches_surface(const TopoDS_Face& face, std::string_view kind, std::istringstream& input) {
     const BRepAdaptor_Surface surface(face);
     const auto type = surface.GetType();
+    if (kind == "blend") return matches_blend(surface, input);
     if (kind == "plane") return type == GeomAbs_Plane;
     if (kind == "cylinder") return type == GeomAbs_Cylinder;
     if (kind == "sphere" || kind == "cone") {
@@ -392,7 +436,8 @@ void check_faces(const TopoDS_Shape& shape, const char* records) {
         if (area <= 0 || !matches_property(area, expected)) {
             throw std::runtime_error("Converted face disagrees with saved area.");
         }
-        check_bounds(face, input, "face");
+        // Half of the blend budget is reserved for source trim uncertainty.
+        check_bounds(face, input, "face", kind == "blend" ? 0.0005 : 0.001);
     }
     if (!(input >> std::ws).eof()) throw std::runtime_error("Unexpected extra face data.");
 }

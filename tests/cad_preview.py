@@ -11,11 +11,69 @@ from unittest.mock import Mock, patch
 import zipfile
 
 helper = runpy.run_path(str(Path(__file__).parents[1] / "tools/formatlas-cad-preview"))
+blends = runpy.run_path(str(Path(__file__).parents[1] / "tools/inventor_blends.py"))
 supported = helper["supported"]
 
 
 def loss(namespace, code, severity="warning"):
     return {"severity": severity, "code": {"value": {"namespace": namespace, "code": code}}}
+
+
+class BlendTests(unittest.TestCase):
+    def setUp(self):
+        # S(u,v) = (u+v, 2v, u-v). All three coordinates strictly
+        # monotone in V, even though their derivative signs differ.
+        net = [[dict(x=(i+j)/3, y=2*j/3, z=(i-j)/3) for j in range(4)] for i in range(4)]
+        k = [0]*4 + [1]*4
+        self.patch = dict(kind="nurbs", poles=dict(kind="polynomial", rows=net),
+                          u_degree=3, v_degree=3, u_knots=k, v_knots=k,
+                          u_periodic=False, v_periodic=False, normal_reversed=False)
+        self.region = [0, 1, 0, 1]
+
+    def test_derivative_support_includes_spans_crossing_trim(self):
+        encode = blends["spline_record"]
+        self.assertEqual(encode(self.patch, self.region)[:3], ["blend", 4, 4])
+        for bad in (dict(u_periodic=True), dict(normal_reversed=True), dict(v_degree=2),
+                    dict(v_knots=[0]*3+[0.01]+[1]*4)):
+            with self.assertRaises(ValueError):
+                encode(self.patch | bad, self.region)
+        # No knot inside this interval, but the changed pole affects it.
+        self.patch["poles"]["rows"][1][1]["y"] = -1
+        with self.assertRaises(ValueError):
+            encode(self.patch, [0, 1, 0.4, 0.6])
+
+    def test_bezier_lift_checks_between_endpoints_and_requires_attained_bounds(self):
+        check = blends["check_lift"]
+        diag = [(0, 0), (1, 0.5)]
+        check(self.patch, [diag], [0, 0, 0, 1.5, 1, 0.5])
+        with self.assertRaises(ValueError):
+            check(self.patch, [diag], [0, 0, 0, 1.5, 1, 1])
+        with self.assertRaises(ValueError):
+            check(self.patch, [[(0, 0), (1, 0), (1, 0), (1, 0.5)]], [0, 0, 0, 1.5, 1, 0.5])
+
+    def test_clip_linear_pcurve_but_reject_unverified_cubic_ranges(self):
+        trim = blends["trim_points"]
+        cv = dict(kind="nurbs", degree=1, knots=[-1, -1, 2, 2], periodic=False,
+                  poles=dict(kind="polynomial", points=[dict(u=-1, v=0), dict(u=2, v=0)]))
+        pc = dict(geometry=cv, metadata=dict(kind="general", form=dict(uv_offset=[0, 0])))
+        self.assertEqual(trim(pc, [1, 0]), [(0, 0), (1, 0)])
+        cv.update(degree=3, knots=[0]*4+[1]*4)
+        cv["poles"]["points"] = [dict(u=i/3, v=0) for i in range(4)]
+        self.assertEqual(len(trim(pc, [0, 1])), 4)
+        with self.assertRaises(ValueError):
+            trim(pc, [0, 0.5])
+
+    def test_conservative_hull_is_never_the_trim_box(self):
+        check = blends["corroborate"]
+        low, high = dict(x=0, y=0, z=0), dict(x=2, y=3, z=4)
+        box = dict(status="measured", kind="conservative", unit="mm",
+                   min=low | {"y": -10}, max=high, boundary=dict(min=low, max=high))
+        boxes = [[0, 0, 0, 1, 2, 3], [1, 2, 3, 2, 3, 4]]
+        self.assertEqual(check(box, boxes), [0, 0, 0, 2, 3, 4])
+        with self.assertRaises(ValueError):
+            check(box, boxes[:1])
+        with self.assertRaises(ValueError):
+            helper["tight_bounds"](box)
 
 
 class ConversionTests(unittest.TestCase):
@@ -314,6 +372,26 @@ class ConversionTests(unittest.TestCase):
         self.model["faces"] = self.step["ADVANCED_FACE"] = 368
         self.report["export"]["losses"].clear()
         self.assertFalse(supported(self.report, "ipt"))
+
+    def test_blend_history_exceptions_need_solved_surfaces_and_selected_result(self):
+        self.inventor()
+        self.step.update(TOROIDAL_SURFACE=1, B_SPLINE_SURFACE_WITH_KNOTS=1)
+        self.model["procedural_surfaces"] = 1
+        self.report["export"]["losses"] = [loss("step", "geometry.analytic-surface-normalized"),
+                                            loss("step", "geometry.carrier-not-written")]
+        note = loss("inventor", "feature.edge-sample-fitted")
+        code = note["code"]["value"]
+        code["kind"] = "feature_history_retained"
+        self.source["losses"].append(note)
+        self.assertTrue(supported(self.report, "ipt"))
+        for item, name, wrong in [
+                (self.model, "procedural_surfaces", 2), (self.model, "edges", 1025),
+                (self.step, "B_SPLINE_SURFACE_WITH_KNOTS", 0), (self.step, "TOROIDAL_SURFACE", 0),
+                (code, "kind", "geometry_not_transferred"), (code, "code", "feature.result-body-assumed")]:
+            before = item[name]
+            item[name] = wrong
+            self.assertFalse(supported(self.report, "ipt"))
+            item[name] = before
 
     def test_inventor_rejects_non_ring_or_unmeasured_faces(self):
         self.inventor()
