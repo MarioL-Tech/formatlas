@@ -1,5 +1,5 @@
-//! Selected older SLDPRT files: display saved strips only after independent
-//! checks against the stored body. This never relaxes solid conversion.
+//! Selected older SLDPRT files: independently checked display strips or
+//! a checked single-solid conversion for symmetric version-11000 parts.
 use std::{path::Path, process::Stdio};
 
 use glam::{DVec3, Vec3};
@@ -24,16 +24,25 @@ pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static 
         return Ok((mesh, label));
     };
 
-    let reply = loaders::run_with_stdin(
-        "formatlas-cad-preview",
-        &["--watch", "--check-display"],
-        path,
-        stdin,
-    )?;
+    let mode = if version == 11000 {
+        "--legacy-part"
+    } else {
+        "--check-display"
+    };
+    let reply = loaders::run_with_stdin("formatlas-cad-preview", &["--watch", mode], path, stdin)?;
     if loaders::source_stamp(path).as_ref() != Some(&stamp) {
         return Err("The part changed. Reopen it to see the new version.".into());
     }
-    let mesh = decode(&display, &reply, version).ok_or(INVALID)?;
+    preview(&display, &reply, version)
+}
+
+fn preview(display: &[u8], reply: &[u8], version: u32) -> LoadResult<(Geometry, &'static str)> {
+    if version == 11000 && !reply.starts_with(b"formatlas-display-check-v2 ") {
+        let mesh = step::decode(reply)?;
+        let label = Preview::SolidWorks.label(mesh.coarse);
+        return Ok((mesh, label));
+    }
+    let mesh = decode(display, reply, version).ok_or(INVALID)?;
     Ok((mesh, "SOLIDWORKS · Experimental saved mesh · Not a solid"))
 }
 
@@ -247,6 +256,23 @@ mod tests {
                 "{old}"
             );
         }
+    }
+
+    #[test]
+    fn only_11000_can_receive_a_checked_solid_instead_of_display_properties() {
+        let mut bytes = b"formatlas-mesh-v4\n1 3 detail mm 1\n".to_vec();
+        for point in [Vec3::ZERO, Vec3::X, Vec3::Y] {
+            for v in [point, Vec3::Z] {
+                bytes.extend(v.to_array().into_iter().flat_map(f32::to_le_bytes));
+            }
+        }
+        bytes.extend([0u32, 1, 2].into_iter().flat_map(u32::to_le_bytes));
+        let (mesh, label) = preview(&[], &bytes, 11000).unwrap();
+        assert_eq!(label, Preview::SolidWorks.label(false));
+        assert!(mesh.measure_source.is_none());
+        assert!(preview(&[], &bytes, 9000).is_err());
+        bytes.pop();
+        assert!(preview(&[], &bytes, 11000).is_err());
     }
 
     fn tetrahedron(older: bool) -> Vec<u8> {

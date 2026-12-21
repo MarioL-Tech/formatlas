@@ -98,7 +98,7 @@ INVENTOR_ANALYTIC = INVENTOR_DECODE | {
     ("inventor", "feature.thread-definition-layout-native", "warning"),
     ("inventor", "appearance.face-override-unresolved", "warning"),
 }
-INVENTOR_FACE_LIMIT = 512
+FACE_LIMIT = 512
 INVENTOR_BLEND_HISTORY = {
     "feature.edge-sample-fitted", "feature.split-face-controls-assumed",
     "feature.split-face-selection-native", "feature.mirror-operands-native",
@@ -162,6 +162,19 @@ SOLIDWORKS_EXPORT = {
     ("step", "source.association-omitted", "info"),
     ("export", "native.records-omitted", "warning", "passthrough_record_omitted"),
     ("export", "evaluation.missing", "warning", "parametric_record_omitted"),
+}
+
+# Legacy conversion does not tolerate unknown rollback, suppression,
+# feature operations, geometry or presentation. Only retained history,
+# sketch constraints and unrelated CAM records were observed.
+LEGACY_SOLID_DECODE = {
+    ("sldprt", "feature.archive-layout-assumed", "warning", "feature_history_retained"),
+    ("sldprt", "design.sketch-helper-left-out", "warning", "decode_diagnostic"),
+    ("sldprt", "design.sketch-relation-native", "warning", "decode_diagnostic"),
+    ("sldprt", "design.sketch-dimension-circle", "warning", "decode_diagnostic"),
+} | {
+    ("sldprt", code, "warning", "process_record_omitted")
+    for code in ("cam.tools-native", "cam.crib-native", "cam.post-native", "cam.member-unsupported")
 }
 
 
@@ -293,19 +306,24 @@ def alibre_part(source, check):
     )
 
 
-def solidworks_part(source, check, losses):
+def solidworks_part(source, check, losses, *, legacy=False):
     dialects = source["identity"]["dialects"]
     primary = dialects["primary"]
-    if primary["dialect"] != "sldprt:sw-version-12000-plus":
-        return False
     version = primary["declared"]["sw_version"]
     model = check["entity_counts"]
+    if legacy:
+        if not (primary["dialect"] == "sldprt:sw-version-pre-12000" and version == "11000"
+                and model["bodies"] == 1 and 1 <= model["faces"] <= FACE_LIMIT and check["findings"] == []
+                and allowed(source["losses"], LEGACY_SOLID_DECODE, match_kind=True)):
+            return False
+    elif (primary["dialect"] != "sldprt:sw-version-12000-plus"
+          or version not in ("14000", "17000", "19000")):
+        return False
     coverage = source["coverage"]
     display = [loss for loss in losses
                if loss["code"]["value"]["code"] == "tessellation.requires-ap242"]
     return (
-        version in ("14000", "17000", "19000")
-        and primary["declared"]["storage_version"] == version
+        primary["declared"]["storage_version"] == version
         and dialects["extra"] and all(d["dialect"] == "parasolid:format-13006"
                                      and d["admission"]["kind"] == "admitted"
                                      for d in dialects["extra"])
@@ -384,7 +402,28 @@ def display_losses(losses, version):
                     if x["code"]["value"]["code"] == manager[1]))
 
 
-def display_properties(result):
+def repeated_moment(doc, body):
+    # Two equal principal moments leave the corresponding directions
+    # undefined. Neither direction is used for placement or geometry.
+    reason = "mass.principal-axes-degenerate"
+    if doc["unavailable"] != {"undefined": {reason: 2}}:
+        return False
+    axes = body["principal_axes"]
+    moments = [display_quantity(q, "mm5") for q in body["principal_moments"]]
+    if len(axes) != 3 or len(moments) != 3:
+        return False
+    missing = []
+    for axis, moment in zip(axes, moments):
+        if axis["status"] == "measured":
+            continue
+        if (axis["status"] != "unavailable" or axis["category"] != "undefined"
+                or axis["reason"] != reason or axis["entity"] != body["body"]):
+            return False
+        missing.append(moment)
+    return len(missing) == 2 and math.isclose(*missing, rel_tol=1e-12)
+
+
+def display_properties(result, *, legacy_solid=False):
     """Verify the original B-rep independently of the untrusted display mesh."""
     source = result["decode_report"]
     identity = source["identity"]
@@ -409,11 +448,16 @@ def display_properties(result):
             and coverage["object_stream_class_map_reconciled_configuration_count"] == 1
             and source["transfer"]["kind"] == "geometry" and source["transfer"]["geometry_transferred"] is True
             and display_losses(source["losses"], version)
-            and measured["caveats"] == [] and doc["unavailable"] == {} and doc["work"]["exhausted"] is False
+            and measured["caveats"] == [] and doc["work"]["exhausted"] is False
             and doc["surfaces"] == 0 and doc["bodies"] == len(measured["bodies"]) == 1):
         raise ValueError(UNSUPPORTED)
 
     body = measured["bodies"][0]
+    if legacy_solid:
+        if version != "11000" or not repeated_moment(doc, body):
+            raise ValueError(UNSUPPORTED)
+    elif doc["unavailable"] != {}:
+        raise ValueError(UNSUPPORTED)
     faces = doc["faces"]
     # The reviewed solids use these analytic carriers, not procedural faces.
     kinds = body["surface_kinds"]
@@ -494,16 +538,20 @@ def sketch_warning(loss):
 def inventor_face_checks(result, report, body, blends=None):
     # The STEP warning covers both radius sign changes and self-intersection.
     # Only ordinary ring tori are eligible, and OCCT must verify every trim.
-    faces = result["measure"]["faces"]
     blends = dict(blends or {})
-    if not (original_geometry(result, report, "inventor") and len(blends) == inventor_blend_count(report)
-            and 1 <= len(faces) == report["check_report"]["entity_counts"]["faces"] <= INVENTOR_FACE_LIMIT):
+    if not original_geometry(result, report, "inventor") or len(blends) != inventor_blend_count(report):
+        raise ValueError(UNSUPPORTED)
+    return face_checks(result, report, body, blends, normalized_inventor(report))
+
+
+def face_checks(result, report, body, blends, normalized, *, shared_planes=False):
+    faces = result["measure"]["faces"]
+    if not 1 <= len(faces) == report["check_report"]["entity_counts"]["faces"] <= FACE_LIMIT:
         raise ValueError(UNSUPPORTED)
     records = []
     seen = set()
     rings = 0
     cylinders = 0
-    normalized = normalized_inventor(report)
     step = report["export"]["census"]["counts"]
     for face in faces:
         carrier = face["carrier"]
@@ -547,7 +595,14 @@ def inventor_face_checks(result, report, body, blends=None):
     if normalized:
         if not rings or rings != step.get("TOROIDAL_SURFACE", 0):
             raise ValueError(UNSUPPORTED)
-    elif cylinders != step.get("CYLINDRICAL_SURFACE", 0) or len(faces)-cylinders != step.get("PLANE", 0):
+    elif cylinders != step.get("CYLINDRICAL_SURFACE", 0):
+        raise ValueError(UNSUPPORTED)
+    elif shared_planes:
+        # Multiple coplanar hole bottoms may share a STEP plane. OCCT
+        # still has to verify each trimmed face in the original order.
+        if not 1 <= step.get("PLANE", 0) <= len(faces) - cylinders:
+            raise ValueError(UNSUPPORTED)
+    elif len(faces) - cylinders != step.get("PLANE", 0):
         raise ValueError(UNSUPPORTED)
     checks = " ".join(records)
     if blends or len(checks) > 96 * 1024:  # Bound the single argument passed to the native reader.
@@ -555,7 +610,7 @@ def inventor_face_checks(result, report, body, blends=None):
     return checks
 
 
-def supported(report, extension="f3d", cache_app=None):
+def supported(report, extension="f3d", cache_app=None, *, legacy=False):
     source = report["decode_report"]
     primary = source["identity"]["dialects"]["primary"]
     check = report["check_report"]
@@ -572,7 +627,7 @@ def supported(report, extension="f3d", cache_app=None):
         decode_policy, export_policy = ALIBRE_DECODE, ALIBRE_EXPORT
         bodies, poles = 1, 0
     elif extension == "sldprt":
-        if not solidworks_part(source, check, export_losses):
+        if not solidworks_part(source, check, export_losses, legacy=legacy):
             return False
         export_losses = [l for l in export_losses
                          if l["code"]["value"]["code"] != "tessellation.requires-ap242"]
@@ -602,7 +657,7 @@ def supported(report, extension="f3d", cache_app=None):
         decode_policy, export_policy = INVENTOR_DECODE, INVENTOR_EXPORT
         blends = inventor_blend_count(report)
         if normalized_inventor(report):
-            if not 1 <= step.get("TOROIDAL_SURFACE", 0) <= model["faces"] <= INVENTOR_FACE_LIMIT:
+            if not 1 <= step.get("TOROIDAL_SURFACE", 0) <= model["faces"] <= FACE_LIMIT:
                 return False
             export_policy = INVENTOR_EXPORT | {("step", "geometry.analytic-surface-normalized", "warning")}
             if blends:
@@ -622,7 +677,7 @@ def supported(report, extension="f3d", cache_app=None):
             return False
         elif retained_sketch(report):
             # Only the saved solid is displayed, never a sketch rebuild.
-            if (not 1 <= model["faces"] <= INVENTOR_FACE_LIMIT
+            if (not 1 <= model["faces"] <= FACE_LIMIT
                     or step.get("PLANE", 0) + step.get("CYLINDRICAL_SURFACE", 0) != model["faces"]):
                 return False
             decode_losses = [loss for loss in decode_losses if not sketch_warning(loss)]
@@ -683,7 +738,7 @@ def measure(report, extension, *selectors):
     return json.loads(report.read_bytes())
 
 
-def preview(extension):
+def preview(extension, *, legacy_body=None):
     report = Path("/tmp/report.json")
     step = Path("/tmp/part.step")
     cache_app = solidcraft_cache("/input.sc") if extension == "sc" else None
@@ -698,15 +753,29 @@ def preview(extension):
     if report.stat().st_size > 8 * MIB:
         sys.exit(UNSUPPORTED)
     result = json.loads(report.read_bytes())
-    if not supported(result, extension, cache_app):
+    legacy = legacy_body is not None
+    if not supported(result, extension, cache_app, legacy=legacy):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
     volume_formats = {"sldprt": "sldprt", "ad_prt": "alibre", "ipt": "inventor"}
     if extension in volume_formats:
-        measured = measure(report, extension)
+        measured = legacy_body if legacy else measure(report, extension)
         args.append(str(saved_volume(measured, result, volume_formats[extension])))
-        if extension == "ipt" and inventor_blend_count(result):
+        if legacy:
+            body, = measured["measure"]["bodies"]
+            entities = measure(report, extension, "--faces")
+            faces = entities["measure"]
+            if (not original_geometry(entities, result, "sldprt")
+                    or entities["decode_report"] != measured["decode_report"]
+                    or faces["caveats"] != [] or faces["document"]["unavailable"] != {}
+                    or faces["document"]["work"]["exhausted"] is not False
+                    or faces["document"]["faces"] != body["faces"]
+                    or any(faces["document"]["orientation"].values())):
+                sys.exit(UNSUPPORTED)
+            args.append(body_checks([body]))
+            args.append(face_checks(entities, result, body["body"], {}, False, shared_planes=True))
+        elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends
             body, = measured["measure"]["bodies"]
@@ -727,11 +796,12 @@ def preview(extension):
 
 def sandbox(source, flags):
     check_display = "--check-display" in flags
+    legacy = "--legacy-part" in flags
     extension = source.suffix.lower().removeprefix(".")
     if extension == "solidcraft":
         extension = "sc"
     if (extension not in ("f3d", "ipt", "iam", "sc", "sldprt", "ad_prt", "catpart", "prt")
-            or (check_display and extension != "sldprt")):
+            or ((check_display or legacy) and extension != "sldprt")):
         sys.exit(UNSUPPORTED)
     if not source.is_file() or source.stat().st_size > 64 * MIB:
         sys.exit("CAD conversions require a regular file up to 64 MiB.")
@@ -753,7 +823,7 @@ def sandbox(source, flags):
         if extension in ("iam", "prt"):
             module = "inventor_assembly.py" if extension == "iam" else "nx_display.py"
             args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
-        elif not check_display:
+        elif not check_display and (not legacy or shutil.which("formatlas-step-mesh")):
             programs.append(("formatlas-step-mesh", "/mesh"))
             if extension == "ipt":
                 module = Path(__file__).resolve().with_name("inventor_blends.py")
@@ -774,13 +844,15 @@ def sandbox(source, flags):
 
 
 def main(args):
-    if not args or args[:-1] not in ([], ["--watch"], ["--check-display"], ["--watch", "--check-display"]):
+    if not args or args[:-1] not in ([], ["--watch"], ["--check-display"], ["--watch", "--check-display"],
+                                     ["--legacy-part"], ["--watch", "--legacy-part"]):
         sys.exit(UNSUPPORTED)
     *flags, operand = args
     check_display = "--check-display" in flags
+    legacy = "--legacy-part" in flags
     if __file__ != "/preview.py":
         source = Path(operand)
-        if check_display and source.suffix.lower() != ".sldprt":
+        if (check_display or legacy) and source.suffix.lower() != ".sldprt":
             sys.exit(UNSUPPORTED)
         resolved = source.resolve(strict=True)
         if (source.suffix.lower() != resolved.suffix.lower()
@@ -788,7 +860,7 @@ def main(args):
             sys.exit(UNSUPPORTED)
         sandbox(resolved, flags)
     else:
-        if check_display and operand != "sldprt":
+        if (check_display or legacy) and operand != "sldprt":
             sys.exit(UNSUPPORTED)
         if "--watch" in flags:
             threading.Thread(target=watch_tab, daemon=True).start()
@@ -822,8 +894,16 @@ def main(args):
                     OverflowError, RuntimeError, struct.error, subprocess.CalledProcessError):
                 sys.exit(inventor_assembly.ERROR)
             sys.stdout.buffer.write(output)
-        elif check_display:
-            print(display_properties(measure(Path("/tmp/report.json"), operand)))
+        elif check_display or legacy:
+            measured = measure(Path("/tmp/properties.json"), operand)
+            # Keep the display-only protocol strict. When a repeated mass
+            # moment prevents that check, use the separate solid checks;
+            # no display triangles are used to reconstruct the body.
+            if legacy and measured["measure"]["document"]["unavailable"]:
+                display_properties(measured, legacy_solid=True)
+                preview(operand, legacy_body=measured)
+            else:
+                print(display_properties(measured))
         else:
             preview(operand)
 
