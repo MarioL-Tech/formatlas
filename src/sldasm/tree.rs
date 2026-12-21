@@ -21,6 +21,7 @@ pub(super) struct Tree {
     pub stale: bool,
     pub rows: Vec<Row>,
     pub graphics: Option<super::graphics::Layout>,
+    pub split: Option<Box<super::graphics::split::Layout>>,
 }
 
 impl Tree {
@@ -86,12 +87,12 @@ struct Occurrence<'a> {
     flexible: bool,
 }
 
-pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
+pub(super) fn document(bytes: &[u8]) -> LoadResult<Document<'_>> {
     if bytes.len() > MAX_XML_BYTES {
         return Err(LIMIT.into());
     }
     let source = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
-    let doc = Document::parse_with_options(
+    Document::parse_with_options(
         source,
         ParsingOptions {
             allow_dtd: false,
@@ -100,10 +101,14 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
         },
     )
     .map_err(|error| match error {
-        roxmltree::Error::NodesLimitReached => LIMIT,
-        _ => INVALID,
-    })?;
-    let root = doc.root_element();
+        roxmltree::Error::NodesLimitReached => LIMIT.into(),
+        _ => INVALID.into(),
+    })
+}
+
+pub(super) fn objects<'a, 'input>(
+    root: Node<'a, 'input>,
+) -> LoadResult<HashMap<Id, Node<'a, 'input>>> {
     if !root.has_tag_name((NS, "swSolidWorks")) {
         return Err(INVALID.into());
     }
@@ -128,6 +133,13 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
     }
 
     check_count(root, objects.len())?;
+    Ok(objects)
+}
+
+pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
+    let doc = document(bytes)?;
+    let root = doc.root_element();
+    let objects = objects(root)?;
     let mut sections = HashMap::new();
     for node in elements(
         root,
@@ -268,6 +280,20 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
             None
         };
     Ok(Tree {
+        split: if !stale
+            && configurations.len() == 1
+            && root.attribute("swVersion") == Some("17000")
+            && files.len() == rows.len() + 1
+            && models.len() == files.len()
+            && sections
+                .get("swExtFeatureList")
+                .is_none_or(|node| node.first_element_child().is_none())
+        {
+            super::graphics::split::layout(objects[&active], config_node, &objects, &rows)
+                .map(Box::new)
+        } else {
+            None
+        },
         configuration: configuration.into(),
         stale,
         rows,

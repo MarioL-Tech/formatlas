@@ -45,11 +45,15 @@ pub fn open(path: &Path) -> LoadResult<Saved> {
         "Could not read the saved SOLIDWORKS assembly structure. Export STEP for 3D viewing.",
     )?;
     let mut tree = tree::parse(&members.xml)?;
-    let mesh = members
-        .display
-        .as_deref()
-        .and_then(|bytes| graphics::decode(bytes, &tree));
+    let mesh = members.display.as_deref().and_then(|bytes| {
+        if tree.split.is_some() {
+            graphics::split::decode(bytes, &tree, members.split.as_ref()?)
+        } else {
+            graphics::decode(bytes, &tree)
+        }
+    });
     tree.graphics = None;
+    tree.split = None;
     Ok(Saved {
         tree,
         image: members.png.as_deref().and_then(preview),
@@ -83,10 +87,18 @@ impl Saved {
             mesh: self
                 .mesh
                 .filter(|_| renderer_available)
-                .map(|(geometry, states)| SavedMesh {
-                    model: Model::new(CadMesh::Step(geometry), "SOLIDWORKS · Saved mesh"),
-                    states,
-                    showing: false,
+                .map(|(geometry, states)| {
+                    let mut model = Model::new(CadMesh::Step(geometry), "SOLIDWORKS · Saved mesh");
+                    // A single saved state needs no choice. With multiple
+                    // states, stay in Structure until one is selected.
+                    if let [(_, mask)] = states.as_slice() {
+                        model.apply_saved_visibility(mask);
+                    }
+                    SavedMesh {
+                        model,
+                        showing: states.len() == 1,
+                        states,
+                    }
                 }),
         }
     }

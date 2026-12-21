@@ -43,10 +43,10 @@ Keep measurement pins temporary and tab-local by default.
   mesh below does not reconstruct solids. For the NIST MTC Rev-D assembly,
   cadmpeg 0.7.11 did not transfer assembly geometry. All eight companion
   parts (version 9000) produced STEP files but failed the part policy.
-  Two reported unpaired shell edges. A second, nested assembly (version
-  17000) had no matching compact face tables. Verify alternative layouts,
-  parent and world placements, suppression, flexible and virtual components
-  separately. Never follow stored paths automatically.
+  Two reported unpaired shell edges. The nested sample below has only
+  identity placements. Verify nontrivial parent and world placements,
+  suppression, flexible and virtual components separately. Never follow
+  stored paths automatically.
 
 An isolated Open Cascade XCAF probe resolved a two-level STEP assembly
 with four occurrences of one block. The ordinary mesh reader reproduced
@@ -152,7 +152,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   other body is 640 or 1,408 mm³. Incorrect individual bounds or volume
   are rejected even when the total volume matches. A separate assembly
   probe failed at container decoding, before occurrence resolution.
-  Keep 3D assembly import disabled. A CATPart probe with strict rejection disabled
+  Keep assembly solid conversion disabled. A CATPart probe with strict rejection disabled
   for diagnosis yielded 35 of 40 faces and no solid. Never use that
   fallback for previews.
 - **CAD-12** — [Alibre saved solids](alibre.md). Of 24 Alibre Design
@@ -236,6 +236,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   The two named states show 36 and 10 occurrences (436,251 and 138,021
   triangles), although no reference is flagged hidden. Use explicit state
   selection, not an inferred default. No measurements on display meshes.
+- **CAD-12 — nested SOLIDWORKS saved graphics:** matched all 600 faces
+  in a version-17000 display list to the separate tessellation stream.
+  Both embedded documents match the outer assembly. Independently checked
+  10,106 vertex slots and 6,918 triangles. A 10 nm endpoint comparison
+  closed 80 otherwise unmatched edges without moving vertices; 100 nm
+  collapsed six triangles. Eleven tiny triangles on one face disagree
+  with at least one saved normal. Keep the saved winding: flipping individual
+  facets breaks edge pairing. The embedded part's strict solid conversion
+  still fails; the display preview neither reconstructs nor measures it.
 
 ### Older SOLIDWORKS parts
 

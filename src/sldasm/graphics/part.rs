@@ -1,6 +1,6 @@
 //! Selected older SLDPRT files: display saved strips only after independent
 //! checks against the stored body. This never relaxes solid conversion.
-use std::{collections::HashMap, path::Path, process::Stdio};
+use std::{path::Path, process::Stdio};
 
 use glam::{DVec3, Vec3};
 use roxmltree::{Document, Node, ParsingOptions};
@@ -153,17 +153,12 @@ fn checked(mesh: Mesh, [volume, area, x0, y0, z0, x1, y1, z1]: [f64; 8]) -> Opti
         return None;
     }
 
-    let mut edges = HashMap::new();
+    let keys: Vec<_> = mesh.vertices.iter().map(|&(p, _)| key(p)).collect();
+    super::closed(&mesh, &keys)?;
     let mut six_volume = 0.;
     let mut double_area = 0.;
-    for (i, t) in mesh.indices.chunks_exact(3).enumerate() {
+    for t in mesh.indices.chunks_exact(3) {
         let [a, b, c] = [t[0], t[1], t[2]].map(|j| mesh.vertices[j as usize].0);
-        let [u, v, w] = [a, b, c].map(key);
-        for edge in [(u, v), (v, w), (w, u)] {
-            if edge.0 == edge.1 || edges.insert(edge, i).is_some() {
-                return None;
-            }
-        }
         let [a, b, c] = [a, b, c].map(|p| p.as_dvec3());
         let cross = (b - a).cross(c - a);
         double_area += cross.length();
@@ -174,22 +169,6 @@ fn checked(mesh: Mesh, [volume, area, x0, y0, z0, x1, y1, z1]: [f64; 8]) -> Opti
     let area_mm2 = double_area * 1e6 / 2.;
     let volume_mm3 = six_volume * 1e9 / 6.;
     if (area_mm2 / area - 1.).abs() > 0.001 || (volume_mm3 / volume - 1.).abs() > 0.001 {
-        return None;
-    }
-    // Each edge needs one opposite and all triangles must be reachable.
-    let mut visited = vec![false; mesh.indices.len() / 3];
-    let mut pending = vec![0];
-    while let Some(i) = pending.pop() {
-        if std::mem::replace(&mut visited[i], true) {
-            continue;
-        }
-        let t = &mesh.indices[3 * i..3 * i + 3];
-        let [u, v, w] = [t[0], t[1], t[2]].map(|j| key(mesh.vertices[j as usize].0));
-        for reverse in [(v, u), (w, v), (u, w)] {
-            pending.push(*edges.get(&reverse)?);
-        }
-    }
-    if visited.contains(&false) {
         return None;
     }
     geometry(
