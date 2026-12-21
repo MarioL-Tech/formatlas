@@ -155,11 +155,25 @@ impl Docx {
                         return Err(PREVIEW_LIMIT.into());
                     }
                     let mut spans = Vec::new();
+                    let mut field = Field::default();
                     for inline in node.children() {
                         if inline.has_tag_name((ns, "r")) {
-                            append_span(&mut spans, run_text(inline, ns), None);
-                        } else if inline.has_tag_name((ns, "hyperlink")) {
-                            let link = if let Some(id) = inline.attribute((rel_ns, "id")) {
+                            field.run(inline, ns, &mut spans);
+                        } else if inline.has_tag_name((ns, "hyperlink"))
+                            || inline.has_tag_name((ns, "fldSimple"))
+                        {
+                            let link = if inline.has_tag_name((ns, "fldSimple")) {
+                                inline
+                                    .attribute((ns, "instr"))
+                                    .and_then(reference_link)
+                                    .filter(|_| {
+                                        !inline.descendants().any(|child| {
+                                            child != inline
+                                                && (child.has_tag_name((ns, "fldSimple"))
+                                                    || child.has_tag_name((ns, "fldChar")))
+                                        })
+                                    })
+                            } else if let Some(id) = inline.attribute((rel_ns, "id")) {
                                 links.get(id).and_then(|url| url.clone()).map(Link::Web)
                             } else {
                                 inline
@@ -174,10 +188,17 @@ impl Docx {
                                 }
                                 add_bookmark(child, ns, paragraphs.len(), &mut bookmarks);
                             }
-                            append_span(&mut spans, text, link);
+                            if field.depth == 0 {
+                                append_span(&mut spans, text, link);
+                            } else {
+                                field.invalid = true;
+                                field.text.push_str(&text);
+                            }
                         }
                         add_bookmark(inline, ns, paragraphs.len(), &mut bookmarks);
                     }
+                    // An unclosed field must not link the rest of the paragraph.
+                    append_span(&mut spans, field.text, None);
                     text_len += spans.iter().map(|span| span.text.len()).sum::<usize>();
                     span_count += spans.len();
                     if text_len > TEXT_LIMIT || span_count > SPAN_LIMIT {
@@ -196,7 +217,7 @@ impl Docx {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui) {
-        ui.weak("Shows body text, table text and ordinary links. Page layout, formatting, images and embedded content are not shown.");
+        ui.weak("Body and table text only. Cross-references show saved values. Page layout, formatting, images and embedded content are not shown.");
         let jump = self.pending_jump.take();
         egui::ScrollArea::vertical()
             .auto_shrink(false)
@@ -367,25 +388,98 @@ fn web_url(target: &str) -> Option<Arc<str>> {
     .then(|| Arc::from(url.as_str()))
 }
 
+// Read the stored result only. Never resolve files or evaluate instructions.
+fn reference_link(instruction: &str) -> Option<Link> {
+    let mut tokens = instruction.split_ascii_whitespace();
+    let kind = tokens.next()?;
+    let name = tokens.next()?;
+    if !(kind.eq_ignore_ascii_case("REF") || kind.eq_ignore_ascii_case("PAGEREF"))
+        || !name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        || !tokens.any(|token| token.eq_ignore_ascii_case(r"\h"))
+    {
+        return None;
+    }
+    Some(Link::Bookmark(name.to_owned()))
+}
+
+// Complex fields can split both the instruction and its result across runs.
+// Only link a complete, non-nested field within a single paragraph.
+#[derive(Default)]
+struct Field {
+    depth: usize,
+    instruction: String,
+    separated: bool,
+    invalid: bool,
+    text: String,
+}
+
+impl Field {
+    fn run(&mut self, run: Node<'_, '_>, ns: &str, spans: &mut Vec<Span>) {
+        for child in run
+            .children()
+            .filter(|n| n.tag_name().namespace() == Some(ns))
+        {
+            match child.tag_name().name() {
+                "fldChar" => match child.attribute((ns, "fldCharType")) {
+                    Some("begin") => {
+                        self.invalid |= self.depth > 0;
+                        self.depth += 1;
+                    }
+                    Some("separate") if self.depth > 0 => {
+                        self.invalid |= self.separated || !self.text.is_empty();
+                        self.separated = true;
+                    }
+                    Some("end") if self.depth > 0 => {
+                        self.depth -= 1;
+                        if self.depth == 0 {
+                            let field = std::mem::take(self);
+                            let link = if field.separated && !field.invalid {
+                                reference_link(&field.instruction)
+                            } else {
+                                None
+                            };
+                            append_span(spans, field.text, link);
+                        }
+                    }
+                    _ => self.invalid = self.depth > 0,
+                },
+                "instrText" if self.depth > 0 => {
+                    self.invalid |= self.separated;
+                    self.instruction.push_str(child.text().unwrap_or_default());
+                }
+                _ if self.depth > 0 => push_text(child, &mut self.text),
+                _ => {
+                    let mut text = String::new();
+                    push_text(child, &mut text);
+                    append_span(spans, text, None);
+                }
+            }
+        }
+    }
+}
+
 fn run_text(run: Node<'_, '_>, ns: &str) -> String {
     let mut text = String::new();
     for child in run.children() {
-        if child.tag_name().namespace() != Some(ns) {
-            continue;
-        }
-        match child.tag_name().name() {
-            "t" => {
-                for node in child.children().filter(|node| node.is_text()) {
-                    text.push_str(node.text().unwrap_or_default());
-                }
-            }
-            "tab" => text.push('\t'),
-            "br" | "cr" => text.push('\n'),
-            "noBreakHyphen" => text.push('\u{2011}'),
-            _ => {}
+        if child.tag_name().namespace() == Some(ns) {
+            push_text(child, &mut text);
         }
     }
     text
+}
+
+fn push_text(child: Node<'_, '_>, text: &mut String) {
+    match child.tag_name().name() {
+        "t" => {
+            for node in child.children().filter(|node| node.is_text()) {
+                text.push_str(node.text().unwrap_or_default());
+            }
+        }
+        "tab" => text.push('\t'),
+        "br" | "cr" => text.push('\n'),
+        "noBreakHyphen" => text.push('\u{2011}'),
+        _ => {}
+    }
 }
 
 fn add_bookmark(
@@ -484,6 +578,72 @@ mod tests {
         );
         assert_eq!(doc.paragraphs[3][0].text, "Local file");
         assert_eq!(doc.paragraphs[3][0].link, None);
+    }
+
+    #[test]
+    fn follows_saved_cross_references_without_recalculating_fields() {
+        let body = format!(
+            r#"<w:document xmlns:w="{WORD_NS}"><w:body>
+            <w:p><w:fldSimple w:instr=" PAGEREF _Ref123 \h ">
+                <w:r><w:t>42</w:t></w:r>
+            </w:fldSimple></w:p>
+            <w:p><w:r><w:t>See </w:t></w:r>
+                <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+                <w:r><w:instrText> RE</w:instrText></w:r>
+                <w:r><w:instrText>F _Ref123 \r \h \* MERGEFORMAT </w:instrText></w:r>
+                <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+                <w:r><w:t>Section </w:t></w:r><w:r><w:t>5</w:t></w:r>
+                <w:r><w:fldChar w:fldCharType="end"/></w:r>
+                <w:r><w:t>.</w:t></w:r>
+            </w:p>
+            <w:p><w:bookmarkStart w:name="_Ref123" w:id="7"/><w:r><w:t>Target</w:t></w:r></w:p>
+            </w:body></w:document>"#
+        );
+        let doc = Docx::from_document(&xml(&body, "test").unwrap(), &HashMap::new()).unwrap();
+        let link = Some(Link::Bookmark("_Ref123".into()));
+        assert_eq!(doc.bookmarks["_Ref123"], 2);
+        assert_eq!(doc.paragraphs[0][0].text, "42");
+        assert_eq!(doc.paragraphs[0][0].link, link);
+        let line = &doc.paragraphs[1];
+        assert_eq!(line.len(), 3);
+        assert_eq!(line[0].text, "See ");
+        assert_eq!(line[1].text, "Section 5");
+        assert_eq!(line[1].link, link);
+        assert_eq!(line[2].text, ".");
+        assert_eq!(line[2].link, None);
+    }
+
+    #[test]
+    fn unsupported_or_incomplete_fields_are_inert_saved_text() {
+        let body = format!(
+            r#"<w:document xmlns:w="{STRICT_WORD_NS}"><w:body>
+            <w:p><w:fldSimple w:instr="REF name"><w:r><w:t>Plain</w:t></w:r></w:fldSimple>
+                <w:fldSimple w:instr="INCLUDETEXT file:///local \h"><w:r><w:t> cached</w:t></w:r></w:fldSimple>
+            </w:p>
+            <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>
+                <w:r><w:instrText>REF name \h</w:instrText></w:r>
+                <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+                <w:r><w:t>Unclosed</w:t></w:r>
+            </w:p>
+            <w:p><w:bookmarkStart w:name="name" w:id="7"/><w:r><w:t>Next</w:t></w:r></w:p>
+            <w:p><w:r><w:fldChar w:fldCharType="begin"/>
+                <w:instrText>REF name \h</w:instrText><w:fldChar w:fldCharType="separate"/>
+                <w:fldChar w:fldCharType="begin"/><w:instrText>PAGE</w:instrText>
+                <w:fldChar w:fldCharType="separate"/><w:t>Nested</w:t>
+                <w:fldChar w:fldCharType="end"/><w:fldChar w:fldCharType="end"/></w:r></w:p>
+            <w:p><w:fldSimple w:instr="REF name \h">
+                <w:r><w:fldChar w:fldCharType="begin"/><w:t>Malformed</w:t></w:r>
+            </w:fldSimple></w:p>
+            </w:body></w:document>"#
+        );
+        let doc = Docx::from_document(&xml(&body, "test").unwrap(), &HashMap::new()).unwrap();
+        let expected = ["Plain cached", "Unclosed", "Next", "Nested", "Malformed"];
+        assert_eq!(doc.paragraphs.len(), expected.len());
+        for (line, text) in doc.paragraphs.iter().zip(expected) {
+            assert_eq!(line.len(), 1);
+            assert_eq!(line[0].text, text);
+            assert_eq!(line[0].link, None);
+        }
     }
 
     #[test]

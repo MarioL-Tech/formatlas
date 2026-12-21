@@ -16,10 +16,14 @@ The prototype changes tools with the active file:
 | Supported formats | What you can do | Access |
 | --- | --- | --- |
 | Fusion (`.f3d`, experimental) | [Preview single- or multi-body parts](docs/fusion.md) converted locally. Hidden bodies may appear. No measurements, assemblies, history or `.f3z`. Export STEP from Fusion if a file is refused. | Read-only |
-| STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. STEP shows finely tessellated surfaces with smooth curved shading, not an assembly tree; OBJ shows geometry without materials. | Read-only |
-| DXF | Pan and zoom model space, measure supported lines, circles and arcs, or export the model-space drawing as SVG. No paper-space layout switching or CAD editing. | Read-only |
+| Inventor (`.ipt`, experimental) | [View a single saved solid](docs/inventor.md), including selected formed sheet-metal parts. No assemblies, drawings, flat pattern generation, model-state switching, annotations, history or measurements. | Read-only |
+| Alibre (`.AD_PRT`, experimental) | [Preview one saved solid](docs/alibre.md) from selected Alibre Design parts. No assemblies, sheet metal, history or measurements. | Read-only |
+| SOLIDWORKS (`.sldprt`, experimental) | [Preview saved solids](docs/solidworks.md) from selected single-configuration parts. Select, hide and isolate individual bodies. No assemblies, drawings, history, PMI or measurements. | Read-only |
+| SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |
+| STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. Browse and isolate parts in supported STEP assemblies. OBJ shows geometry without materials. | Read-only |
+| DXF | Switch between model space and supported paper sheets. Pan and zoom either view. Measure supported lines, circles and arcs or export SVG in model space only. | Read-only |
 | PDF | Scroll continuously, jump by page number or an internal link, and open web links by clicking. Use **Ctrl+wheel** to zoom, or export the page at the center of the view as PNG. | Read-only |
-| DOCX | Read body and table text, follow bookmark links, or open HTTP(S) links by clicking. No page layout, embedded content, or field-based cross-references. | Read-only |
+| DOCX | Read body and table text, follow bookmarks and saved cross-references, or click HTTP(S) links. No page layout or embedded content. | Read-only |
 | Local audio and video, including WAV, MP3, FLAC, MP4, WebM, and MKV | Use the centered play/pause and 10-second skip controls, seek on the timeline, or adjust volume on the right. Switching tabs pauses playback. Codec support depends on the GStreamer plugins installed. | Read-only |
 | GIF | Pan, zoom, fit, and play or pause animated GIFs within the preview limits. Draw and export on the first frame. Larger GIFs fall back to a still preview. | Read-only |
 | PNG, JPEG, WebP, BMP, TIFF, ICO, SVG | Pan, zoom, and fit a still preview. Animation and multi-image navigation aren't supported. | Read-only |
@@ -31,8 +35,9 @@ The prototype changes tools with the active file:
 | CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
 | JSON | Edit highlighted UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |
-| FreeCAD (`.FCStd`, experimental) | Orbit, pan and zoom one visible saved Part shape or Part Design body. No recompute, assembly links, groups, materials or measurements. | Read-only |
+| FreeCAD (`.FCStd`, experimental) | Inspect saved Part shapes, Part Design bodies, rigid part groups and simple internal links. Select and isolate visible parts. No recompute, materials or measurements. | Read-only |
 | 3MF (`.3mf`) | Preview triangle build items and placed components. No materials, textures, slicing, or non-mesh geometry. | Read-only |
+| glTF 2.0 (`.glb`, `.gltf`) | View the default scene's static triangle meshes with node placements. Requires a single embedded binary or base64 buffer. No external resources, materials, textures, animation, skinning, morphs, sparse geometry or required extensions. | Read-only |
 
 Use **Files → Settings → CAD controls** to choose a preset or set your
 orbit and pan buttons and wheel direction. The default **Fusion 360** preset uses middle
@@ -42,12 +47,48 @@ angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
 
+Use **Section** to look inside a 3D model. Choose X, Y or Z and drag the
+slider along that axis. **Flip** keeps the opposite side and **Center**
+returns to 50%. The cut stays fixed to the model as you orbit and is
+included in print snapshots. It clips the displayed surfaces, with no
+filled caps or new CAD faces. The percentage is a display position, not
+a dimension. Turn off **Section** to restore measurements and pins.
+
+For supported STEP assemblies, multi-part FreeCAD previews and multi-body
+SOLIDWORKS parts, click a visible part in the model to reveal it in
+**Components**, or select a part or group in the tree.
+Click empty space to clear the highlight. While measuring, clicks go
+to the measurement tool. **Hide**, **Show** and **Isolate** affect that
+occurrence, not other copies of the part. **Show all** restores the whole
+model. Closing the panel keeps the filter. Measurements and printed views
+use only visible parts; the amber selection is not printed. Changing the
+filter ends the current measurement. Pins reappear when you restore the
+same set of visible parts. All these changes stay in the tab.
+
+The STEP tree requires one root and an unambiguous mapping from STEP occurrences
+to placed shapes (up to 4,096 rows and 32 levels below the root). Flattened
+models and ambiguous hierarchies can still open without a tree. Assemblies
+with detected missing references, external documents or saved invisibility
+are refused rather than silently showing a different assembly.
+
 Use **Measure** in STEP, IGES or BREP, then click the model.
 Near an edge it shows length; a cylindrical wall, sphere, or circular
 rim shows diameter and radius. A face starts a minimum-distance
 measurement; select a second face, rotating the model if needed.
 Use the menu next to **Measure** to choose a mode manually or see
 **Overall size** along the model's X, Y and Z axes.
+Choose **Center distance** and click two circular rims or cylindrical
+walls to measure the perpendicular spacing between their parallel axes.
+Clicking at different depths does not change the result. If the second
+pick misses or selects the same axis, the first stays selected.
+Choose **Wall thickness** and click inside a face of a single closed solid.
+The line runs perpendicular to that face into the material and stops at
+the first exit, including a cavity. This is a local reading, not a search
+for the thinnest wall. Avoid edges, seams and grazing intersections.
+Choose **Face area** and click a face to measure its trimmed surface,
+excluding openings. **Area / volume** reports total surface area (including
+cavity walls) and enclosed material volume for one valid closed solid.
+These calculations use CAD surfaces, not display triangles.
 Choose **Angle** and select two flat faces, two straight edges, or one
 of each. For two edges that share a corner, the arc marks the angle
 inside that corner. Otherwise it shows the smaller angle between the
@@ -59,13 +100,15 @@ The measurements use the original CAD surfaces and curves, not the
 display mesh. Open Cascade calculates within model tolerances.
 STEP and IGES results are in millimeters; BREP results are in source units.
 
-Use **Measure mesh** in STL, OBJ or 3MF. Click just inside the model near
+Use **Measure mesh** in STL, OBJ, 3MF or glTF. Click just inside the model near
 two vertices for their distance, or choose **Edge length**, **Angle**
 (two triangle edges) or **Overall size**. Picks snap to the frontmost
 triangle under the pointer. These are measurements of the loaded mesh,
 not the original CAD features. Triangulation can introduce diagonal edges.
 STL and OBJ show source units, not assumed millimeters. 3MF uses the model
-unit and includes build-item and component transforms.
+unit and includes build-item and component transforms. glTF uses meters
+after node transforms. Its Y-up axes are rotated to Z-up in the viewer:
+X, Y and Z in **Overall size** correspond to glTF's X, Z and Y spans.
 
 In DXF model space, **Measure** highlights supported strokes on hover.
 Click a line for its length, a circle for its diameter and radius, or an
@@ -74,6 +117,13 @@ units, not from preview pixels. Only simple, solid, top-level LINE, CIRCLE
 and ARC entities in the XY plane are eligible. The preview remains available
 without measurement data, including drawings over the 2,048-entity
 measurement limit. SVG export never includes measurement overlays.
+
+The DXF layout picker lists nonempty sheets (up to 128). Sheets load on
+selection; returning to **Model space** restores its zoom, position and
+measurement pins. Paper previews support millimeter sheets with 1:1 paper
+limits and rectangular, untwisted top-view viewports. Unsupported projections
+show an error rather than a partial sheet. These previews use the built-in
+palette, not linked plot styles or images. They are not scale prints.
 
 With a 3D measurement tool active, pause the pointer over the model to
 preview a target in cyan. A face is outlined by its boundary curves;
@@ -89,20 +139,28 @@ If a STEP, IGES, or BREP mesh exceeds the display budget (3 million triangles
 or 4.5 million vertices), Formatlas tries a coarser mesh and labels it
 **Coarse preview**. It doesn't drop components or modify the source file.
 Models still over budget at preview detail cannot be displayed.
-FreeCAD previews use the saved text BREP in a schema 4 document. Formatlas
-does not launch FreeCAD, evaluate expressions, run Python or load external
-parts. A saved shape may be out of date. The archive and shape are each
-limited to 128 MiB, with up to 4,096 entries and 4 MiB per XML descriptor.
+
+FreeCAD previews use saved text BREPs in schema 4 documents. The component
+list shows visible objects with their group paths. Rigid `App::Part`
+placements and simple unscaled `App::Link` copies of standalone
+`Part::Feature` shapes are supported, not link arrays, external documents
+or assembly solvers. Saved shapes may be out of date. Formatlas does not
+launch FreeCAD, evaluate expressions or run document code. Limits: 128
+visible parts, 32 parent levels, 128 MiB each for the archive and total
+expanded shapes, 4,096 entries and 4 MiB per XML descriptor.
 Export STEP from FreeCAD if a preview is refused.
 
 STL and OBJ can also display up to 3 million triangles, with input size
-limits of 192 MiB for STL and 64 MiB for OBJ. DXF uses a separate 2D renderer.
+limits of 192 MiB for STL and 64 MiB for OBJ. glTF counts placed triangles
+against the same limit. GLB files are limited to 128 MiB and their JSON
+to 16 MiB. The 16 MiB JSON limit includes embedded data in `.gltf` files.
+DXF uses a separate 2D renderer.
 
 The first opening of a complex STEP file can take time while Open Cascade
 translates and repairs its geometry. Formatlas caches up to 16 recent STEP
 meshes or 512 MiB, whichever limit is reached first. Unchanged files reopen
 from the cache, even after opening another model or restarting Formatlas.
-The least recently used meshes are removed first. Formatlas caches the mesh,
+The least recently used meshes are removed first. Formatlas caches the mesh and component names,
 not a copy of the STEP source. To clear it, close Formatlas and delete the
 `step-v*.cache` files in `$XDG_CACHE_HOME/formatlas` (default:
 `~/.cache/formatlas`).
@@ -118,6 +176,11 @@ the current model view as a picture, without the toolbar, sidebar or
 view cube; it is not a scale drawing. A print-capable desktop portal is
 required.
 
+DOCX previews link saved `REF` and `PAGEREF` results with the `\h` switch
+to bookmarks in the document. Formatlas never recalculates fields, so
+page numbers may be out of date. Nested and multi-paragraph fields
+aren't supported.
+
 Toggle **Draw** in a PDF or image toolbar to add freehand marks. They stay
 on their page or image as you scroll and zoom. **Files → Export** writes a
 separate PNG with the marks on the current PDF page or image preview.
@@ -125,9 +188,8 @@ It does not edit the PDF or image file. Drawings in the tab are temporary,
 and Formatlas asks before closing a tab with drawings. Turn Draw off to
 follow PDF links.
 
-Other Office documents and proprietary CAD such as Inventor and SolidWorks
-aren't supported yet. They are read-only targets; see the
-[format catalog](docs/formats.md) for other candidates.
+See the [format catalog](docs/formats.md) for additional candidates.
+Formats listed as targets are not necessarily available yet.
 
 ## Folder browser
 
@@ -196,7 +258,7 @@ PATH="$PWD/build/native:$PWD/tools:$PWD/build/dxf-venv/bin:$PATH" \
   cargo run -- tests/fixtures/two-pages.pdf tests/fixtures/drawing.dxf
 ```
 
-Optional Fusion previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
+Optional Fusion, Inventor, Alibre, SOLIDWORKS and SolidCraft previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
 Bubblewrap (`bwrap`), Python 3 and the rebuilt `formatlas-step-mesh` on
 PATH along with `tools/`. The Nix package includes these on x86-64 Linux;
 on ARM Linux supply cadmpeg separately. The preview requires permission

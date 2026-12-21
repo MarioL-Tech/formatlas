@@ -1,12 +1,14 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-use crate::loaders::{LoadResult, run};
+use crate::loaders::{LoadResult, run, source_stamp};
+
+mod components;
+pub use components::Component;
 
 const MAGIC: &[u8] = b"formatlas-mesh-v4\n";
 const TRIANGLE_LIMIT: usize = 3_000_000;
@@ -14,18 +16,22 @@ const VERTEX_LIMIT: usize = 4_500_000;
 const VERTEX_BYTES: usize = 6 * size_of::<f32>();
 const INDEX_BYTES: usize = size_of::<u32>();
 const MAX_CACHE_BYTES: u64 =
-    (VERTEX_LIMIT * VERTEX_BYTES + TRIANGLE_LIMIT * 3 * INDEX_BYTES + 128) as u64;
+    (VERTEX_LIMIT * VERTEX_BYTES + TRIANGLE_LIMIT * 3 * INDEX_BYTES + 128 + components::MAX_BYTES)
+        as u64;
 const CACHE_BUDGET: u64 = 512 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 16;
-const CACHE_PREFIX: &str = "step-v4-";
+const CACHE_PREFIX: &str = "step-v5-";
 
 pub struct Geometry {
     pub vertices: Vec<[f32; 6]>,
+    /// Normalized display limits for the cutaway slider, never for dimensions.
+    pub display_bounds: [glam::Vec3; 2],
     pub indices: Vec<u32>,
     pub coarse: bool,
     pub units_per_normalized: f64,
     pub length_unit: LengthUnit,
     pub measure_source: Option<MeasureSource>,
+    pub components: Vec<Component>,
 }
 
 #[derive(Clone)]
@@ -83,7 +89,8 @@ impl Format {
         match self {
             Self::Step => &[],
             Self::Iges => &["--iges"],
-            Self::Brep | Self::FreeCad => &["--brep"],
+            Self::Brep => &["--brep"],
+            Self::FreeCad => &["--freecad"],
         }
     }
 
@@ -103,12 +110,23 @@ impl Format {
 
 pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
     if format == Format::FreeCad {
-        // The helper sees a temporary BREP, never the FreeCAD package. Do not
-        // attach a measurement session or cache entry to either file.
-        let shape = crate::freecad::saved_brep(path)?;
-        return open_with_cache(path, None, || {
-            run("formatlas-step-mesh", format.options(), shape.path())
-        });
+        // The helper sees numbered saved BREPs and rigid placements, not
+        // the document. No CAD measurement source or STEP cache entry.
+        let (dir, names) = crate::freecad::saved_breps(path)?;
+        let mut mesh = decode(&run("formatlas-step-mesh", format.options(), dir.path())?)?;
+        if mesh.components.len() != names.len() + 1 {
+            return Err("Incomplete FreeCAD component table.".into());
+        }
+        for (i, (row, name)) in mesh.components[1..].iter_mut().zip(names).enumerate() {
+            if row.depth != 1 || row.name != i.to_string() {
+                return Err("Unexpected FreeCAD component order.".into());
+            }
+            row.name = name;
+        }
+        if mesh.components.len() == 2 {
+            mesh.components.clear();
+        }
+        return Ok(mesh);
     }
     // Keep the existing STEP cache scoped to STEP. A hard-linked file can
     // have aliases with different extensions and must not bypass parsing.
@@ -132,10 +150,38 @@ pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
     Ok(mesh)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Preview {
+    Alibre,
+    Inventor,
+    Fusion,
+    SolidCraft,
+    SolidWorks,
+}
+
+impl Preview {
+    pub fn label(self, coarse: bool) -> &'static str {
+        match (self, coarse) {
+            (Self::Alibre, false) => "Alibre · Experimental saved solid preview",
+            (Self::Alibre, true) => "Alibre · Experimental saved solid preview (coarse)",
+            (Self::Inventor, false) => "Inventor · Experimental conversion · Geometry only",
+            (Self::Inventor, true) => "Inventor · Experimental conversion (coarse) · Geometry only",
+            (Self::Fusion, false) => "Fusion · Experimental conversion · Hidden bodies may appear",
+            (Self::Fusion, true) => {
+                "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"
+            }
+            (Self::SolidCraft, false) => "SolidCraft · Experimental saved cache preview",
+            (Self::SolidCraft, true) => "SolidCraft · Experimental saved cache preview (coarse)",
+            (Self::SolidWorks, false) => "SOLIDWORKS · Experimental saved solid preview",
+            (Self::SolidWorks, true) => "SOLIDWORKS · Experimental saved solid preview (coarse)",
+        }
+    }
+}
+
 // A conversion is neither the original CAD geometry nor a cacheable STEP file.
-pub fn fusion(path: &Path, stdin: std::process::Stdio) -> LoadResult<Geometry> {
+pub fn converted(path: &Path, stdin: std::process::Stdio) -> LoadResult<Geometry> {
     open_with_cache(path, None, || {
-        crate::loaders::run_with_stdin("formatlas-f3d-mesh", &["--watch"], path, stdin)
+        crate::loaders::run_with_stdin("formatlas-cad-preview", &["--watch"], path, stdin)
     })
 }
 
@@ -145,19 +191,6 @@ fn cache_dir() -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
     Some(root.join("formatlas"))
-}
-
-fn source_stamp(path: &Path) -> Option<String> {
-    let meta = File::open(path).ok()?.metadata().ok()?;
-    // ctime also detects replacement and in-place changes with restored mtime.
-    Some(format!(
-        "{} {} {} {} {}\n",
-        meta.dev(),
-        meta.ino(),
-        meta.len(),
-        meta.ctime(),
-        meta.ctime_nsec()
-    ))
 }
 
 fn cache_entry(dir: &Path, stamp: &str) -> PathBuf {
@@ -244,9 +277,11 @@ fn evict_cache(dir: &Path, newest: &Path, budget: u64, limit: usize) -> std::io:
         .filter_map(Result::ok)
         .filter(|entry| {
             entry.file_name().to_str().is_some_and(|name| {
-                // Older meshes lack scale. Count them for eviction, never for reads.
+                // Older meshes lack scale or assembly metadata. Count them only for eviction.
                 name == "step-v3.cache"
-                    || (name.starts_with(CACHE_PREFIX) || name.starts_with("step-v3-"))
+                    || (name.starts_with(CACHE_PREFIX)
+                        || name.starts_with("step-v4-")
+                        || name.starts_with("step-v3-"))
                         && name.ends_with(".cache")
             }) && entry.file_type().is_ok_and(|kind| kind.is_file())
         })
@@ -320,9 +355,10 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
         .filter(|&value| value.is_finite() && value > 0.0 && fields.next().is_none())
         .ok_or("Invalid STEP mesh length scale.")?;
     let vertex_bytes = vertices * VERTEX_BYTES;
-    if payload.len() != vertex_bytes + triangles * 3 * INDEX_BYTES {
-        return Err("Unexpected STEP mesh data length.".into());
-    }
+    let (payload, table) = payload
+        .split_at_checked(vertex_bytes + triangles * 3 * INDEX_BYTES)
+        .ok_or("Unexpected STEP mesh data length.")?;
+    let components = components::decode(table, triangles * 3)?;
     let (vertex_data, index_data) = payload.split_at(vertex_bytes);
     let vertices = vertex_data
         .chunks_exact(VERTEX_BYTES)
@@ -330,8 +366,15 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
             std::array::from_fn(|i| f32::from_le_bytes(bytes[i * 4..][..4].try_into().unwrap()))
         })
         .collect::<Vec<_>>();
-    if vertices.iter().flatten().any(|value| !value.is_finite()) {
-        return Err("Invalid STEP mesh vertex.".into());
+    let mut low = glam::Vec3::splat(f32::INFINITY);
+    let mut high = glam::Vec3::splat(f32::NEG_INFINITY);
+    for vertex in &vertices {
+        if !vertex.iter().all(|v| v.is_finite()) {
+            return Err("Invalid STEP mesh vertex.".into());
+        }
+        let point = glam::Vec3::from_slice(vertex);
+        low = low.min(point);
+        high = high.max(point);
     }
     let indices = index_data
         .chunks_exact(INDEX_BYTES)
@@ -345,11 +388,13 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
     }
     Ok(Geometry {
         vertices,
+        display_bounds: [low, high],
         indices,
         coarse,
         units_per_normalized,
         length_unit,
         measure_source: None,
+        components,
     })
 }
 
@@ -371,6 +416,85 @@ mod tests {
             bytes.extend(index.to_le_bytes());
         }
         bytes
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn maps_nested_occurrences_to_placed_triangle_ranges_and_rejects_broken_links() {
+        let path = Path::new("tests/fixtures/nested.step");
+        let bytes = fs::read(path).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let load = || {
+            open_with_cache(path, Some(dir.path()), || {
+                run("formatlas-step-mesh", &[], path)
+            })
+        };
+        let mesh = load().unwrap();
+        let cached = open_with_cache(path, Some(dir.path()), || panic!("cache miss")).unwrap();
+        for mesh in [&mesh, &cached] {
+            let rows = &mesh.components;
+            assert_eq!(rows.len(), 7);
+            assert_eq!(rows[0].name, "Frame");
+            assert_eq!(rows[1].name, "Left / Pair");
+            assert_eq!(rows[4].name, "Right / Pair");
+            assert_eq!(rows[1].indices, 0..72);
+            assert_eq!(rows[4].indices, 72..144);
+            for (i, min, max) in [
+                (2, [0., 0., 0.], [8., 3., 2.]),
+                (3, [11., 0., 4.], [14., 8., 6.]),
+                (5, [22., 17., 10.], [30., 20., 12.]),
+                (6, [16., 12., 14.], [19., 20., 16.]),
+            ] {
+                assert_eq!(rows[i].depth, 2);
+                assert_eq!(rows[i].indices.len(), 36);
+                let mut low = Vec3::splat(f32::INFINITY);
+                let mut high = Vec3::splat(f32::NEG_INFINITY);
+                let mut corners = std::collections::HashSet::new();
+                for &index in &mesh.indices[rows[i].indices.clone()] {
+                    let [x, y, z, ..] = mesh.vertices[index as usize];
+                    let p = Vec3::new(x, y, z) * mesh.units_per_normalized as f32
+                        + Vec3::new(15., 10., 8.);
+                    low = low.min(p);
+                    high = high.max(p);
+                    assert!(p.abs_diff_eq(p.round(), 1e-5));
+                    corners.insert(p.round().as_ivec3());
+                }
+                assert!(low.abs_diff_eq(min.into(), 1e-5));
+                assert!(high.abs_diff_eq(max.into(), 1e-5));
+                assert_eq!(corners.len(), 8);
+            }
+        }
+        let broken = dir.path().join("broken.step");
+        fs::write(
+            &broken,
+            std::str::from_utf8(&bytes)
+                .unwrap()
+                .replace("'Right','',#5,#31,", "'Right','',#5,#999999,"),
+        )
+        .unwrap();
+        assert!(
+            run("formatlas-step-mesh", &[], &broken)
+                .unwrap_err()
+                .contains("unresolved references")
+        );
+        for (marker, reason) in [
+            (
+                "#415 = EXTERNAL_SOURCE(IDENTIFIER('linked-Block.stp'));",
+                "External STEP",
+            ),
+            (
+                "#415 = INVISIBILITY((#416));\n#416 = STYLED_ITEM('color',(),#64);",
+                "visibility",
+            ),
+        ] {
+            let variant = std::str::from_utf8(&bytes)
+                .unwrap()
+                .replace("ENDSEC;\nEND-ISO", &format!("{marker}\nENDSEC;\nEND-ISO"));
+            fs::write(&broken, variant).unwrap();
+            let error = run("formatlas-step-mesh", &[], &broken).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        assert_eq!(fs::read(path).unwrap(), bytes);
     }
 
     #[test]

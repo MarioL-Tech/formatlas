@@ -1,13 +1,16 @@
 #include "dimensions.hpp"
+#include "step_assembly.hpp"
 
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepGProp.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
+#include <GProp_GProps.hxx>
 #include <IGESControl_Reader.hxx>
 #include <IGESData_IGESModel.hxx>
 #include <Poly_Triangulation.hxx>
@@ -15,19 +18,26 @@
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Iterator.hxx>
+#include <gp_Quaternion.hxx>
+#include <gp_Vec.hxx>
 
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <locale>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace {
 constexpr std::size_t triangle_limit = 3'000'000;
@@ -123,12 +133,37 @@ void set_millimeters(IGESControl_Reader& reader) {
 }
 
 template<class Reader>
-TopoDS_Shape read_exchange(const char* path, const char* error) {
+TopoDS_Shape read_exchange(const char* path, const char* error,
+                           std::vector<Component>* components = nullptr) {
     Reader reader;
     if (reader.ReadFile(path) != IFSelect_RetDone) throw std::runtime_error(error);
+    if constexpr (std::is_same_v<Reader, STEPControl_Reader>) {
+        if (components && !check_step_assembly(reader)) components = nullptr;
+    }
     set_millimeters(reader);
     if (reader.TransferRoots() == 0) throw std::runtime_error(error);
-    return reader.OneShape();
+    const auto shape = reader.OneShape();
+    if constexpr (std::is_same_v<Reader, STEPControl_Reader>) {
+        if (components) *components = step_components(reader, shape);
+    }
+    return shape;
+}
+
+void write_components(const std::vector<Component>& components) {
+    if (components.empty()) return;
+    std::ostringstream table;
+    table << "formatlas-components-v1\n";
+    for (const auto& component : components) {
+        std::size_t triangles = 0;
+        if (!component.leaf.IsNull()) {
+            for_each_face_mesh(component.leaf, [&](const auto&, const auto& mesh, const auto&) {
+                triangles += mesh->NbTriangles();
+            });
+            if (!triangles) return; // Cannot map a surface-free item to a draw range.
+        }
+        table << component.depth << '\t' << triangles << '\t' << component.name << '\n';
+    }
+    std::cout << table.str();
 }
 
 TopoDS_Shape read_brep(const char* path) {
@@ -138,6 +173,87 @@ TopoDS_Shape read_brep(const char* path) {
         throw std::runtime_error("Open Cascade could not read BREP geometry.");
     }
     return shape;
+}
+
+std::istringstream read_placement_line(std::istream& input) {
+    // Room even for finite doubles written out in full decimal notation.
+    char line[4096];
+    if (!input.getline(line, sizeof line)) {
+        throw std::runtime_error("Missing or oversized FreeCAD placement line.");
+    }
+    const auto length = input.gcount() - (input.eof() ? 0 : 1); // Exclude the newline.
+    std::istringstream fields(std::string(line, length));
+    fields.imbue(std::locale::classic());
+    return fields;
+}
+
+double read_placement_number(std::istream& fields) {
+    std::string token;
+    fields >> token;
+    std::istringstream number(token);
+    number.imbue(std::locale::classic());
+    double value;
+    if (!(number >> value) || !number.eof() || !std::isfinite(value)) {
+        throw std::runtime_error("Invalid FreeCAD placement number.");
+    }
+    return value;
+}
+
+TopoDS_Shape read_freecad(const std::filesystem::path& directory, std::vector<Component>& components) {
+    constexpr int part_limit = 128;
+    constexpr double quaternion_tolerance = 1e-6;
+    std::ifstream input(directory / "placements", std::ios::binary);
+    if (!input) throw std::runtime_error("Could not open FreeCAD placements.");
+    auto header = read_placement_line(input);
+    std::string count, extra;
+    header >> count;
+    int parts = 0;
+    const auto end = count.data() + count.size();
+    const auto parsed = std::from_chars(count.data(), end, parts);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || parts < 1 || parts > part_limit || (header >> extra)) {
+        throw std::runtime_error("Invalid FreeCAD part count.");
+    }
+
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    components.push_back({0, "FreeCAD", {}});
+    for (int i = 0; i < parts; ++i) {
+        auto fields = read_placement_line(input);
+        std::string replace;
+        if (!(fields >> replace) || (replace != "0" && replace != "1")) {
+            throw std::runtime_error("Invalid FreeCAD placement replace flag.");
+        }
+        const double tx = read_placement_number(fields);
+        const double ty = read_placement_number(fields);
+        const double tz = read_placement_number(fields);
+        const double qx = read_placement_number(fields);
+        const double qy = read_placement_number(fields);
+        const double qz = read_placement_number(fields);
+        const double qw = read_placement_number(fields);
+        const double norm = std::hypot(std::hypot(qx, qy), std::hypot(qz, qw));
+        if (std::abs(norm - 1.0) > quaternion_tolerance || (fields >> extra)) {
+            throw std::runtime_error("Invalid FreeCAD placement record or quaternion.");
+        }
+
+        gp_Trsf transform;
+        transform.SetTransformation(gp_Quaternion(qx / norm, qy / norm, qz / norm, qw / norm),
+                                    gp_Vec(tx, ty, tz));
+        const TopLoc_Location placement(transform);
+        const auto name = std::to_string(i);
+        const auto saved = read_brep((directory / (name + ".brp")).string().c_str());
+        // A group prepends its transform; a link can instead replace the saved top-level location.
+        const auto placed = replace == "0" ? saved.Moved(placement) : saved.Located(placement);
+        if (!TopExp_Explorer(placed, TopAbs_FACE).More() || !BRepCheck_Analyzer(placed).IsValid()) {
+            throw std::runtime_error("FreeCAD part " + name + " has no surfaces or has invalid geometry.");
+        }
+        builder.Add(compound, placed);
+        components.push_back({1, name, placed});
+    }
+    if (input.peek() != std::char_traits<char>::eof() || input.bad()) {
+        throw std::runtime_error("Unexpected data after FreeCAD placement records.");
+    }
+    return compound;
 }
 
 // Check the imported shape, not just the converter's STEP entity counts.
@@ -160,6 +276,54 @@ void check_solids(const TopoDS_Shape& shape, std::string_view bodies, std::strin
     if (!face_count || std::to_string(face_count) != faces || !BRepCheck_Analyzer(shape).IsValid()) {
         throw std::runtime_error("Converted solid geometry is incomplete or invalid.");
     }
+}
+
+// Compare the imported solid to the volume of the original saved body,
+// never to a volume estimated from the display triangles.
+void check_volume(const TopoDS_Shape& shape, double expected) {
+    if (!std::isfinite(expected) || expected <= 0) {
+        throw std::runtime_error("Invalid source volume.");
+    }
+    GProp_GProps properties;
+    BRepGProp::VolumeProperties(shape, properties, 1e-8);
+    const double volume = properties.Mass();
+    if (!std::isfinite(volume) || std::abs(volume - expected) > expected * 1e-5) {
+        throw std::runtime_error("Converted volume disagrees with the saved solid.");
+    }
+}
+
+// Match the converter's saved body order before exposing independent leaves.
+// Reject reordered records rather than guessing which body goes where.
+void check_bodies(const TopoDS_Shape& shape, const char* records, std::vector<Component>& components) {
+    std::istringstream input(records);
+    input.imbue(std::locale::classic());
+    components.push_back({0, "Solid bodies", {}});
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        const auto& solid = it.Current();
+        int faces = 0;
+        for (TopExp_Explorer face(solid, TopAbs_FACE); face.More(); face.Next()) ++faces;
+        int expected_faces;
+        double volume;
+        if (!(input >> expected_faces >> volume) || faces != expected_faces) {
+            throw std::runtime_error("Converted body has unexpected faces.");
+        }
+        check_volume(solid, volume);
+        Bnd_Box bounds;
+        BRepBndLib::AddOptimal(solid, bounds, false, false);
+        if (bounds.IsVoid() || bounds.IsOpen()) throw std::runtime_error("Missing body bounds.");
+        for (const auto& point : {bounds.CornerMin(), bounds.CornerMax()}) {
+            for (double coordinate : {point.X(), point.Y(), point.Z()}) {
+                double expected;
+                if (!(input >> expected) || !std::isfinite(expected) || !std::isfinite(coordinate)
+                    || std::abs(coordinate - expected) > 0.001) {
+                    throw std::runtime_error("Converted body disagrees with saved bounds.");
+                }
+            }
+        }
+        components.push_back({1, "Body " + std::to_string(components.size()), solid});
+    }
+    if (!(input >> std::ws).eof()) throw std::runtime_error("Unexpected extra body data.");
+    if (components.size() == 2) components.clear(); // No selector for a single solid.
 }
 
 // The viewer and measurement rays must share this frame, before any meshing.
@@ -202,30 +366,46 @@ int main(int argc, char** argv) {
     int arg = 1;
     const bool measure = arg < argc && std::string_view(argv[arg]) == "--measure";
     if (measure) ++arg;
-    const bool converted = argc == 5 && std::string_view(argv[1]) == "--check-solids";
-    if (converted) arg += 3;
-    const std::string_view option = argc - arg == 2 ? argv[arg++] : "";
-    if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep") ||
-        (measure && !std::filesystem::path(argv[arg]).is_absolute())) {
-        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES] FILE\n"
-                  << "       formatlas-step-mesh --measure [--iges|--brep] ABSOLUTE_FILE\n";
+    const bool converted = argc >= 5 && argc <= 7 && std::string_view(argv[1]) == "--check-solids";
+    if (converted) arg = argc - 1;
+    const bool freecad = !converted && arg < argc && std::string_view(argv[arg]) == "--freecad";
+    const std::string_view option = (freecad || argc - arg == 2) ? argv[arg++] : "";
+    if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep" && !freecad) ||
+        (measure && (freecad || !std::filesystem::path(argv[arg]).is_absolute()))) {
+        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES [VOLUME_MM3 [BODY_CHECKS]]] FILE\n"
+                  << "       formatlas-step-mesh --measure [--iges|--brep] ABSOLUTE_FILE\n"
+                  << "       formatlas-step-mesh --freecad DIR\n";
         return 2;
     }
     try {
         std::cout.imbue(std::locale::classic());
         const char* path = argv[arg];
         TopoDS_Shape shape;
+        std::vector<Component> components;
         if (option == "--iges") {
             shape = read_exchange<IGESControl_Reader>(path, "Open Cascade could not read IGES geometry.");
         } else if (option == "--brep") {
             shape = read_brep(path);
+        } else if (freecad) {
+            shape = read_freecad(path, components);
         } else {
-            shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.");
+            shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.",
+                                                      converted ? nullptr : &components);
         }
         if (converted) check_solids(shape, argv[2], argv[3]);
+        if (converted && argc >= 6) {
+            std::size_t parsed = 0;
+            const double volume = std::stod(argv[4], &parsed);
+            if (parsed != std::strlen(argv[4])) throw std::runtime_error("Invalid source volume.");
+            check_volume(shape, volume);
+            if (argc == 7) check_bodies(shape, argv[5], components);
+        }
         const auto frame = model_frame(shape);
-        if (measure) measure_shape(shape, frame);
-        else mesh_shape(shape, frame, option == "--brep" ? "source" : "mm");
+        if (measure) measure_shape(shape, frame, components);
+        else {
+            mesh_shape(shape, frame, option == "--brep" ? "source" : "mm");
+            write_components(components);
+        }
         return 0;
     } catch (const Standard_Failure& error) {
         std::cerr << "Open Cascade: " << error.GetMessageString() << '\n';

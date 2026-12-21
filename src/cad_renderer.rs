@@ -1,11 +1,14 @@
-use std::sync::{Arc, Mutex, Weak};
+use std::{
+    ops::Range,
+    sync::{Arc, Mutex, Weak},
+};
 
 use eframe::{
     egui::{self, Pos2, Rect, Vec2, vec2},
     egui_glow::{CallbackFn, ShaderVersion},
     glow::{self, HasContext as _},
 };
-use glam::{Mat3, Quat, Vec3};
+use glam::{Mat3, Quat, Vec3, Vec4};
 
 use crate::{mesh_files::TriangleMesh, step};
 
@@ -20,15 +23,17 @@ pub struct CadView {
     rotation: Mat3,
     pan: Vec2,
     points_per_unit: f32,
+    plane: Vec4,
 }
 
 impl CadView {
-    pub fn new(rect: Rect, rotation: Quat, pan: Vec2, zoom: f32) -> Self {
+    pub fn new(rect: Rect, rotation: Quat, pan: Vec2, zoom: f32, plane: Vec4) -> Self {
         Self {
             rect,
             rotation: Mat3::from_quat(rotation),
             pan,
             points_per_unit: rect.width().min(rect.height()) * 0.44 * zoom,
+            plane,
         }
     }
 
@@ -70,21 +75,31 @@ in vec3 normal;
 uniform mat3 rotation;
 uniform vec2 scale;
 uniform vec2 offset;
+uniform vec4 section_plane;
+out float cut_distance;
 out vec3 surface_normal;
 void main() {
     vec3 point = rotation * position;
     gl_Position = vec4(point.xy * scale + offset, -point.z * 0.5, 1.0);
     surface_normal = rotation * normal;
+    cut_distance = dot(section_plane, vec4(position, 1.0));
 }";
 const FRAGMENT_SHADER: &str = "
 in vec3 surface_normal;
+in float cut_distance;
+uniform bool highlighted;
 out vec4 color;
 void main() {
+    float width = fwidth(cut_distance);
+    if (cut_distance > 0.0) discard;
     vec3 light = normalize(vec3(0.25, 0.4, 0.88));
     float length_sq = dot(surface_normal, surface_normal);
     vec3 normal = surface_normal * inversesqrt(max(length_sq, 1e-12));
     float shade = 0.36 + 0.64 * abs(dot(normal, light));
-    color = vec4(vec3(0.49, 0.74, 0.90) * shade, 1.0);
+    vec3 tint = highlighted ? vec3(1.0, 0.63, 0.14) : vec3(0.49, 0.74, 0.90);
+    color = vec4(tint * shade, 1.0);
+    if (width > 0.0 && -cut_distance < 1.25 * width)
+        color = vec4(0.12, 0.90, 0.78, 1.0);
 }";
 
 pub struct CadRenderer {
@@ -95,6 +110,8 @@ pub struct CadRenderer {
     rotation: Option<glow::UniformLocation>,
     scale: Option<glow::UniformLocation>,
     offset: Option<glow::UniformLocation>,
+    highlighted: Option<glow::UniformLocation>,
+    section_plane: Option<glow::UniformLocation>,
     uploaded: Weak<CadMesh>,
 }
 
@@ -136,16 +153,21 @@ impl CadRenderer {
                 rotation: gl.get_uniform_location(program, "rotation"),
                 scale: gl.get_uniform_location(program, "scale"),
                 offset: gl.get_uniform_location(program, "offset"),
+                highlighted: gl.get_uniform_location(program, "highlighted"),
+                section_plane: gl.get_uniform_location(program, "section_plane"),
                 uploaded: Weak::new(),
             })
         }
     }
 
+    /// `visible` limits STEP draws to the given element ranges; `None` draws all.
     pub fn draw(
         renderer: &Arc<Mutex<Self>>,
         painter: &egui::Painter,
         mesh: &Arc<CadMesh>,
         view: CadView,
+        selected: Option<Range<usize>>,
+        visible: Option<Arc<[Range<usize>]>>,
     ) {
         let rect = view.rect;
         if !rect.is_positive() {
@@ -153,32 +175,33 @@ impl CadRenderer {
         }
         let renderer = Arc::clone(renderer);
         let mesh = Arc::clone(mesh);
-        let (scale, offset) = view.projection();
-        let rotation = view.rotation.to_cols_array();
         painter.add(egui::PaintCallback {
             rect,
             callback: Arc::new(CallbackFn::new(move |_, painter| {
                 let mut renderer = renderer.lock().expect("CAD renderer lock");
-                renderer.paint(painter.gl(), &mesh, &rotation, scale, offset);
+                renderer.paint(
+                    painter.gl(),
+                    &mesh,
+                    view,
+                    selected.as_ref(),
+                    visible.as_deref(),
+                );
             })),
         });
     }
 
+    /// Captures a zero-origin view with the same STEP visibility but no selection highlight.
     pub fn capture(
         &mut self,
         gl: &glow::Context,
         mesh: &Arc<CadMesh>,
-        size: Vec2,
-        rotation: Quat,
-        pan: Vec2,
-        zoom: f32,
+        view: CadView,
+        visible: Option<&[Range<usize>]>,
     ) -> Result<image::RgbImage, String> {
+        let size = view.rect.size();
         let density = 1800.0 / size.x.max(size.y);
         let width = (size.x * density).round().max(1.0) as i32;
         let height = (size.y * density).round().max(1.0) as i32;
-        let view = CadView::new(Rect::from_min_size(Pos2::ZERO, size), rotation, pan, zoom);
-        let (scale, offset) = view.projection();
-        let rotation = view.rotation.to_cols_array();
         let mut pixels = vec![0; (width * height * 3) as usize];
 
         // The native Glow backend has the context current during App::update.
@@ -216,7 +239,7 @@ impl CadRenderer {
                 gl.viewport(0, 0, width, height);
                 gl.disable(glow::SCISSOR_TEST);
                 gl.clear_buffer_f32_slice(glow::COLOR, 0, &[1.0; 4]);
-                self.paint(gl, mesh, &rotation, scale, offset);
+                self.paint(gl, mesh, view, None, visible);
                 let alignment = gl.get_parameter_i32(glow::PACK_ALIGNMENT);
                 gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
                 // RGBA/UNSIGNED_BYTE is the portable read format on GLES.
@@ -260,10 +283,12 @@ impl CadRenderer {
         &mut self,
         gl: &glow::Context,
         mesh: &Arc<CadMesh>,
-        rotation: &[f32; 9],
-        [sx, sy]: [f32; 2],
-        [ox, oy]: [f32; 2],
+        view: CadView,
+        selected: Option<&Range<usize>>,
+        visible: Option<&[Range<usize>]>,
     ) {
+        let ([sx, sy], [ox, oy]) = view.projection();
+        let rotation = view.rotation.to_cols_array();
         // egui sets the callback viewport and scissor, and restores its own
         // draw state afterwards. Clear only the depth under the CAD viewport.
         unsafe {
@@ -312,17 +337,26 @@ impl CadRenderer {
             gl.clear(glow::DEPTH_BUFFER_BIT);
             gl.disable(glow::BLEND);
             gl.use_program(Some(self.program));
-            gl.uniform_matrix_3_f32_slice(self.rotation.as_ref(), false, rotation);
+            gl.uniform_matrix_3_f32_slice(self.rotation.as_ref(), false, &rotation);
             gl.uniform_2_f32(self.scale.as_ref(), sx, sy);
             gl.uniform_2_f32(self.offset.as_ref(), ox, oy);
+            gl.uniform_4_f32_slice(self.section_plane.as_ref(), &view.plane.to_array());
             match &**mesh {
-                CadMesh::Step(geometry) => gl.draw_elements(
-                    glow::TRIANGLES,
-                    geometry.indices.len() as i32,
-                    glow::UNSIGNED_INT,
-                    0,
-                ),
+                CadMesh::Step(geometry) => {
+                    for (range, highlighted) in
+                        step_draw_ranges(geometry.indices.len(), selected, visible)
+                    {
+                        gl.uniform_1_i32(self.highlighted.as_ref(), i32::from(highlighted));
+                        gl.draw_elements(
+                            glow::TRIANGLES,
+                            range.len() as i32,
+                            glow::UNSIGNED_INT,
+                            (range.start * size_of::<u32>()) as i32,
+                        );
+                    }
+                }
                 CadMesh::Triangles(mesh) => {
+                    gl.uniform_1_i32(self.highlighted.as_ref(), 0);
                     gl.draw_arrays(glow::TRIANGLES, 0, (mesh.triangles.len() * 3) as i32)
                 }
             }
@@ -338,6 +372,37 @@ impl CadRenderer {
             gl.delete_program(self.program);
         }
     }
+}
+
+fn step_draw_ranges(
+    index_count: usize,
+    selected: Option<&Range<usize>>,
+    visible: Option<&[Range<usize>]>,
+) -> impl Iterator<Item = (Range<usize>, bool)> {
+    let selected = selected
+        .filter(|range| {
+            !range.is_empty()
+                && range.end <= index_count
+                && range.start.is_multiple_of(3)
+                && range.end.is_multiple_of(3)
+        })
+        .cloned()
+        .unwrap_or(index_count..index_count);
+    visible
+        .is_none()
+        .then_some(0..index_count)
+        .into_iter()
+        .chain(visible.unwrap_or_default().iter().cloned())
+        .flat_map(move |range| {
+            let start = selected.start.clamp(range.start, range.end);
+            let end = selected.end.clamp(range.start, range.end);
+            [
+                (range.start..start, false),
+                (start..end, true),
+                (end..range.end, false),
+            ]
+        })
+        .filter(|(range, _)| !range.is_empty())
 }
 
 fn program(gl: &glow::Context, version: ShaderVersion) -> Result<glow::Program, String> {
@@ -380,5 +445,60 @@ fn program(gl: &glow::Context, version: ShaderVersion) -> Result<glow::Program, 
             return Err(error);
         }
         Ok(program)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step_draw_ranges;
+
+    #[test]
+    fn hidden_selection_adds_no_draws() {
+        let draws = step_draw_ranges(18, Some(&(6..12)), Some(&[0..6, 12..18])).collect::<Vec<_>>();
+        assert_eq!(draws, [(0..6, false), (12..18, false)]);
+    }
+
+    #[test]
+    fn splits_selection_across_visible_ranges() {
+        let draws = step_draw_ranges(30, Some(&(6..18)), Some(&[3..12, 15..24, 27..30]))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            draws,
+            [
+                (3..6, false),
+                (6..12, true),
+                (15..18, true),
+                (18..24, false),
+                (27..30, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn highlights_all_visible_ranges_when_fully_selected() {
+        let draws = step_draw_ranges(18, Some(&(0..18)), Some(&[0..6, 12..18])).collect::<Vec<_>>();
+        assert_eq!(draws, [(0..6, true), (12..18, true)]);
+    }
+
+    #[test]
+    fn draws_only_visible_ranges_without_selection() {
+        let draws = step_draw_ranges(18, None, Some(&[0..6, 12..18])).collect::<Vec<_>>();
+        assert_eq!(draws, [(0..6, false), (12..18, false)]);
+    }
+
+    #[test]
+    fn unfiltered_draws_cover_the_whole_mesh() {
+        let draws = step_draw_ranges(18, Some(&(6..12)), None).collect::<Vec<_>>();
+        assert_eq!(draws, [(0..6, false), (6..12, true), (12..18, false)]);
+        assert_eq!(
+            step_draw_ranges(18, None, None).next(),
+            Some((0..18, false))
+        );
+    }
+
+    #[test]
+    fn empty_visibility_draws_nothing() {
+        assert_eq!(step_draw_ranges(18, Some(&(0..18)), Some(&[])).next(), None);
+        assert_eq!(step_draw_ranges(0, None, None).next(), None);
     }
 }

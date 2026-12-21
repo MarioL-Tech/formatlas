@@ -13,6 +13,10 @@ use crate::{
     orientation_cube::{self, CubeAction, OrientationCube},
 };
 
+mod components;
+mod pick;
+mod section;
+
 pub struct Model {
     mesh: Arc<CadMesh>,
     description: &'static str,
@@ -22,6 +26,8 @@ pub struct Model {
     zoom: f32,
     viewport_size: Vec2,
     dimensions: Box<Dimensions>,
+    components: components::Panel,
+    section: section::Section,
 }
 
 const ISO: Vec3 = Vec3::new(1.0, -1.0, 1.0);
@@ -54,6 +60,7 @@ fn camera(eye: Vec3) -> Quat {
 impl Model {
     pub fn new(mesh: CadMesh, description: &'static str) -> Self {
         Self {
+            section: section::Section::new(&mesh),
             mesh: Arc::new(mesh),
             description,
             rotation: camera(ISO),
@@ -62,6 +69,7 @@ impl Model {
             zoom: 1.0,
             viewport_size: Vec2::ZERO,
             dimensions: Box::default(),
+            components: components::Panel::default(),
         }
     }
 
@@ -114,7 +122,30 @@ impl Model {
             self.zoom = 1.0;
         }
         ui.weak(self.description);
-        self.dimensions.toolbar(ui, &self.mesh);
+        if let CadMesh::Step(model) = self.mesh.as_ref()
+            && !model.components.is_empty()
+        {
+            let label = if self.components.visible.is_some() {
+                "Components · filtered"
+            } else {
+                "Components"
+            };
+            if ui
+                .toggle_value(&mut self.components.open, label)
+                .on_hover_text("Select a component here or click a part in the model.")
+                .changed()
+            {
+                self.components.cancel_pick();
+            }
+        }
+        let plane = self.section.plane();
+        self.section.toolbar(ui);
+        if !self.section.enabled {
+            self.dimensions.toolbar(ui, &self.mesh);
+        }
+        if self.section.plane() != plane || (!self.section.enabled && self.dimensions.active()) {
+            self.components.cancel_pick();
+        }
     }
 
     fn view_menu(&mut self, ui: &mut egui::Ui, time: f64) {
@@ -144,10 +175,14 @@ impl Model {
         renderer.lock().map_err(|error| error.to_string())?.capture(
             gl,
             &self.mesh,
-            self.viewport_size,
-            self.rotation,
-            self.offset,
-            self.zoom,
+            CadView::new(
+                Rect::from_min_size(egui::Pos2::ZERO, self.viewport_size),
+                self.rotation,
+                self.offset,
+                self.zoom,
+                self.section.plane(),
+            ),
+            self.components.visible.as_deref(),
         )
     }
 
@@ -158,7 +193,19 @@ impl Model {
         cube: &OrientationCube,
         controls: Controls,
     ) {
-        let sense = if self.dimensions.picking() {
+        let selected = match self.mesh.as_ref() {
+            CadMesh::Step(model) => {
+                if let Some(mask) = self.components.show(ui, &model.components) {
+                    self.dimensions.set_visibility(mask);
+                }
+                self.components.highlight(&model.components)
+            }
+            CadMesh::Triangles(_) => None,
+        };
+        let measuring = !self.section.enabled && self.dimensions.picking();
+        let selecting = (self.section.enabled || !self.dimensions.active())
+            && matches!(self.mesh.as_ref(), CadMesh::Step(model) if !model.components.is_empty());
+        let sense = if measuring || selecting {
             Sense::click_and_drag()
         } else {
             Sense::drag()
@@ -191,16 +238,31 @@ impl Model {
             self.zoom = (self.zoom * (controls.zoom_delta(scroll) * 0.004).exp()).clamp(0.1, 25.0);
         }
 
-        let view = CadView::new(rect, self.rotation, self.offset, self.zoom);
+        let view = CadView::new(
+            rect,
+            self.rotation,
+            self.offset,
+            self.zoom,
+            self.section.plane(),
+        );
         let overlays_visible = rect.contains_rect(overlay);
-        CadRenderer::draw(renderer, &painter, &self.mesh, view);
+        CadRenderer::draw(
+            renderer,
+            &painter,
+            &self.mesh,
+            view,
+            selected,
+            self.components.visible.clone(),
+        );
         let can_pick = |point| {
-            self.dimensions.picking()
+            (measuring || selecting)
                 && rect.is_positive()
                 && !pointer.dragged()
                 && (!overlays_visible || !overlay.contains(point))
         };
-        let cursor = pointer.hover_pos().filter(|&point| can_pick(point));
+        let cursor = pointer
+            .hover_pos()
+            .filter(|&point| measuring && can_pick(point));
         let click = pointer
             .interact_pointer_pos()
             .filter(|&point| pointer.clicked_by(egui::PointerButton::Primary) && can_pick(point));
@@ -209,9 +271,20 @@ impl Model {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         }
         if let Some(cursor) = click {
-            self.dimensions.pick(ui, &self.mesh, view, cursor);
+            if selecting {
+                self.components.pick(
+                    ui.ctx(),
+                    &self.mesh,
+                    view.pick_ray(cursor),
+                    self.section.plane(),
+                );
+            } else {
+                self.dimensions.pick(ui, &self.mesh, view, cursor);
+            }
         }
-        self.dimensions.paint(ui, &painter, view);
+        if !self.section.enabled {
+            self.dimensions.paint(ui, &painter, view);
+        }
         if overlays_visible {
             let mut view_ui = ui.new_child(
                 egui::UiBuilder::new()

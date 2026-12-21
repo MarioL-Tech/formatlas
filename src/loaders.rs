@@ -13,6 +13,20 @@ pub type LoadResult<T> = Result<T, String>;
 pub type Mesh = Vec<[Vec3; 3]>;
 const PICTURE_SIDE: u32 = 2400;
 
+pub fn source_stamp(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::File::open(path).ok()?.metadata().ok()?;
+    // ctime also detects replacement and in-place changes with restored mtime.
+    Some(format!(
+        "{} {} {} {} {}\n",
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.ctime(),
+        meta.ctime_nsec()
+    ))
+}
+
 pub fn read_bounded(path: &Path, limit: u64) -> LoadResult<Vec<u8>> {
     let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
@@ -192,18 +206,57 @@ pub fn svg(path: &Path) -> LoadResult<(egui::ColorImage, String)> {
     Ok((image, "SVG · local preview".into()))
 }
 
-pub fn dxf(path: &Path) -> LoadResult<(egui::ColorImage, Option<crate::dxf_measure::Geometry>)> {
-    if let Ok(bytes) = run("formatlas-dxf-svg", &["--measure"], path) {
-        let (source, metadata) = match bytes.iter().position(|&b| b == 0) {
-            Some(end) => (&bytes[..end], Some(&bytes[end + 1..])),
-            None => (bytes.as_slice(), None),
-        };
-        if let Ok(preview) = render_svg_with_dxf(source, metadata) {
-            return Ok(preview);
+pub struct DxfPreview {
+    pub model: Option<(egui::ColorImage, Option<crate::dxf_measure::Geometry>)>,
+    pub sheets: Vec<String>,
+    pub stamp: String,
+}
+
+const DXF_CHANGED: &str = "The DXF changed. Reopen it before viewing another layout.";
+
+pub fn dxf(path: &Path) -> LoadResult<DxfPreview> {
+    let stamp = source_stamp(path).ok_or("Could not read the DXF.")?;
+    // Older helpers and measurement failures must not block opening model space.
+    let bytes = run("formatlas-dxf-svg", &["--preview"], path)
+        .or_else(|_| run("formatlas-dxf-svg", &["--measure"], path))
+        .or_else(|_| dxf_svg(path))?;
+    let mut parts = bytes.splitn(3, |&b| b == 0);
+    let svg = parts.next().unwrap();
+    let metadata = parts.next().filter(|data| !data.is_empty());
+    let sheets = match parts.next() {
+        Some(names) => {
+            serde_json::from_slice::<Vec<String>>(names).map_err(|_| "Invalid DXF sheet list.")?
         }
+        None => Vec::new(),
+    };
+    let model = if svg.is_empty() && !sheets.is_empty() {
+        None
+    } else {
+        match render_svg_with_dxf(svg, metadata) {
+            Ok(preview) => Some(preview),
+            Err(_) if metadata.is_some() => Some((render_svg(&dxf_svg(path)?)?, None)),
+            Err(error) => return Err(error),
+        }
+    };
+    if source_stamp(path).as_ref() != Some(&stamp) {
+        return Err(DXF_CHANGED.into());
     }
-    // Older helpers and measurement failures must not block opening a DXF.
-    Ok((render_svg(&dxf_svg(path)?)?, None))
+    Ok(DxfPreview {
+        model,
+        sheets,
+        stamp,
+    })
+}
+
+pub fn dxf_sheet(path: &Path, name: &str, stamp: &str) -> LoadResult<egui::ColorImage> {
+    if source_stamp(path).as_deref() != Some(stamp) {
+        return Err(DXF_CHANGED.into());
+    }
+    let svg = run("formatlas-dxf-svg", &["--sheet", name], path)?;
+    if source_stamp(path).as_deref() != Some(stamp) {
+        return Err(DXF_CHANGED.into());
+    }
+    render_svg(&svg)
 }
 
 pub fn dxf_svg(path: &Path) -> LoadResult<Vec<u8>> {
@@ -314,7 +367,7 @@ mod tests {
     fn renders_real_model_space_dxf() {
         let path = std::fs::canonicalize("tests/fixtures/drawing.dxf").unwrap();
         let source = std::fs::read(&path).unwrap();
-        let (image, geometry) = dxf(&path).unwrap();
+        let (image, geometry) = dxf(&path).unwrap().model.unwrap();
         assert!(geometry.is_some());
         let export = dxf_svg(&path).unwrap();
         assert!(!export.contains(&0));
@@ -340,6 +393,30 @@ mod tests {
                 > 150
         );
         assert_eq!(std::fs::read(&path).unwrap(), source);
+    }
+
+    #[test]
+    #[ignore = "requires the ezdxf helper on PATH"]
+    fn hidden_faces_and_frozen_blocks_do_not_change_dxf_preview_or_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("layers.dxf");
+        // A block member on its own visible layer, not inherited layer 0.
+        let base = include_str!("../tests/fixtures/dxf-measure.dxf")
+            .replace("A1\n8\n0\n", "A1\n8\nDETAIL\n");
+        let render = |entities: &str| {
+            let source = base.replace("0\nENDSEC\n0\nEOF", &format!("{entities}0\nENDSEC\n0\nEOF"));
+            std::fs::write(&path, &source).unwrap();
+            let export = dxf_svg(&path).unwrap();
+            let preview = run("formatlas-dxf-svg", &["--measure"], &path).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+            (export, preview)
+        };
+        let reference = render("");
+        let insert = "0\nINSERT\n8\nfRoZeN\n2\nTEST_BLOCK\n10\n300\n20\n110\n";
+        let face = "0\n3DFACE\n8\nOFF\n10\n100\n20\n10\n11\n101\n21\n10\n12\n101\n22\n11\n13\n100\n23\n11\n";
+        assert_eq!(reference, render(&format!("{insert}{face}")));
+        assert_ne!(reference, render(&insert.replace("fRoZeN", "0")));
+        assert_ne!(reference, render(&face.replace("OFF", "0")));
     }
 
     #[test]

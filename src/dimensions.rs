@@ -27,6 +27,10 @@ enum Tool {
     Faces,
     Round,
     Angle,
+    Centers,
+    Thickness,
+    Area,
+    Properties,
     Bounds,
 }
 
@@ -39,6 +43,10 @@ impl Tool {
             Self::Faces => "Face distance",
             Self::Round => "Diameter / radius",
             Self::Angle => "Angle",
+            Self::Centers => "Center distance",
+            Self::Thickness => "Wall thickness",
+            Self::Area => "Face area",
+            Self::Properties => "Area / volume",
             Self::Bounds => "Overall size",
         }
     }
@@ -54,7 +62,11 @@ impl Tool {
             Self::Round => "Click a cylinder, sphere, or just inside a circular rim",
             Self::Angle if first => "Click the second flat face or straight edge",
             Self::Angle => "Click the first flat face or straight edge",
-            Self::Bounds => "",
+            Self::Centers if first => "Pick a second, parallel rim or cylinder",
+            Self::Centers => "Pick the first circular rim or cylindrical wall",
+            Self::Thickness => "Click inside a face to measure inward along its normal",
+            Self::Area => "Click a face to measure its trimmed area",
+            Self::Properties | Self::Bounds => "",
         }
     }
 }
@@ -79,12 +91,16 @@ struct Reading {
 #[derive(Clone)]
 enum Marks {
     FirstFace(Vec3),
+    FaceArea(Vec3),
+    Properties(Vec3),
     FirstVertex {
         vertex: Vec3,
         at: Vec3,
     },
     AngleReference(Reference),
     Angle(Box<Angle>),
+    Center(Arc<Center>),
+    Centers([Arc<Center>; 2]),
     Edge {
         at: Vec3,
         path: Vec<Vec3>,
@@ -98,7 +114,35 @@ enum Marks {
     Bounds([Vec3; 2]),
 }
 
+struct Center {
+    // Only the original axis point and direction enter the dimension.
+    point: DVec3,
+    direction: DVec3,
+    unit: LengthUnit,
+    at: Vec3,
+    rim: Vec<Vec3>,
+}
+
 impl Reading {
+    fn centers(first: &Arc<Center>, second: &Arc<Center>) -> LoadResult<Self> {
+        if first.direction.cross(second.direction).length() > 1e-9 {
+            return Err("Axes aren't parallel. Pick a parallel rim or cylinder.".into());
+        }
+        let distance = (second.point - first.point).cross(first.direction).length();
+        if !distance.is_finite() {
+            return Err(INVALID.into());
+        }
+        if distance <= 1e-7 {
+            return Err("Same axis. Pick a different rim or cylinder.".into());
+        }
+        let size = format!("{} {}", number(distance), first.unit.label());
+        Ok(Self {
+            text: format!("Center distance: {size}"),
+            label: Some(size),
+            marks: Marks::Centers([first.clone(), second.clone()]),
+        })
+    }
+
     fn angle(first: Reference, second: Reference) -> Self {
         let guide = Angle::between(first, second);
         let value = format!("{}°", number(guide.degrees));
@@ -233,12 +277,61 @@ fn parse(tool: Tool, line: &str, unit: LengthUnit) -> LoadResult<Reading> {
                 },
             )
         }
-        Tool::Faces => {
+        Tool::Area | Tool::Properties => {
+            let area = fields.length()?;
+            if area == 0.0 {
+                return Err(INVALID.into());
+            }
+            let size = format!("{} {label}²", number(area));
+            if tool == Tool::Area {
+                (
+                    format!("Face area: {size}"),
+                    Some(size),
+                    Marks::FaceArea(fields.point()?),
+                )
+            } else {
+                let volume = fields.length()?;
+                if volume == 0.0 {
+                    return Err(INVALID.into());
+                }
+                let volume = format!("{} {label}³", number(volume));
+                (
+                    format!("Area: {size} · Volume: {volume}"),
+                    Some(format!("{size} · {volume}")),
+                    Marks::Properties(fields.point()?),
+                )
+            }
+        }
+        Tool::Faces | Tool::Thickness => {
             let size = format!("{} {label}", number(fields.length()?));
+            let name = if tool == Tool::Thickness {
+                "Local thickness"
+            } else {
+                "Minimum distance"
+            };
             (
-                format!("Minimum distance: {size}"),
+                format!("{name}: {size}"),
                 Some(size),
                 Marks::Between([fields.point()?, fields.point()?]),
+            )
+        }
+        Tool::Centers => {
+            let point = fields.vector()?;
+            let direction = fields.vector()?.try_normalize().ok_or(INVALID)?;
+            // Same guide as diameter/radius, prefixed with the native axis.
+            let _radius = fields.length()?;
+            let at = fields.point()?;
+            let _picked = fields.point()?;
+            (
+                Tool::Centers.prompt(true).into(),
+                None,
+                Marks::Center(Arc::new(Center {
+                    point,
+                    direction,
+                    unit,
+                    at,
+                    rim: fields.path()?,
+                })),
             )
         }
         Tool::Round => {
@@ -289,6 +382,7 @@ fn parse(tool: Tool, line: &str, unit: LengthUnit) -> LoadResult<Reading> {
 }
 
 struct Session {
+    visible: Arc<str>,
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -307,6 +401,7 @@ impl Session {
             .spawn()
             .map_err(|error| format!("Could not start CAD measurements: {error}"))?;
         let mut session = Self {
+            visible: Arc::default(),
             // Both handles exist because both were explicitly piped.
             input: child.stdin.take().unwrap(),
             output: BufReader::new(child.stdout.take().unwrap()),
@@ -371,12 +466,15 @@ impl Drop for Session {
 // Only workers lock the session. A click during the initial CAD import
 // shares the import with the outstanding highlight instead of opening twice.
 #[derive(Clone, Default)]
-struct SharedSession(Arc<Mutex<Option<Session>>>);
+struct SharedSession {
+    worker: Arc<Mutex<Option<Session>>>,
+    visible: Arc<str>,
+}
 
 impl SharedSession {
     fn request(&self, source: &MeasureSource, command: &str) -> LoadResult<String> {
         let mut slot = self
-            .0
+            .worker
             .lock()
             .map_err(|_| "The CAD measurement worker stopped.")?;
         source.verify()?;
@@ -384,6 +482,19 @@ impl SharedSession {
             Some(session) => session,
             None => Session::start(source)?,
         };
+        // Each job snapshots its own filter. A late hover must never change
+        // the geometry used by a subsequent measurement.
+        if self.visible != session.visible {
+            let mask = if self.visible.is_empty() {
+                "all"
+            } else {
+                &self.visible
+            };
+            if session.query(&format!("visible {mask}"))?.trim_end() != "ok" {
+                return Err("Cannot match the visible STEP components. Reopen the file.".into());
+            }
+            session.visible = self.visible.clone();
+        }
         let response = session.query(command)?;
         source.verify()?;
         *slot = Some(session);
@@ -399,12 +510,13 @@ pub struct Dimensions {
     tool: Option<Tool>,
     first: Option<Ray>,
     first_angle: Option<Reference>,
+    first_center: Option<Reading>,
     first_vertex: Option<Vec3>,
     session: SharedSession,
     hover: hover::Hover,
     pending: Option<Pending>,
     result: Option<LoadResult<Reading>>,
-    pins: Pins<Reading>,
+    pins: Pins<(Arc<str>, Reading)>,
 }
 
 struct Pending {
@@ -413,8 +525,21 @@ struct Pending {
 }
 
 impl Dimensions {
+    pub fn set_visibility(&mut self, mask: String) {
+        self.pending = None;
+        self.hover = hover::Hover::default();
+        self.select(None);
+        self.session.visible = mask.into();
+    }
+
+    pub fn active(&self) -> bool {
+        self.tool.is_some()
+    }
+
     pub fn picking(&self) -> bool {
-        self.tool.is_some_and(|tool| tool != Tool::Bounds) && self.pending.is_none()
+        self.tool
+            .is_some_and(|tool| !matches!(tool, Tool::Bounds | Tool::Properties))
+            && self.pending.is_none()
     }
 
     fn poll(&mut self) {
@@ -423,25 +548,37 @@ impl Dimensions {
         {
             let auto_ray = pending.auto_ray;
             self.pending = None;
-            self.result = Some(result.map(|reading| {
+            self.result = Some(result.and_then(|reading| {
                 match reading.marks {
                     Marks::FirstFace(_) => self.first = auto_ray,
                     Marks::FirstVertex { vertex, .. } => self.first_vertex = Some(vertex),
                     Marks::Between(_) => self.first_vertex = None,
                     Marks::AngleReference(reference) => {
                         if let Some(first) = self.first_angle.take() {
-                            return Reading::angle(first, reference);
+                            return Ok(Reading::angle(first, reference));
                         }
                         self.first_angle = Some(reference);
                     }
+                    Marks::Center(ref center) => {
+                        if let Some(Reading {
+                            marks: Marks::Center(first),
+                            ..
+                        }) = &self.first_center
+                        {
+                            let pair = Reading::centers(first, center)?;
+                            self.first_center = None;
+                            return Ok(pair);
+                        }
+                        self.first_center = Some(reading.clone());
+                    }
                     _ => {}
                 }
-                reading
+                Ok(reading)
             }));
         }
     }
 
-    fn bounds(&mut self, ctx: &egui::Context, geometry: &CadMesh) {
+    fn measure_model(&mut self, ctx: &egui::Context, geometry: &CadMesh, tool: Tool) {
         match geometry {
             CadMesh::Step(model) => {
                 if let Some(source) = &model.measure_source {
@@ -449,8 +586,13 @@ impl Dimensions {
                         ctx,
                         source,
                         model.length_unit,
-                        Tool::Bounds,
-                        "bounds".into(),
+                        tool,
+                        if tool == Tool::Properties {
+                            "properties"
+                        } else {
+                            "bounds"
+                        }
+                        .into(),
                         None,
                     );
                 }
@@ -467,6 +609,10 @@ impl Dimensions {
                 Tool::Faces,
                 Tool::Round,
                 Tool::Angle,
+                Tool::Centers,
+                Tool::Thickness,
+                Tool::Area,
+                Tool::Properties,
                 Tool::Bounds,
             ],
             CadMesh::Step(_) => return,
@@ -492,8 +638,8 @@ impl Dimensions {
                             .clicked()
                         {
                             self.select(Some(tool));
-                            if tool == Tool::Bounds {
-                                self.bounds(ui.ctx(), geometry);
+                            if matches!(tool, Tool::Bounds | Tool::Properties) {
+                                self.measure_model(ui.ctx(), geometry, tool);
                             }
                             ui.close();
                         }
@@ -509,11 +655,21 @@ impl Dimensions {
             .result
             .as_ref()
             .and_then(|r| r.as_ref().ok())
-            .filter(|reading| reading.label.is_some());
-        if self.pins.toolbar(ui, current, |reading| &reading.text) {
+            .filter(|reading| reading.label.is_some())
+            .map(|reading| (self.session.visible.clone(), reading.clone()));
+        if self
+            .pins
+            .toolbar(ui, current.as_ref(), |(_, reading)| &reading.text)
+        {
             self.result = None;
         }
         match &self.result {
+            Some(Ok(reading)) if matches!(reading.marks, Marks::Properties(_)) => {
+                // Wrap between the two quantities, not between a value and its unit.
+                for part in reading.text.split(" · ") {
+                    ui.add(egui::Label::new(egui::RichText::new(part).strong()).extend());
+                }
+            }
             Some(Ok(reading)) => {
                 ui.strong(&reading.text);
             }
@@ -545,6 +701,7 @@ impl Dimensions {
         self.result = None;
         self.first = None;
         self.first_angle = None;
+        self.first_center = None;
         self.first_vertex = None;
     }
 
@@ -583,6 +740,9 @@ impl Dimensions {
             Tool::Edge => (tool, format!("edge {ray} {snap}"), None),
             Tool::Round => (tool, format!("round {ray} {snap}"), None),
             Tool::Angle => (tool, format!("angle {ray} {snap}"), None),
+            Tool::Centers => (tool, format!("center {ray} {snap}"), None),
+            Tool::Thickness => (tool, format!("thickness {ray}"), None),
+            Tool::Area => (tool, format!("area {ray}"), None),
             Tool::Faces => {
                 if let Some(first) = self.first.take() {
                     (tool, format!("faces {first} {ray}"), None)
@@ -593,7 +753,7 @@ impl Dimensions {
                     return;
                 }
             }
-            Tool::Bounds | Tool::Vertices => return,
+            Tool::Bounds | Tool::Properties | Tool::Vertices => return,
         };
         self.start(ui.ctx(), source, model.length_unit, tool, command, auto_ray);
     }
@@ -620,11 +780,16 @@ impl Dimensions {
 
     pub fn paint(&mut self, ui: &egui::Ui, painter: &egui::Painter, view: CadView) {
         self.hover.paint(painter, view);
-        for (index, reading, offset) in self.pins.iter_mut() {
-            reading.paint(ui, painter, view, Some((index, offset)));
+        for (index, (mask, reading), offset) in self.pins.iter_mut() {
+            if mask == &self.session.visible {
+                reading.paint(ui, painter, view, Some((index, offset)));
+            }
         }
         if let Some(Ok(reading)) = &self.result {
             reading.paint(ui, painter, view, None);
+        } else if let Some(first) = &self.first_center {
+            // A missed or incompatible second pick leaves the first selected.
+            first.paint(ui, painter, view, None);
         }
     }
 }
@@ -657,6 +822,11 @@ impl Reading {
             dot(reference.at);
         };
         let anchor = match &self.marks {
+            Marks::FaceArea(at) => {
+                dot(*at);
+                *at
+            }
+            Marks::Properties(at) => *at,
             Marks::FirstFace(at) | Marks::FirstVertex { at, .. } => {
                 dot(*at);
                 return;
@@ -664,6 +834,27 @@ impl Reading {
             Marks::AngleReference(reference) => {
                 reference_mark(reference);
                 return;
+            }
+            Marks::Center(center) => {
+                guide(&center.rim);
+                dot(center.at);
+                return;
+            }
+            Marks::Centers([a, b]) => {
+                guide(&a.rim);
+                guide(&b.rim);
+                // Project the second center onto the first section plane.
+                let axis = a.direction.as_vec3();
+                let end = b.at - axis * (b.at - a.at).dot(axis);
+                guide(&[a.at, end]);
+                painter.line_segment(
+                    [view.project(b.at), view.project(end)],
+                    Stroke::new(1.0, Color32::GOLD),
+                );
+                dot(a.at);
+                dot(b.at);
+                dot(end);
+                (a.at + end) * 0.5
             }
             Marks::Angle(angle) => {
                 for reference in &angle.references {
@@ -725,6 +916,200 @@ mod tests {
     use super::*;
 
     #[test]
+    fn properties_require_positive_values_and_keep_source_units() {
+        let unit = LengthUnit::Source;
+        let props = parse(Tool::Properties, "ok 760 1200 0 0 0", unit).unwrap();
+        assert_eq!(
+            props.text,
+            "Area: 760 source units² · Volume: 1200 source units³"
+        );
+        for line in [
+            "ok 0 10 0 0 0",
+            "ok 1 -2 0 0 0",
+            "ok 1 NaN 0 0 0",
+            "ok 1 1 0 0",
+        ] {
+            assert!(parse(Tool::Properties, line, unit).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn integrates_native_trimmed_surfaces_and_volume_without_filling_holes() {
+        use crate::step;
+        use std::f64::consts::PI;
+        let path = std::fs::canonicalize("tests/fixtures/measurement-hole.step").unwrap();
+        let model = step::open(&path, step::Format::Step).unwrap();
+        let source = model.measure_source.unwrap();
+        let session = SharedSession::default();
+        let measure = |tool, command| {
+            let line = session.request(&source, command).unwrap();
+            parse(tool, &line, model.length_unit).unwrap().text
+        };
+        // 20 × 10 × 6 box with a through hole of radius 2.
+        assert_eq!(
+            measure(Tool::Area, "area .4 0 2 0 0 -4"),
+            format!("Face area: {} mm²", number(200.0 - 4.0 * PI))
+        );
+        assert_eq!(
+            measure(Tool::Area, "area 0 0 0 0 2 0"),
+            format!("Face area: {} mm²", number(24.0 * PI))
+        );
+        assert_eq!(
+            measure(Tool::Properties, "properties"),
+            format!(
+                "Area: {} mm² · Volume: {} mm³",
+                number(760.0 + 16.0 * PI),
+                number(1200.0 - 24.0 * PI)
+            )
+        );
+        source.verify().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn thickness_measures_to_the_first_exit_along_the_inward_normal() {
+        use crate::step;
+        for (file, ray, expected) in [
+            // Oblique view: ray travel would be longer than the normal dimension.
+            ("box.step", "0 0 2 1 0 -4", 6.0),
+            // Bore to outside and outside to bore, not across the void.
+            ("measurement-hole.step", "0 0 0 0 2 0", 3.0),
+            ("measurement-hole.step", "0 -2 0 0 4 0", 3.0),
+            ("angle-wedge.step", "0 0 2 0 0 -4", 2.0 * 3.0_f64.sqrt()),
+        ] {
+            let path =
+                std::fs::canonicalize(std::path::Path::new("tests/fixtures").join(file)).unwrap();
+            let model = step::open(&path, step::Format::Step).unwrap();
+            let source = model.measure_source.unwrap();
+            let session = SharedSession::default();
+            let line = session
+                .request(&source, &format!("thickness {ray}"))
+                .unwrap();
+            let reading = parse(Tool::Thickness, &line, model.length_unit).unwrap();
+            let size = format!("{} mm", number(expected));
+            assert_eq!(reading.text, format!("Local thickness: {size}"));
+            assert_eq!(reading.label, Some(size));
+            let Marks::Between([a, b]) = reading.marks else {
+                panic!()
+            };
+            let length = a.distance(b) as f64 * model.units_per_normalized;
+            assert!((length - expected).abs() < 1e-5);
+            source.verify().unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn unsewn_faces_allow_area_but_not_solid_measurements() {
+        use crate::step;
+        let path = std::fs::canonicalize("tests/fixtures/hole-spacing.iges").unwrap();
+        let model = step::open(&path, step::Format::Iges).unwrap();
+        let source = model.measure_source.unwrap();
+        let session = SharedSession::default();
+        let error = session
+            .request(&source, "thickness 0 0 2 0 0 -4")
+            .unwrap_err();
+        assert!(error.contains("closed solid"));
+        assert!(
+            session
+                .request(&source, "properties")
+                .unwrap_err()
+                .contains("closed solid")
+        );
+        let line = session.request(&source, "area 0 0 2 0 0 -4").unwrap();
+        let face = parse(Tool::Area, &line, model.length_unit).unwrap();
+        assert_eq!(
+            face.text,
+            format!(
+                "Face area: {} mm²",
+                number(280.0 - 6.25 * std::f64::consts::PI)
+            )
+        );
+        assert!(
+            session
+                .request(&source, "bounds")
+                .unwrap()
+                .starts_with("ok ")
+        );
+    }
+
+    #[test]
+    fn center_distance_uses_parallel_native_axes_not_display_positions() {
+        let axis = |point, direction| {
+            Arc::new(Center {
+                point,
+                direction,
+                unit: LengthUnit::Source,
+                at: Vec3::ZERO,
+                rim: Vec::new(),
+            })
+        };
+        let a = axis(DVec3::new(1.0, 2.0, 3.0), DVec3::X);
+        let b = axis(DVec3::new(-8.0, 5.0, 7.0), -DVec3::X);
+        assert_eq!(
+            Reading::centers(&a, &b).unwrap().text,
+            "Center distance: 5 source units"
+        );
+        assert_eq!(
+            Reading::centers(&b, &a).unwrap().label.as_deref(),
+            Some("5 source units")
+        );
+        assert!(Reading::centers(&a, &axis(a.point + DVec3::X, DVec3::X)).is_err());
+        assert!(Reading::centers(&a, &axis(b.point, DVec3::Y)).is_err());
+        assert!(
+            parse(
+                Tool::Centers,
+                "ok 0 0 0 0 0 0 1 0 0 0 1 0 0 2 0 0 0 1 0 0",
+                LengthUnit::Source
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn measures_iges_hole_spacing_from_either_rim_or_revolved_wall() {
+        use crate::step;
+        let path = std::fs::canonicalize("tests/fixtures/hole-spacing.iges").unwrap();
+        let model = step::open(&path, step::Format::Iges).unwrap();
+        let source = model.measure_source.unwrap();
+        let session = SharedSession::default();
+        let pick = |ray: &str| {
+            let line = session.request(&source, &format!("center {ray}")).unwrap();
+            let reading = parse(Tool::Centers, &line, model.length_unit).unwrap();
+            assert!(reading.label.is_none());
+            let Marks::Center(center) = reading.marks else {
+                panic!()
+            };
+            assert_eq!(center.rim.len(), 49);
+            center
+        };
+        let top = pick("-.14 -.24 2 0 0 -4 .035");
+        let bottom = pick("-.14 -.24 -2 0 0 4 .035");
+        let wall = pick("-.98 -.24 2 1.6 0 -4 .015");
+        let rim = pick(".46 .24 2 0 0 -4 .035");
+        let other_wall = pick("-.39 .24 2 1.6 0 -4 .015");
+        assert!(Reading::centers(&top, &bottom).is_err());
+        assert!(Reading::centers(&top, &wall).is_err());
+        for first in [&top, &bottom, &wall] {
+            for second in [&rim, &other_wall] {
+                let pair = Reading::centers(first, second).unwrap();
+                assert_eq!(pair.text, "Center distance: 10 mm");
+                assert_eq!(pair.label.as_deref(), Some("10 mm"));
+            }
+        }
+        assert!(session.request(&source, "center 0 0 2 0 0 -4 .01").is_err());
+        assert!(
+            session
+                .request(&source, "hover center -.39 .24 2 1.6 0 -4 .015")
+                .unwrap()
+                .starts_with("ok 1 49 ")
+        );
+        source.verify().unwrap();
+    }
+
+    #[test]
     fn displays_native_values_without_converting_from_mesh_units() {
         let unit = LengthUnit::Millimeters;
         assert_eq!(
@@ -763,6 +1148,57 @@ mod tests {
             matches!(face.marks, Marks::FirstFace(point) if point == Vec3::new(0.0, 0.0, 0.25))
         );
         assert!(parse(Tool::Auto, "ok unknown 1 2 3\n", unit).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn assembly_filters_share_world_coordinates_but_not_hidden_picks() {
+        use crate::step;
+        let path = std::path::Path::new("tests/fixtures/nested.step");
+        let model = step::open(path, step::Format::Step).unwrap();
+        let source = model.measure_source.unwrap();
+        let all = SharedSession::default();
+        let left = "auto -.55 -.43 2 0 0 -4 .001";
+        let right = "auto .55 .43 2 0 0 -4 .001";
+        let across = "faces -.55 -.43 2 0 0 -4 -.12 -.35 -2 0 0 4";
+        let bounds = |session: &SharedSession| {
+            parse(
+                Tool::Bounds,
+                &session.request(&source, "bounds").unwrap(),
+                model.length_unit,
+            )
+            .unwrap()
+            .text
+        };
+        assert_eq!(bounds(&all), "X 30 × Y 20 × Z 16 mm");
+        let mut subset = all.clone();
+        subset.visible = "1100".into();
+        assert_eq!(bounds(&subset), "X 14 × Y 8 × Z 6 mm");
+        // Top of the long block to the bottom of its turned neighbour:
+        // 3 mm horizontal gap and 2 mm vertical gap.
+        let distance = subset.request(&source, across).unwrap();
+        assert_eq!(
+            parse(Tool::Faces, &distance, model.length_unit)
+                .unwrap()
+                .text,
+            "Minimum distance: 3.605551 mm"
+        );
+        subset.visible = "0010".into();
+        assert_eq!(bounds(&subset), "X 8 × Y 3 × Z 2 mm");
+        assert!(subset.request(&source, left).is_err());
+        assert!(subset.request(&source, &format!("hover {left}")).is_err());
+        assert!(subset.request(&source, across).is_err());
+        assert_eq!(
+            subset.request(&source, right).unwrap(),
+            all.request(&source, right).unwrap()
+        );
+        assert!(all.request(&source, left).is_ok());
+        assert!(subset.request(&source, left).is_err());
+        assert_eq!(bounds(&all), "X 30 × Y 20 × Z 16 mm");
+        for bad in ["0000", "100", "10000", "1x00"] {
+            subset.visible = bad.into();
+            assert!(subset.request(&source, "bounds").is_err());
+        }
     }
 
     #[test]

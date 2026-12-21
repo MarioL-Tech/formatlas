@@ -34,7 +34,8 @@ ordinary Linux as well as NixOS before claiming distribution support.
 
 ## Next and blocked
 
-**Next: CAD-10, STEP assemblies.** CAD-01–08 evaluated readers; that
+**Next: CAD-12, major native CAD formats.** Prioritize SOLIDWORKS parts
+and assemblies, Inventor and CATIA. CAD-01–08 evaluated readers; that
 did not finish CAD support. Continue CAD before document layout work.
 Keep measurement pins temporary and tab-local by default.
 
@@ -44,14 +45,16 @@ all 32 placed corners (overall 30 × 20 × 16 mm), but a flattened STEP
 with the same geometry had no occurrence hierarchy. Corrupting one
 occurrence reference still yielded four plausible shapes in XCAF,
 despite a global reader failure. Check diagnostics, not just shape counts.
-XCAF can open external files: prevent that before integrating the reader.
+XCAF can open external files. The component tree instead uses the existing
+STEP reader and matches local placements against the original transfer.
 
 - **CAD-02 — FreeCAD links:** FreeCAD 1.1.1 produced three visible solids
   for a rotated block, rotated parent with a child, and an internal linked
   copy. Hiding the parent left two. cadmpeg 0.7.11 placed the three solids
   correctly but exported four in both cases, including a hidden 500 mm
-  cube. It also wrote STEP despite a missing-link integrity error. Keep
-  grouped and linked documents disabled pending a visibility-aware reader.
+  cube. It also wrote STEP despite a missing-link integrity error. The
+  preview below uses the archive's saved shapes directly instead. External
+  links, link arrays and constraint solving remain out of scope.
 - **CAD-05 — Fusion assemblies:** strict loss checks refused three broken
   references but still exported eight solids where Fusion showed six.
   Keep `.f3z` disabled. See [the fixture results](fusion.md).
@@ -93,6 +96,20 @@ XCAF can open external files: prevent that before integrating the reader.
   had unresolved saved-state selection and an unverified kernel schema.
   A separate part without a primary partition was refused. Keep `.par`
   disabled; sheet metal and assemblies need separate tests.
+- **CAD-12 — SAT and Parasolid:** cadmpeg 0.7.11 converted both
+  [IronCAD SAT exports](https://github.com/cadmpeg/cadmpeg/tree/af505c33ac005bf23bf688d176fad7e46dee2107/corpus/ironcad)
+  without errors but lost the 10× body scale. The two-block assembly
+  yielded 100 instead of 100,000 mm³; the mixed scene yielded 368.920
+  instead of 368,920.178 mm³. The native volume check rejected both
+  conversions. The Parasolid 34.0 `.x_t` cylinder produced no surfaces,
+  points or faces. Keep these readers disabled.
+- **CAD-12 — IronCAD:** seven single-part `.ics` scenes passed geometry
+  checks, including the inch block (101.6 × 50.8 × 25.4 mm). All four
+  multipart scenes matched their STEP references in FreeCAD, including
+  individual solid positions. However, the converter uses heuristic
+  placement matching, leaves scene streams undecoded and does not
+  establish hidden or suppressed part handling. The current solid-only
+  check also refused all four multipart conversions. Keep scenes disabled.
 
 ## Merged
 
@@ -108,6 +125,34 @@ XCAF can open external files: prevent that before integrating the reader.
   the final shape of a pocketed body, and refusal of a linked assembly.
 
 ## In review
+
+- **CAD-12 — Inventor and native format checks:** the
+  [NIST FTC/CTC archive](https://www.nist.gov/document/nist-ftc-ctc-pmi-cad-models)
+  yielded 69 native part tests. Three of 11 Inventor files passed the
+  preview checks, including CTC-03 and FTC-09 after separating saved
+  sheet-metal geometry from feature history. All 11 older SOLIDWORKS
+  parts remain unsupported. Strict conversion refused all 14 CATPart
+  and 22 Creo files. All 11 NX parts converted but reported unresolved
+  delta selection, so their saved model state is uncertain.
+- **CAD-12 — SOLIDWORKS multi-body parts:** two previously refused parts
+  passed individual solid, volume and placement checks, bringing the
+  public sample result to 21/23. Both include a 3,200 mm³ solid; the
+  other body is 640 or 1,408 mm³. Incorrect individual bounds or volume
+  are rejected even when the total volume matches. A separate assembly
+  probe failed at container decoding, before occurrence resolution.
+  Keep `.sldasm` disabled. A CATPart probe with strict rejection disabled
+  for diagnosis yielded 35 of 40 faces and no solid. Never use that
+  fallback for previews.
+- **CAD-12** — [Alibre saved solids](alibre.md). Of 24 Alibre Design
+  28.1.1 parts, 23 passed. All 18 accepted parts with separate STEP
+  references matched face counts, tight bounds and volumes. Refused the
+  loft with unknown geometry records. The ACIS grammar is unverified;
+  do not generalize this result to other versions or assemblies.
+- **CAD-02** — FreeCAD saved multipart previews. Compared the rotated
+  group and both link placement modes against FreeCAD 1.1.1. The visible
+  three solids totalled 2,264 mm³; hiding the parent left two at 2,000 mm³.
+  Verified selecting and isolating the copy, restoring the tab and refusing
+  the broken link. This is a flat list of occurrences, not a live assembly.
 
 - **CAD-03** [#45](https://github.com/MarioL-Tech/formatlas/pull/45):
   one converted Inventor solid. Checked two parts against the decoded
@@ -148,6 +193,22 @@ XCAF can open external files: prevent that before integrating the reader.
   face area and single-solid area and volume. Analytic checks covered
   a box, sphere, through holes, internal cavity and transformed parts.
   Open surface sets allow face area but not volume or wall thickness.
+- **CAD-10/11** — STEP component tree and visibility. Checked every
+  placed corner and all four leaf ranges in the nested assembly, including
+  from cache. Hiding or isolating occurrences filters rendering, native
+  picks, measurements and printing. Two faces on different blocks measured
+  √13 mm. A mock print of an isolated block omitted the selection color.
+  The broken link, an OCCT multi-file assembly and a saved invisible block
+  were refused. File tracing found no access to the linked block.
+  Four Alibre exports produced trees. Three IronCAD exports had STEP
+  solid-angle unit errors and opened as surfaces without component controls.
+- **CAD viewer** — movable X/Y/Z cutaways and direct STEP part selection.
+  Checked a drilled block, plane motion, flipping, restoring the midpoint,
+  tab switching and a mock print. This is display clipping, not a capped
+  solid section. Measurements pause to avoid selecting cut-away faces.
+  Picking repeated occurrences in the model revealed the matching tree
+  row, expanded its parents and skipped hidden and clipped geometry.
+  Measurement clicks continued to use the original CAD helper.
 
 ## Linux prototype
 
@@ -175,7 +236,7 @@ NixOS and ordinary Linux. Windows is a later target.
 | Images | PNG, JPEG, WebP, SVG, TIFF, GIF | HEIF/HEIC, AVIF, camera RAW |
 | Audio and video | MP3, WAV, FLAC, MP4, MKV, WebM | More containers and codecs |
 | Exchange CAD and meshes | STEP, IGES, BREP, STL, OBJ | glTF, 3MF, JT, PLY, IFC |
-| Native 3D CAD | SolidCraft (`.sc`, legacy `.solidcraft`) | Inventor (`.ipt`, `.iam`), SOLIDWORKS (`.sldprt`, `.sldasm`), CATIA, Creo, NX, Solid Edge, Fusion 360, FreeCAD |
+| Native 3D CAD | SolidCraft (`.sc`, legacy `.solidcraft`) | Inventor (`.ipt`, `.iam`), SOLIDWORKS (`.sldprt`, `.sldasm`), CATIA, Creo, NX, Solid Edge, Fusion 360, FreeCAD, Alibre, IronCAD |
 | 2D CAD | DXF | DWG, DGN, native drawings such as SOLIDWORKS `.slddrw` and Inventor `.idw` |
 | Other data | CSV, JSON, XML | Archive browsing and other data viewers |
 

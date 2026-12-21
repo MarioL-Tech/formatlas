@@ -30,7 +30,8 @@ impl Target {
                     Tool::Auto => "auto",
                     Tool::Edge => "edge",
                     Tool::Round => "round",
-                    Tool::Faces => "faces",
+                    Tool::Centers => "center",
+                    Tool::Faces | Tool::Thickness | Tool::Area => "faces",
                     Tool::Angle => "angle",
                     _ => return Err(INVALID.into()),
                 };
@@ -211,7 +212,7 @@ mod tests {
         assert_eq!(guide("edge", 0.4264), edges);
         assert_eq!(guide("faces", 0.4264).len(), 4);
         assert_eq!(guide("auto", 0.0).len(), 4);
-        let pid = || session.0.lock().unwrap().as_ref().unwrap().child.id();
+        let pid = || session.worker.lock().unwrap().as_ref().unwrap().child.id();
         let first = pid();
         assert!(
             session
