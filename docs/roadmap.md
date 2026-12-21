@@ -369,6 +369,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   separately from the earlier solid and pocket. Twelve other NIST
   layouts still lack verified scenes or geometry.
 
+- **CAD-12 — CATIA ring roundness:** on FTC-11 CT5315, splitting one
+  edge at a time left coarse chords on narrow blends. Simultaneous
+  subdivision produced 39,384 triangles. Verified both uses of all
+  220 subdivided circular segments and 156 unchanged trim segments.
+  All 470 original positions remain. The 176 engraving triangles have
+  byte-identical packed positions and normals. Verified a closed mesh
+  after packing and kept the finer CT5290 revision unchanged.
+
 - **CAD-12 — compact Split display:** one case with fragmented streams
   and one-byte handles now shows the selected saved representation.
   Verified all 328 triangles across 21 faces, 53 edges and 34 native

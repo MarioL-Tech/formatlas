@@ -173,6 +173,51 @@ class SavedDisplay(unittest.TestCase):
         self.assertEqual(reader.coordinate_roundoff((0., -22., 3.)), 2**-19)
         self.assertEqual(reader.coordinate_roundoff((1.e6, 0., 0.)), 2e-6)
 
+    def test_torus_halves_share_refined_trims_and_keep_source_points(self):
+        data = bytes(7) + b"\x38" + pack(">7f", 0, 0, 0, 0, 0, 4, 1) + bytes(40) + b"\1"
+        surface = reader.Revolution(data, 0)
+        grid = {}
+        for i in range(8):
+            u = i * math.pi/4
+            for j in range(8):
+                v = j * math.pi/4
+                radius = 4 + math.cos(v)
+                grid[i, j] = radius*math.cos(u), radius*math.sin(u), math.sin(v)
+        triangles = []
+        circles = {}
+        for (i, j), a in grid.items():
+            b, c = grid[(i+1)%8, j], grid[(i+1)%8, (j+1)%8]
+            d = grid[i, (j+1)%8]
+            face = j//4
+            triangles.extend([(a, b, c, face), (a, c, d, face)])
+            if j in (0, 4):
+                circles[tuple(sorted((a, b)))] = (0., 0., 0.), 5. if j == 0 else 3.
+        refined = reader.ring_display(triangles, [surface]*2, circles)
+        reader.check_packing(refined, (0., 0., 0.), 5.)
+        self.assertEqual(len(refined), len(triangles)*64)
+        points = {p for a, b, c, _ in refined for p in (a, b, c)}
+        self.assertTrue(set(grid.values()) <= points)
+        for x, y, z in points:
+            self.assertAlmostEqual(math.hypot(math.hypot(x, y)-4, z), 1)
+        with self.assertRaises(ValueError):
+            reader.ring_display(triangles, [surface]*2,
+                                dict.fromkeys(circles, ((0., 0., 0.), 4.)))
+        with self.assertRaises(ValueError):
+            reader.check_packing(refined[:-1], (0., 0., 0.), 5.)
+        oversized = triangles * 13
+        self.assertIs(reader.ring_display(oversized, [surface]*2, circles), oversized)
+
+    def test_partial_splits_preserve_winding_and_area(self):
+        a, b, c = (0., 0., 0.), (2., 0., 0.), (0., 2., 0.)
+        for mask in range(8):
+            mids = {edge: tuple((x+y)/2 for x, y in zip(*edge))
+                    for j, edge in enumerate(((a, b), (b, c), (c, a))) if mask & (1 << j)}
+            cells = reader.split_cell(a, b, c, mids)
+            self.assertEqual(len(cells), 1 + len(mids))
+            areas = [reader.area_vector(*t)[2] for t in cells]
+            self.assertGreater(min(areas), 0)
+            self.assertEqual(sum(areas), 4.)
+
     def test_ring_torus_checks_minor_radius_axis_sense_and_samples(self):
         points = [(5., 0., 0.), (4., 0., 1.), (0., 3., 0.)]
 
