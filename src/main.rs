@@ -106,7 +106,7 @@ fn name(path: &Path) -> String {
 enum Loaded {
     Pdf(usize),
     Docx(Docx),
-    Assembly(sldasm::Saved),
+    Assembly(Box<sldasm::Saved>),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
     Dxf(loaders::DxfPreview),
@@ -126,6 +126,16 @@ enum View {
     Media(Box<Media>),
     Document(Box<Document>),
     Error(String),
+}
+
+impl View {
+    fn model(&self) -> Option<&Model> {
+        match self {
+            Self::Model(model) => Some(model),
+            Self::Assembly(assembly) => assembly.model(),
+            _ => None,
+        }
+    }
 }
 
 struct Tab {
@@ -359,7 +369,7 @@ impl Formatlas {
         let load = move |stdin| match kind {
             Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
             Kind::Docx => Docx::open(&source).map(Loaded::Docx),
-            Kind::SolidWorksAssembly => sldasm::open(&source).map(Loaded::Assembly),
+            Kind::SolidWorksAssembly => sldasm::open(&source).map(Box::new).map(Loaded::Assembly),
             Kind::Cad(format) => step::open(&source, format).map(|mesh| {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
@@ -438,8 +448,7 @@ impl Formatlas {
             && active.is_some_and(|tab| match &tab.view {
                 View::Pdf(_) => true,
                 View::Picture(_) => matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)),
-                View::Model(model) => self.cad_renderer.is_ok() && model.can_print(),
-                _ => false,
+                view => self.cad_renderer.is_ok() && view.model().is_some_and(Model::can_print),
             });
         ui.menu_button("Files", |ui| {
             for (enabled, label, keys, action) in [
@@ -532,10 +541,11 @@ impl Formatlas {
                     {
                         self.printing.picture(ctx, tab.path.clone())
                     }
-                    (FileAction::Print, View::Model(model))
-                        if !self.printing.busy() && model.can_print() =>
-                    {
-                        if let (Some(gl), Ok(renderer)) = (frame.gl(), &self.cad_renderer) {
+                    (FileAction::Print, view) if !self.printing.busy() => {
+                        if let (Some(gl), Ok(renderer), Some(model)) =
+                            (frame.gl(), &self.cad_renderer, view.model())
+                            && model.can_print()
+                        {
                             match model.print_view(gl, renderer) {
                                 Ok(image) => self.printing.snapshot(ctx, name(&tab.path), image),
                                 Err(error) => self.notice = Some(error),
@@ -576,7 +586,9 @@ impl Formatlas {
                 tab.view = match result {
                     Ok(Loaded::Pdf(pages)) => View::Pdf(Pdf::new(pages)),
                     Ok(Loaded::Docx(doc)) => View::Docx(doc),
-                    Ok(Loaded::Assembly(saved)) => View::Assembly(Box::new(saved.view(ctx))),
+                    Ok(Loaded::Assembly(saved)) => {
+                        View::Assembly(Box::new(saved.view(ctx, self.cad_renderer.is_ok())))
+                    }
                     Ok(Loaded::Model(mesh, description)) => {
                         View::Model(Model::new(mesh, description))
                     }
@@ -787,7 +799,7 @@ impl eframe::App for Formatlas {
                 }
             }
             let motion_target = self.tabs.get(self.active).filter(|tab| {
-                matches!(tab.view, View::Model(_))
+                tab.view.model().is_some()
                     && self.cad_renderer.is_ok()
                     && !self.settings_open
                     && self.new_file.is_none()
@@ -847,6 +859,20 @@ impl eframe::App for Formatlas {
                     }
                 }
                 ui.add_space(6.0);
+                let show_model = |ui: &mut egui::Ui, model: &mut Model| match &self.cad_renderer {
+                    Ok(renderer) => {
+                        if let Some(axes) = motion {
+                            model.move_spacemouse(axes);
+                        }
+                        model.show(ui, renderer, &self.cube, self.controls);
+                    }
+                    Err(error) => {
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            format!("CAD rendering unavailable: {error}"),
+                        );
+                    }
+                };
                 match &mut tab.view {
                     View::Pdf(pdf) => pdf.show(ui, &tab.path),
                     View::Picture(picture) => picture.show(ui, &tab.path),
@@ -854,21 +880,14 @@ impl eframe::App for Formatlas {
                     View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
                     View::Docx(doc) => doc.show(ui),
-                    View::Assembly(assembly) => assembly.show(ui, &tab.path),
-                    View::Model(model) => match &self.cad_renderer {
-                        Ok(renderer) => {
-                            if let Some(axes) = motion {
-                                model.move_spacemouse(axes);
-                            }
-                            model.show(ui, renderer, &self.cube, self.controls);
+                    View::Assembly(assembly) => {
+                        if let Some(model) = assembly.model_mut() {
+                            show_model(ui, model);
+                        } else {
+                            assembly.show_structure(ui, &tab.path);
                         }
-                        Err(error) => {
-                            ui.colored_label(
-                                ui.visuals().error_fg_color,
-                                format!("CAD rendering unavailable: {error}"),
-                            );
-                        }
-                    },
+                    }
+                    View::Model(model) => show_model(ui, model),
                     View::Error(error) => {
                         ui.colored_label(ui.visuals().error_fg_color, error);
                     }

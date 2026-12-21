@@ -13,8 +13,8 @@ references, not display-state overrides or a bill of materials.
 The image, if present, is a **static PNG saved by SOLIDWORKS**. Pan and
 zoom it like a picture. It may be out of date or show a different display
 state. Selecting a row cannot highlight anything in it. Formatlas never
-opens referenced files, resolves mates or loads 3D assembly geometry from
-`.sldasm`. Export a self-contained STEP assembly for interactive 3D.
+opens referenced files or solves mates. Neither the structure nor the
+optional mesh needs a converter.
 
 This reader supports selected version-4 block containers, not older
 compound files. It checks the directory against local member headers
@@ -25,9 +25,34 @@ The tree requires one active configuration, unambiguous IDs, consistent
 configuration references, explicit flags and no cycles. Expansion stops at 4,096
 occurrences and depth 32, counting top-level components at depth zero.
 
+## Saved assembly mesh
+
+If **3D mesh** appears, choose a named display state to orbit, section
+or print the saved graphics. Formatlas doesn't guess which state was
+active. Select, hide or isolate individual copies using **Components**.
+Choosing a state again resets visibility and selection, not the camera.
+**Structure** returns to the searchable inventory and picture.
+
+These are saved triangles, not the original solids. They may be stale.
+Colors, transparency, annotations and CAD measurements are unavailable.
+If the mesh is missing or fails a check, the inventory and image remain
+available. Export a self-contained STEP assembly for broader 3D support
+and original-geometry measurements.
+
+The tested layout is a flat, single-configuration version-9000 assembly
+with one saved body per part. It requires a configuration not marked for
+update, no assembly feature effects and no suppressed, reference-hidden,
+virtual or flexible instances. The reader checks the saved instance paths,
+part names, configuration IDs, modification stamps, rigid placements
+and bounds against the XML. It matches display-state columns by occurrence
+ID, not row order. Every occurrence must have graphics, even if a particular
+state hides it. Repeated occurrences reuse a model's checked mesh.
+Limits: 32 MiB display stream, 1,024 occurrences, 16 states, one million
+placed triangles and 1.5 million placed vertices.
+
 Format reference: the cadmpeg project's
-[SOLIDWORKS specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/sldprt.md),
-§§1 and 11.1 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+[SOLIDWORKS specification](https://github.com/cadmpeg/cadmpeg/blob/e7b7093d5433c7017b83d9a5e8d9343444edc3b6/docs/formats/sldprt.md),
+§§1, 8 and 11 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 ## Saved part solids
 
@@ -62,8 +87,12 @@ not enough:
 
 The NIST MTC Rev-D assembly contains 36 occurrences of eight parts
 (1, 1, 1, 1, 4, 4, 10 and 14 copies), two display states and a 640 × 480
-image. A separate nested sample has one subassembly containing one part.
-Neither test establishes 3D placement or geometry completeness.
+image. All 1,131 face tables matched the corresponding standalone parts
+byte for byte. Independently placing those part meshes using the XML
+reproduced all 617,027 vertices and 436,251 triangles. The two states
+show 36 and 10 instances respectively. This verifies saved graphics on
+one real assembly, not general solid or assembly support. A separate
+nested version-17000 sample remains structure and image only.
 
 Of 23 public parts in the [cadmpeg corpus](https://github.com/cadmpeg/cadmpeg/tree/af505c33ac005bf23bf688d176fad7e46dee2107/corpus),
 21 passed, including extrusions, cuts, revolutions and curved profiles.

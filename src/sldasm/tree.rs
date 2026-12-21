@@ -20,6 +20,7 @@ pub(super) struct Tree {
     pub configuration: String,
     pub stale: bool,
     pub rows: Vec<Row>,
+    pub graphics: Option<super::graphics::Layout>,
 }
 
 impl Tree {
@@ -244,11 +245,13 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
             return Err(INVALID.into());
         }
         let stale = flag(node, "swConfigurationNeedsUpdate")?;
-        if flag(node, "swMostRecentConfiguration")? && active.replace((id, name, stale)).is_some() {
+        if flag(node, "swMostRecentConfiguration")?
+            && active.replace((id, name, stale, node)).is_some()
+        {
             return Err(INVALID.into());
         }
     }
-    let (active, configuration, stale) = active.ok_or(INVALID)?;
+    let (active, configuration, stale, config_node) = active.ok_or(INVALID)?;
 
     // Validate even inactive models. Memoizing heights keeps shared models
     // cheap to check while detecting cycles and bounding recursion.
@@ -258,10 +261,17 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
     }
     let mut rows = Vec::new();
     expand(active, 0, (false, false), &models, &files, &mut rows)?;
+    let graphics =
+        if !stale && configurations.len() == 1 && root.attribute("swVersion") == Some("9000") {
+            super::graphics::layout(objects[&active], config_node, &objects, &rows)
+        } else {
+            None
+        };
     Ok(Tree {
         configuration: configuration.into(),
         stale,
         rows,
+        graphics,
     })
 }
 
@@ -354,7 +364,7 @@ fn attr<'a>(node: Node<'a, '_>, name: &str) -> LoadResult<&'a str> {
     node.attribute(name).ok_or_else(|| INVALID.into())
 }
 
-fn label(text: &str) -> LoadResult<&str> {
+pub(super) fn label(text: &str) -> LoadResult<&str> {
     if text.len() > MAX_LABEL_BYTES {
         return Err(LIMIT.into());
     }

@@ -19,7 +19,7 @@ The prototype changes tools with the active file:
 | Inventor (`.ipt`, experimental) | [View a single saved solid](docs/inventor.md), including selected formed sheet-metal parts. No assemblies, drawings, flat pattern generation, model-state switching, annotations, history or measurements. | Read-only |
 | Alibre (`.AD_PRT`, experimental) | [Preview one saved solid](docs/alibre.md) from selected Alibre Design parts. No assemblies, sheet metal, history or measurements. | Read-only |
 | SOLIDWORKS parts (`.sldprt`, experimental) | [Preview saved solids](docs/solidworks.md) from selected single-configuration parts. Select, hide and isolate individual bodies. No drawings, history, PMI or measurements. | Read-only |
-| SOLIDWORKS assemblies (`.sldasm`, experimental) | [Search the saved component tree](docs/solidworks.md#saved-assembly-structure), inspect references and zoom the embedded image when available. No 3D assembly geometry or linked file access. | Read-only |
+| SOLIDWORKS assemblies (`.sldasm`, experimental) | [Search the saved component tree](docs/solidworks.md#saved-assembly-structure) and zoom the embedded image. For selected flat assemblies, choose **3D mesh** and a saved display state to inspect the model. No linked file access or measurements. | Read-only |
 | SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. Browse and isolate parts in supported STEP assemblies. OBJ shows geometry without materials. | Read-only |
 | DXF | Switch between model space and supported paper sheets. Pan and zoom either view. Measure supported lines, circles and arcs or export SVG in model space only. | Read-only |
@@ -55,8 +55,9 @@ included in print snapshots. It clips the displayed surfaces, with no
 filled caps or new CAD faces. The percentage is a display position, not
 a dimension. Turn off **Section** to restore measurements and pins.
 
-For supported STEP assemblies, multi-part FreeCAD previews and multi-body
-SOLIDWORKS parts, click a visible part in the model to reveal it in
+For supported STEP assemblies, multi-part FreeCAD previews, multi-body
+SOLIDWORKS parts and [saved assembly meshes](docs/solidworks.md#saved-assembly-mesh),
+click a visible part in the model to reveal it in
 **Components**, or select a part or group in the tree.
 Click empty space to clear the highlight. While measuring, clicks go
 to the measurement tool. **Hide**, **Show** and **Isolate** affect that
@@ -259,7 +260,7 @@ PATH="$PWD/build/native:$PWD/tools:$PWD/build/dxf-venv/bin:$PATH" \
   cargo run -- tests/fixtures/two-pages.pdf tests/fixtures/drawing.dxf
 ```
 
-Optional Fusion, Inventor, Alibre, SOLIDWORKS and SolidCraft previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
+Optional Fusion, Inventor, Alibre, SOLIDWORKS part and SolidCraft previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
 Bubblewrap (`bwrap`), Python 3 and the rebuilt `formatlas-step-mesh` on
 PATH along with `tools/`. The Nix package includes these on x86-64 Linux;
 on ARM Linux supply cadmpeg separately. The preview requires permission

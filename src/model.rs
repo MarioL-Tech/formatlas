@@ -73,6 +73,15 @@ impl Model {
         }
     }
 
+    pub fn apply_saved_visibility(&mut self, mask: &[bool]) {
+        if let CadMesh::Step(model) = self.mesh.as_ref() {
+            let visibility = self
+                .components
+                .apply_saved_visibility(&model.components, mask);
+            self.dimensions.set_visibility(visibility);
+        }
+    }
+
     fn advance_turn(&mut self, time: f64) {
         if let Some(turn) = &self.turn {
             let (rotation, done) = turn.sample(time);

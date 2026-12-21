@@ -1,5 +1,6 @@
-//! SOLIDWORKS saved occurrence inventory. No link resolution, geometry or mates.
+//! SOLIDWORKS saved occurrence inventory and display mesh. No link resolution or mates.
 mod container;
+mod graphics;
 mod tree;
 
 use std::{io::Cursor, path::Path};
@@ -7,13 +8,19 @@ use std::{io::Cursor, path::Path};
 use eframe::egui::{self, RichText};
 
 use crate::{
+    cad_renderer::CadMesh,
     loaders::{self, LoadResult},
+    model::Model,
     picture::Picture,
+    step::Geometry,
 };
+
+type DisplayStates = Vec<(String, Vec<bool>)>;
 
 pub struct Saved {
     tree: tree::Tree,
     image: Option<egui::ColorImage>,
+    mesh: Option<(Geometry, DisplayStates)>,
 }
 
 fn preview(bytes: &[u8]) -> Option<egui::ColorImage> {
@@ -35,9 +42,16 @@ pub fn open(path: &Path) -> LoadResult<Saved> {
     let members = container::read(&bytes).ok_or(
         "Could not read the saved SOLIDWORKS assembly structure. Export STEP for 3D viewing.",
     )?;
+    let mut tree = tree::parse(&members.xml)?;
+    let mesh = members
+        .display
+        .as_deref()
+        .and_then(|bytes| graphics::decode(bytes, &tree));
+    tree.graphics = None;
     Ok(Saved {
-        tree: tree::parse(&members.xml)?,
+        tree,
         image: members.png.as_deref().and_then(preview),
+        mesh,
     })
 }
 
@@ -46,10 +60,17 @@ pub struct Assembly {
     picture: Option<Picture>,
     selected: Option<usize>,
     query: String,
+    mesh: Option<SavedMesh>,
+}
+
+struct SavedMesh {
+    model: Model,
+    states: DisplayStates,
+    showing: bool,
 }
 
 impl Saved {
-    pub fn view(self, ctx: &egui::Context) -> Assembly {
+    pub fn view(self, ctx: &egui::Context, renderer_available: bool) -> Assembly {
         Assembly {
             tree: self.tree,
             picture: self
@@ -57,21 +78,62 @@ impl Saved {
                 .map(|image| Picture::new(ctx, image, "Embedded image · Not 3D".into(), false)),
             selected: None,
             query: String::new(),
+            mesh: self
+                .mesh
+                .filter(|_| renderer_available)
+                .map(|(geometry, states)| SavedMesh {
+                    model: Model::new(CadMesh::Step(geometry), "SOLIDWORKS · Saved mesh"),
+                    states,
+                    showing: false,
+                }),
         }
     }
 }
 
 impl Assembly {
+    pub fn model(&self) -> Option<&Model> {
+        self.mesh
+            .as_ref()
+            .filter(|mesh| mesh.showing)
+            .map(|mesh| &mesh.model)
+    }
+
+    pub fn model_mut(&mut self) -> Option<&mut Model> {
+        self.mesh
+            .as_mut()
+            .filter(|mesh| mesh.showing)
+            .map(|mesh| &mut mesh.model)
+    }
+
     pub fn toolbar(&mut self, ui: &mut egui::Ui) {
+        if let Some(mesh) = &mut self.mesh {
+            if mesh.showing && ui.button("Structure").clicked() {
+                mesh.showing = false;
+            }
+            ui.menu_button("3D mesh", |ui| {
+                ui.weak("Saved display states");
+                for (name, mask) in &mesh.states {
+                    if ui.button(name.as_str()).clicked() {
+                        mesh.model.apply_saved_visibility(mask);
+                        mesh.showing = true;
+                        ui.close();
+                    }
+                }
+            });
+            if mesh.showing {
+                mesh.model.toolbar(ui);
+                return;
+            }
+        }
         ui.strong("SOLIDWORKS · Saved assembly");
         if let Some(picture) = &mut self.picture {
             picture.toolbar(ui);
         } else {
-            ui.weak("Structure only · No 3D geometry");
+            ui.weak("Structure only");
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, path: &Path) {
+    pub fn show_structure(&mut self, ui: &mut egui::Ui, path: &Path) {
         if let Some(picture) = &mut self.picture {
             let width = ui.available_width();
             egui::SidePanel::right(ui.id().with("saved-assembly"))

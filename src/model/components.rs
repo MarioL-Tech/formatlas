@@ -79,8 +79,7 @@ impl Panel {
     fn apply(&mut self, rows: &[Component], action: Action) -> Option<String> {
         let selection = &rows[self.selected.unwrap_or(0)].indices;
         let mut hidden = HashSet::new();
-        let mut mask = String::new();
-        let mut visible: Vec<Range<usize>> = Vec::new();
+        let mut any_visible = false;
         for (i, row) in rows.iter().enumerate() {
             if is_group(rows, i) {
                 continue;
@@ -94,6 +93,42 @@ impl Panel {
             };
             if hide {
                 hidden.insert(i);
+            } else {
+                any_visible = true;
+            }
+        }
+        if !any_visible || hidden == self.hidden {
+            return None;
+        }
+        Some(self.set_hidden(rows, hidden))
+    }
+
+    /// The saved mesh lists one leaf per occurrence after the assembly root.
+    pub fn apply_saved_visibility(&mut self, rows: &[Component], mask: &[bool]) -> String {
+        debug_assert_eq!(rows.len(), mask.len() + 1);
+        let hidden = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &visible)| (!visible).then_some(i + 1))
+            .collect();
+        self.set_hidden(rows, hidden)
+    }
+
+    fn set_hidden(&mut self, rows: &[Component], hidden: HashSet<usize>) -> String {
+        self.cancel_pick();
+        self.selected = None;
+        self.hidden = hidden;
+        if self.hidden.is_empty() {
+            self.visible = None;
+            return String::new();
+        }
+        let mut mask = String::new();
+        let mut visible: Vec<Range<usize>> = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            if is_group(rows, i) {
+                continue;
+            }
+            if self.hidden.contains(&i) {
                 mask.push('0');
             } else {
                 mask.push('1');
@@ -106,18 +141,8 @@ impl Panel {
                 }
             }
         }
-        if visible.is_empty() || hidden == self.hidden {
-            return None;
-        }
-        self.hidden = hidden;
-        self.visible = (!self.hidden.is_empty()).then(|| visible.into());
-        self.cancel_pick();
-        self.selected = None;
-        Some(if self.hidden.is_empty() {
-            String::new()
-        } else {
-            mask
-        })
+        self.visible = Some(visible.into());
+        mask
     }
 
     fn controls(&self, ui: &mut egui::Ui, rows: &[Component]) -> Option<Action> {
@@ -270,6 +295,34 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_visibility_replaces_manual_filter_and_clears_pick() {
+        let rows =
+            [(0, 0..12), (1, 0..3), (1, 3..6), (1, 6..9), (1, 9..12)].map(|(depth, indices)| {
+                Component {
+                    depth,
+                    indices,
+                    name: "Block".into(),
+                }
+            });
+        let mut panel = Panel::default();
+        let mask = [true, true, false, true];
+        assert_eq!(panel.apply_saved_visibility(&rows, &mask), "1101");
+        assert_eq!(panel.visible.as_deref(), Some(&[0..6, 9..12][..]));
+        panel.selected = Some(4);
+        assert_eq!(panel.apply(&rows, Action::Isolate).as_deref(), Some("0001"));
+        assert_eq!(panel.apply_saved_visibility(&rows, &mask), "1101");
+        panel.selected = Some(2);
+        panel.pending = Some(Job::spawn(&egui::Context::default(), || Ok(Some(2))));
+        assert_eq!(panel.apply_saved_visibility(&rows, &mask), "1101");
+        assert!(panel.selected.is_none());
+        assert!(panel.pending.is_none());
+        assert_eq!(panel.apply_saved_visibility(&rows, &[false; 4]), "0000");
+        assert_eq!(panel.visible.as_deref(), Some(&[][..]));
+        assert_eq!(panel.apply(&rows, Action::All).as_deref(), Some(""));
+        assert!(panel.visible.is_none());
+    }
 
     #[test]
     fn hiding_and_collapsing_are_independent_for_repeated_occurrences() {
