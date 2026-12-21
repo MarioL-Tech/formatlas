@@ -6,7 +6,13 @@ two occurrences of Pair. Each Pair contains two occurrences of the same
 (14, 0, 4) mm. The right pair is rotated 180° and placed at (30, 20, 10)
 mm. Overall dimensions: 30 × 20 × 16 mm.
 
-# FreeCAD fixture
+# FreeCAD fixtures
+
+`placements.FCStd` is an original FreeCAD 1.1.1 document with a rotated
+20 × 10 × 5 mm block, a 6 × 4 × 11 mm child inside a rotated App::Part,
+an internal link to the block and a hidden 500 mm cube. The document UUID
+was replaced with a fixed test ID. FreeCAD reports three visible solids
+of total volume 2,264 mm³, or 2,000 mm³ with the parent hidden.
 
 `box.FCStd` is the unmodified
 [uniform appearance fixture](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/corpus/freecad_fcstd/fixtures/uniform_appearance.FCStd)

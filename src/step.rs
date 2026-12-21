@@ -89,7 +89,8 @@ impl Format {
         match self {
             Self::Step => &[],
             Self::Iges => &["--iges"],
-            Self::Brep | Self::FreeCad => &["--brep"],
+            Self::Brep => &["--brep"],
+            Self::FreeCad => &["--freecad"],
         }
     }
 
@@ -109,12 +110,23 @@ impl Format {
 
 pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
     if format == Format::FreeCad {
-        // The helper sees a temporary BREP, never the FreeCAD package. Do not
-        // attach a measurement session or cache entry to either file.
-        let shape = crate::freecad::saved_brep(path)?;
-        return open_with_cache(path, None, || {
-            run("formatlas-step-mesh", format.options(), shape.path())
-        });
+        // The helper sees numbered saved BREPs and rigid placements, not
+        // the document. No CAD measurement source or STEP cache entry.
+        let (dir, names) = crate::freecad::saved_breps(path)?;
+        let mut mesh = decode(&run("formatlas-step-mesh", format.options(), dir.path())?)?;
+        if mesh.components.len() != names.len() + 1 {
+            return Err("Incomplete FreeCAD component table.".into());
+        }
+        for (i, (row, name)) in mesh.components[1..].iter_mut().zip(names).enumerate() {
+            if row.depth != 1 || row.name != i.to_string() {
+                return Err("Unexpected FreeCAD component order.".into());
+            }
+            row.name = name;
+        }
+        if mesh.components.len() == 2 {
+            mesh.components.clear();
+        }
+        return Ok(mesh);
     }
     // Keep the existing STEP cache scoped to STEP. A hard-linked file can
     // have aliases with different extensions and must not bypass parsing.

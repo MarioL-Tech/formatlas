@@ -51,8 +51,9 @@ STEP reader and matches local placements against the original transfer.
   for a rotated block, rotated parent with a child, and an internal linked
   copy. Hiding the parent left two. cadmpeg 0.7.11 placed the three solids
   correctly but exported four in both cases, including a hidden 500 mm
-  cube. It also wrote STEP despite a missing-link integrity error. Keep
-  grouped and linked documents disabled pending a visibility-aware reader.
+  cube. It also wrote STEP despite a missing-link integrity error. The
+  preview below uses the archive's saved shapes directly instead. External
+  links, link arrays and constraint solving remain out of scope.
 - **CAD-05 — Fusion assemblies:** strict loss checks refused three broken
   references but still exported eight solids where Fusion showed six.
   Keep `.f3z` disabled. See [the fixture results](fusion.md).
@@ -109,6 +110,12 @@ STEP reader and matches local placements against the original transfer.
   the final shape of a pocketed body, and refusal of a linked assembly.
 
 ## In review
+
+- **CAD-02** — FreeCAD saved multipart previews. Compared the rotated
+  group and both link placement modes against FreeCAD 1.1.1. The visible
+  three solids totalled 2,264 mm³; hiding the parent left two at 2,000 mm³.
+  Verified selecting and isolating the copy, restoring the tab and refusing
+  the broken link. This is a flat list of occurrences, not a live assembly.
 
 - **CAD-03** [#45](https://github.com/MarioL-Tech/formatlas/pull/45):
   one converted Inventor solid. Checked two parts against the decoded

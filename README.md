@@ -34,7 +34,7 @@ The prototype changes tools with the active file:
 | CSV and TSV | Edit cells and add or remove rows. CSV uses commas; TSV uses tabs. | Read-write |
 | JSON | Edit highlighted UTF-8 source, inspect its tree, and validate JSON before saving. | Read-write |
 | IGES (`.igs`, `.iges`), Open Cascade text BREP (`.brep`) | View and navigate tessellated surfaces like STEP. Wire-only files are not displayed. | Read-only |
-| FreeCAD (`.FCStd`, experimental) | Orbit, pan and zoom one visible saved Part shape or Part Design body. No recompute, assembly links, groups, materials or measurements. | Read-only |
+| FreeCAD (`.FCStd`, experimental) | Inspect saved Part shapes, Part Design bodies, rigid part groups and simple internal links. Select and isolate visible parts. No recompute, materials or measurements. | Read-only |
 | 3MF (`.3mf`) | Preview triangle build items and placed components. No materials, textures, slicing, or non-mesh geometry. | Read-only |
 | glTF 2.0 (`.glb`, `.gltf`) | View the default scene's static triangle meshes with node placements. Requires a single embedded binary or base64 buffer. No external resources, materials, textures, animation, skinning, morphs, sparse geometry or required extensions. | Read-only |
 
@@ -53,7 +53,7 @@ included in print snapshots. It clips the displayed surfaces, with no
 filled caps or new CAD faces. The percentage is a display position, not
 a dimension. Turn off **Section** to restore measurements and pins.
 
-For a supported STEP assembly, click a visible part in the model to
+For a supported STEP assembly or multi-part FreeCAD preview, click a visible part in the model to
 reveal it in **Components**, or select a part or group in the tree.
 Click empty space to clear the highlight. While measuring, clicks go
 to the measurement tool. **Hide**, **Show** and **Isolate** affect that
@@ -63,7 +63,7 @@ use only visible parts; the amber selection is not printed. Changing the
 filter ends the current measurement. Pins reappear when you restore the
 same set of visible parts. All these changes stay in the tab.
 
-The tree requires one root and an unambiguous mapping from STEP occurrences
+The STEP tree requires one root and an unambiguous mapping from STEP occurrences
 to placed shapes (up to 4,096 rows and 32 levels below the root). Flattened
 models and ambiguous hierarchies can still open without a tree. Assemblies
 with detected missing references, external documents or saved invisibility
@@ -137,10 +137,15 @@ If a STEP, IGES, or BREP mesh exceeds the display budget (3 million triangles
 or 4.5 million vertices), Formatlas tries a coarser mesh and labels it
 **Coarse preview**. It doesn't drop components or modify the source file.
 Models still over budget at preview detail cannot be displayed.
-FreeCAD previews use the saved text BREP in a schema 4 document. Formatlas
-does not launch FreeCAD, evaluate expressions, run Python or load external
-parts. A saved shape may be out of date. The archive and shape are each
-limited to 128 MiB, with up to 4,096 entries and 4 MiB per XML descriptor.
+
+FreeCAD previews use saved text BREPs in schema 4 documents. The component
+list shows visible objects with their group paths. Rigid `App::Part`
+placements and simple unscaled `App::Link` copies of standalone
+`Part::Feature` shapes are supported, not link arrays, external documents
+or assembly solvers. Saved shapes may be out of date. Formatlas does not
+launch FreeCAD, evaluate expressions or run document code. Limits: 128
+visible parts, 32 parent levels, 128 MiB each for the archive and total
+expanded shapes, 4,096 entries and 4 MiB per XML descriptor.
 Export STEP from FreeCAD if a preview is refused.
 
 STL and OBJ can also display up to 3 million triangles, with input size
