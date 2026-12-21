@@ -374,6 +374,8 @@ impl Formatlas {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
+            Kind::Converted(step::Preview::SolidWorks) => sldasm::open_part(&source, stdin)
+                .map(|(mesh, label)| Loaded::Model(CadMesh::Step(mesh), label)),
             Kind::Converted(preview) => step::converted(&source, stdin).map(|mesh| {
                 let label = preview.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)

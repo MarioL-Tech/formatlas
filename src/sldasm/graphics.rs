@@ -16,6 +16,7 @@ const MAX_VERTICES: usize = 1_500_000;
 const MAX_INDICES: usize = 3_000_000;
 const MAX_PARTS: usize = 1024;
 
+pub(crate) mod part;
 #[cfg(test)]
 mod tests;
 
@@ -395,11 +396,28 @@ fn part_mesh(mut data: &[u8], first: bool) -> Option<Mesh> {
         return None;
     }
     data = data.strip_prefix(tag)?;
+    let (mesh, data) = faces(data, count, b"\x3d\x80")?;
+    let prop: &[u8] = if first {
+        b"\xff\xff\x01\0\x10\0uoBodyPropInfo_c"
+    } else {
+        b"\xda\x81"
+    };
+    // The final face's metadata has two known lengths before the body properties.
+    if ![242, 250]
+        .iter()
+        .any(|&at| data.get(at..).is_some_and(|tail| tail.starts_with(prop)))
+    {
+        return None;
+    }
+    Some(mesh)
+}
+
+fn faces<'a>(mut data: &'a [u8], count: usize, tag: &[u8; 2]) -> Option<(Mesh, &'a [u8])> {
     let mut mesh = Mesh::default();
     for index in 0..count {
         if index > 0 {
             let next = find(data, STRIPS)?;
-            if next < 224 || data.get(next - 10..next - 8)? != b"\x3d\x80" {
+            if next < 224 || data.get(next - 10..next - 8)? != tag {
                 return None;
             }
             data = &data[next - 8..];
@@ -409,21 +427,8 @@ fn part_mesh(mut data: &[u8], first: bool) -> Option<Mesh> {
             return None;
         }
     }
-    let prop: &[u8] = if first {
-        b"\xff\xff\x01\0\x10\0uoBodyPropInfo_c"
-    } else {
-        b"\xda\x81"
-    };
-    // The final face's metadata has two known lengths before the body
-    // properties. Never accept a short count with unconsumed face tables.
-    if find(data, STRIPS).is_some()
-        || ![242, 250]
-            .iter()
-            .any(|&at| data.get(at..).is_some_and(|tail| tail.starts_with(prop)))
-    {
-        return None;
-    }
-    Some(mesh)
+    // Never accept a short count with unconsumed face tables.
+    find(data, STRIPS).is_none().then_some((mesh, data))
 }
 
 pub(super) fn decode(bytes: &[u8], tree: &Tree) -> Option<(Geometry, DisplayStates)> {
@@ -529,13 +534,25 @@ pub(super) fn decode(bytes: &[u8], tree: &Tree) -> Option<(Geometry, DisplayStat
         });
     }
     components[0].indices.end = indices.len();
+    if min.cmplt(layout.bounds[0] - 1e-6).any() || max.cmpgt(layout.bounds[1] + 1e-6).any() {
+        return None;
+    }
+    Some((
+        geometry(vertices, indices, components, min, max)?,
+        layout.states.clone(),
+    ))
+}
+
+fn geometry(
+    vertices: Vec<(DVec3, Vec3)>,
+    indices: Vec<u32>,
+    components: Vec<Component>,
+    min: DVec3,
+    max: DVec3,
+) -> Option<Geometry> {
     let half = (max - min) * 0.5;
     let scale = half.length();
-    if !scale.is_finite()
-        || !(1e-9..=1e6).contains(&scale)
-        || min.cmplt(layout.bounds[0] - 1e-6).any()
-        || max.cmpgt(layout.bounds[1] + 1e-6).any()
-    {
+    if !scale.is_finite() || !(1e-9..=1e6).contains(&scale) {
         return None;
     }
     let extent = (half / scale).as_vec3();
@@ -546,17 +563,14 @@ pub(super) fn decode(bytes: &[u8], tree: &Tree) -> Option<(Geometry, DisplayStat
             [v.x, v.y, v.z, n.x, n.y, n.z]
         })
         .collect();
-    Some((
-        Geometry {
-            vertices,
-            indices,
-            components,
-            display_bounds: [-extent, extent],
-            coarse: false,
-            length_unit: LengthUnit::Meters,
-            units_per_normalized: scale,
-            measure_source: None,
-        },
-        layout.states.clone(),
-    ))
+    Some(Geometry {
+        vertices,
+        indices,
+        components,
+        display_bounds: [-extent, extent],
+        coarse: false,
+        length_unit: LengthUnit::Meters,
+        units_per_normalized: scale,
+        measure_source: None,
+    })
 }

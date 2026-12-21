@@ -1,9 +1,13 @@
-"""Exercise the conversion gate without cadmpeg, user namespaces or a network."""
+"""Exercise the CAD preview gates without cadmpeg, user namespaces or a network."""
+from contextlib import redirect_stdout
+from copy import deepcopy
+import io
 import json
 from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 import zipfile
 
 helper = runpy.run_path(str(Path(__file__).parents[1] / "tools/formatlas-cad-preview"))
@@ -374,6 +378,136 @@ class ConversionTests(unittest.TestCase):
         self.source["losses"] = []
         self.report["export"]["losses"] = [loss("step", "geometry.carrier-not-written")]
         self.assertFalse(supported(self.report))
+
+
+class DisplayCheckTests(unittest.TestCase):
+    expected = "formatlas-display-check-v1 6 24 52 -1 -2 -3 1 1 1"
+
+    def setUp(self):
+        volume = dict(status="measured", unit="mm3", value=24)
+        area = dict(status="measured", unit="mm2", value=52)
+        box = dict(status="measured", unit="mm", kind="tight",
+                   min=dict(x=-1, y=-2, z=-3), max=dict(x=1, y=1, z=1))
+        orient = dict(inconsistent_faces=[], mixed_faces=[], unconfirmed_faces=[], conflict_faces=[])
+        self.shell = dict(role="outer", closed=True, open_edge_count=0, open_edges=[],
+                          natural_edge_faces=[], volume=deepcopy(volume))
+        self.body = dict(kind="solid", visible=True, status="measured", faces=6, surface_kinds=dict(plane=6),
+                         shells=[self.shell], orientation=deepcopy(orient) | {"consistent": True},
+                         placement={"space": "model"}, caveats=[], volume=volume, area=area, bbox=box)
+        self.doc = dict(bodies=1, faces=6, surfaces=0, orientation=orient | {"ring_order_faces": []},
+                        closed_volume=deepcopy(volume), area=deepcopy(area), bbox=deepcopy(box),
+                        unavailable={}, work=dict(exhausted=False))
+        self.primary = dict(dialect="sldprt:sw-version-pre-12000", admission=dict(kind="admitted"),
+                            declared=dict(storage_version="11000", sw_version="11000"))
+        self.kernel = dict(dialect="parasolid:format-13006", admission=dict(kind="admitted"))
+        self.diagnostic = loss("sldprt", "feature.input-archive-walk-stopped")
+        self.diagnostic["code"]["value"]["kind"] = "feature_history_retained"
+        self.source = dict(
+            identity=dict(kind="classified", dialects=dict(primary=self.primary, extra=[self.kernel])),
+            transfer=dict(kind="geometry", geometry_transferred=True), losses=[self.diagnostic],
+            coverage=dict(object_stream_class_map_configuration_count=1,
+                          object_stream_class_map_reconciled_configuration_count=1),
+        )
+        self.measure = dict(input=dict(format="sldprt", origin="decoded", decode_depth="geometry"),
+                            document=self.doc, bodies=[self.body], caveats=[])
+        self.report = dict(command="measure", ir_version="11", generator="cadmpeg 0.7.11+test",
+                           status="ok", refusal=None, decode_report=self.source, measure=self.measure)
+
+    def reject_changes(self, *changes):
+        for record, key, value in changes:
+            with self.subTest(key=key, value=value), patch.dict(record, {key: value}):
+                with self.assertRaises(ValueError):
+                    helper["display_properties"](self.report)
+
+    def test_only_original_admitted_legacy_configuration(self):
+        self.assertEqual(helper["display_properties"](self.report), self.expected)
+        self.reject_changes(
+            (self.report, "generator", "cadmpeg 0.7.12"), (self.report, "command", "convert"),
+            (self.report, "status", "error"), (self.report, "refusal", "partial"),
+            (self.measure["input"], "origin", "mesh"), (self.measure["input"], "format", "sldasm"),
+            (self.source["transfer"], "geometry_transferred", False),
+            (self.source["coverage"], "object_stream_class_map_configuration_count", 2),
+            (self.source["coverage"], "object_stream_class_map_reconciled_configuration_count", 0),
+            (self.primary["declared"], "sw_version", "10900"),
+            (self.primary["declared"], "storage_version", "12000"),
+            (self.primary["admission"], "kind", "unverified"), (self.kernel["admission"], "kind", "residual"),
+            (self.kernel, "dialect", "parasolid:unknown"), (self.source["identity"]["dialects"], "extra", []),
+        )
+
+    def test_no_geometry_visibility_or_unknown_diagnostics(self):
+        code = self.diagnostic["code"]["value"]
+        self.reject_changes(
+            (code, "code", "geometry.carrier-approximated"), (code, "code", "topology.shell-edge-unpaired"),
+            (code, "code", "appearance.native-scope-unresolved"), (code, "namespace", "step"),
+            (code, "kind", "geometry_not_transferred"), (self.diagnostic, "severity", "error"),
+        )
+
+    def test_requires_consistent_complete_measured_solid_and_properties(self):
+        body, doc, shell = self.body, self.doc, self.shell
+        self.reject_changes(
+            (self.measure, "bodies", [body, body]), (self.measure, "caveats", ["partial"]),
+            (doc["work"], "exhausted", True), (doc, "unavailable", {"budget": {}}),
+            (doc, "faces", 5), (body, "faces", 5), (body, "surface_kinds", {"procedural": 6}),
+            (body, "kind", "sheet"), (body, "visible", False), (body, "status", "partial"),
+            (body, "placement", {"space": "occurrence"}), (body, "shells", [shell, shell]),
+            (shell, "role", "inner"), (shell, "closed", False), (shell, "open_edge_count", 1),
+            (shell, "natural_edge_faces", ["face"]), (body["orientation"], "consistent", False),
+            (doc["orientation"], "ring_order_faces", ["face"]),
+            (body["orientation"], "conflict_faces", ["face"]),
+            (doc["closed_volume"], "value", -1), (doc["area"], "value", float("nan")),
+            (doc["area"], "unit", "in2"), (shell["volume"], "value", 20), (body["area"], "value", 51),
+            (body["bbox"], "kind", "conservative"), (doc["bbox"]["max"], "x", float("inf")),
+            (doc["bbox"]["max"], "x", -1), (doc["bbox"]["max"], "x", 2),
+        )
+
+    def test_display_worker_runs_only_measure_and_outputs_one_ascii_line(self):
+        main = helper["main"]
+        with tempfile.TemporaryDirectory() as folder:
+            report_path = Path(folder) / "report.json"
+
+            def recorded_report(*args, stdout, **kwargs):
+                stdout.write(json.dumps(self.report).encode("ascii"))
+
+            for flags in (["--check-display"], ["--watch", "--check-display"]):
+                with (self.subTest(flags=flags), redirect_stdout(io.StringIO()) as out,
+                      patch.dict(main.__globals__, {"__file__": "/preview.py", "Path": Mock(return_value=report_path),
+                                                    "preview": Mock(side_effect=AssertionError)}),
+                      patch("subprocess.run", side_effect=recorded_report) as run,
+                      patch("threading.Thread") as thread):
+                    main([*flags, "sldprt"])
+                    self.assertEqual(out.getvalue().encode("ascii"), (self.expected + "\n").encode("ascii"))
+                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual(run.call_args.args[0], ["/cadmpeg", "measure", "--json", "/input.sldprt"])
+                    self.assertEqual(thread.call_count, int("--watch" in flags))
+                    self.report["status"] = "error"
+                    out.truncate(0)
+                    out.seek(0)
+                    with self.assertRaises(ValueError):
+                        main([*flags, "sldprt"])
+                    self.assertEqual(out.getvalue(), "")
+                    self.report["status"] = "ok"
+
+    def test_display_sandbox_only_mounts_measure_helper_and_sldprt(self):
+        main = helper["main"]
+        with (tempfile.TemporaryDirectory() as folder,
+              patch("shutil.which", side_effect={"bwrap": "/bin/bwrap", "cadmpeg": "/bin/cadmpeg"}.__getitem__),
+              patch("resource.setrlimit"), patch("os.execvp") as execute):
+            source = Path(folder) / "part.SLDPRT"
+            source.touch()
+            main(["--watch", "--check-display", str(source)])
+            cmd, argv = execute.call_args.args
+            self.assertEqual(cmd, "bwrap")
+            self.assertIn("--unshare-all", argv)
+            self.assertIn("/input.sldprt", argv)
+            self.assertIn("/cadmpeg", argv)
+            self.assertNotIn("/mesh", argv)
+            self.assertEqual(argv[-3:], ["--watch", "--check-display", "sldprt"])
+            alias = source.with_suffix(".ipt")
+            alias.symlink_to(source)
+            for args in (["--check-display", str(alias)], ["--unknown", "--check-display", str(source)]):
+                with self.assertRaises(SystemExit):
+                    main(args)
+            execute.assert_called_once()
 
 
 if __name__ == "__main__":

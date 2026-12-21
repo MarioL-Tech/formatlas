@@ -143,7 +143,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   yielded 69 native part tests. Three of 11 Inventor files passed the
   preview checks, including CTC-03 and FTC-09 after separating saved
   sheet-metal geometry from feature history. All 11 older SOLIDWORKS
-  parts remain unsupported. Strict conversion refused all 14 CATPart
+  parts failed solid conversion checks. Strict conversion refused all 14 CATPart
   and 22 Creo files. All 11 NX parts converted but reported unresolved
   delta selection, so their saved model state is uncertain.
 - **CAD-12 — SOLIDWORKS multi-body parts:** two previously refused parts
@@ -236,6 +236,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   The two named states show 36 and 10 occurrences (436,251 and 138,021
   triangles), although no reference is flagged hidden. Use explicit state
   selection, not an inferred default. No measurements on display meshes.
+
+### Older SOLIDWORKS parts
+
+- **CAD-12 — [saved part meshes](solidworks.md#older-part-meshes):**
+  NIST version-11000 CTC-03 and FTC-09 matched the separately measured
+  saved bodies. Compared the displayed positions, normals and indices
+  with an independent reader. Area and volume differed by less than
+  0.07% for both. Nine other examples remain unsupported. CTC-01 showed
+  approximate boundary curves, and CTC-04 had 26 unmatched triangle
+  edges even after accounting for roundoff near zero. Do not treat
+  these meshes as solids or use them for CAD measurements.
 
 ### Inventor face verification
 

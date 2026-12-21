@@ -44,6 +44,19 @@ fn inflate(payload: &[u8], header: &[u8], limit: usize) -> Option<Vec<u8>> {
 }
 
 pub(super) fn read(bytes: &[u8]) -> Option<Members> {
+    members(bytes, b"swXmlContents/COMPINSTANCETREE", true, |_| true)
+}
+
+pub(super) fn part_display(bytes: &[u8], eligible: fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    members(bytes, b"swXmlContents/FEATURES", false, eligible)?.display
+}
+
+fn members(
+    bytes: &[u8],
+    xml_name: &[u8],
+    with_image: bool,
+    eligible: fn(&[u8]) -> bool,
+) -> Option<Members> {
     if bytes.get(4..8)? != [0, 0, 0, 4] {
         return None;
     }
@@ -106,12 +119,12 @@ pub(super) fn read(bytes: &[u8]) -> Option<Members> {
                     .zip(s)
                     .all(|(a, b)| a.rotate_left(4).eq_ignore_ascii_case(b))
         };
-        if matches(b"swXmlContents/COMPINSTANCETREE") {
+        if matches(xml_name) {
             if xml.is_some() {
                 return None;
             }
             xml = Some(inflate(payload, h, 4 * MIB)?);
-        } else if matches(b"PreviewPNG") {
+        } else if with_image && matches(b"PreviewPNG") {
             if png.is_some() {
                 return None;
             }
@@ -121,7 +134,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<Members> {
             display = if seen_display {
                 None
             } else {
-                inflate(payload, h, 32 * MIB)
+                Some((payload, h))
             };
             seen_display = true;
         }
@@ -130,10 +143,14 @@ pub(super) fn read(bytes: &[u8]) -> Option<Members> {
     if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
         return None;
     }
+    let xml = xml?;
+    if !eligible(&xml) {
+        return None;
+    }
     Some(Members {
-        xml: xml?,
+        xml,
         png,
-        display,
+        display: display.and_then(|(data, header)| inflate(data, header, 32 * MIB)),
     })
 }
 
