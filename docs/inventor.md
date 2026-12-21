@@ -18,6 +18,16 @@ be visible, consistently oriented and have one closed outer shell.
 Selected sheet-metal parts show the saved form only. The reader does
 not reconstruct bends, calculate allowances or generate a flat pattern.
 
+For a STEP warning about normalized analytic surfaces, Formatlas makes
+an additional check. The warning can refer to a sign convention or to
+a self-intersecting surface. Only parts with up to 128 faces, all planes,
+cylinders or ordinary ring tori, qualify. The saved and converted tori
+must have a major radius larger than their positive tube radius. Open
+Cascade checks every face in order against the original surface type,
+trimmed area (within 0.001%) and tight bounds (within 0.001 mm). Missing
+or ambiguous measurements block the preview. These checks are internal,
+not dimensions available in the viewer.
+
 ## Verification
 
 The public [NIST CTC-01 Inventor 2021 sample](https://www.nist.gov/document/nist-ftc-ctc-pmi-cad-models)
@@ -29,8 +39,8 @@ has a different origin, face partition and volume. It is not an exact
 reference for this part. A second local part also produced one valid
 solid.
 
-Of the 11 Inventor 2021 parts in the NIST FTC/CTC collection, three
-passed: CTC-01, CTC-03 and FTC-09. The latter two contain sheet-metal
+Of the 11 Inventor 2021 parts in the NIST FTC/CTC collection, four
+passed: CTC-01, CTC-03, FTC-09 and FTC-11. CTC-03 and FTC-09 contain sheet-metal
 history or annotations that do not need to be rebuilt to show the solid.
 FreeCAD read the converted solids with 131 and 91 faces respectively,
 matching the decoded tight bounds and volumes within 0.001 mm and
@@ -38,3 +48,9 @@ matching the decoded tight bounds and volumes within 0.001 mm and
 not tight ones. A difference of over 10 mm from the converted solid's
 tight bounds therefore cannot establish a geometry error or verify the
 placement. Formatlas refuses this part.
+
+FTC-11 contains four ring torus faces, two cylinders and two planes.
+FreeCAD read the converted solid as 63 × 63 × 3.02 mm with a volume of
+5,138.522 mm³. Its eight face areas and bounds matched the saved
+measurements, including the two 0.1 mm fillets. The spatial sketch is
+not reconstructed.

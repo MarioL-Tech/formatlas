@@ -236,6 +236,62 @@ class ConversionTests(unittest.TestCase):
         self.report["export"]["losses"].append(loss("step", "geometry.analytic-surface-normalized"))
         self.assertFalse(supported(self.report, "ipt"))
 
+    def test_inventor_normalization_needs_individual_ring_face_checks(self):
+        self.inventor()
+        self.source["losses"].append(loss("inventor", "sketch.spatial-member-native"))
+        self.report["export"]["losses"] = [loss("step", "geometry.analytic-surface-normalized")]
+        self.assertFalse(supported(self.report, "ipt"))
+        self.step["TOROIDAL_SURFACE"] = 1
+        self.assertTrue(supported(self.report, "ipt"))
+        self.assertTrue(helper["normalized_inventor"](self.report))
+        self.report["export"]["losses"].clear()
+        self.assertFalse(supported(self.report, "ipt"))
+        self.report["export"]["losses"].append(loss("step", "geometry.analytic-surface-normalized"))
+        self.source["losses"].append(loss("inventor", "feature.result-body-assumed"))
+        self.assertFalse(supported(self.report, "ipt"))
+
+    def test_inventor_rejects_non_ring_or_unmeasured_faces(self):
+        self.inventor()
+        self.model["faces"] = 1
+        self.step["TOROIDAL_SURFACE"] = 1
+        radius = dict(status="measured", value=2, unit="mm")
+        parameters = dict(form="ring", major_radius=radius, minor_radius=radius | {"value": 1})
+        carrier = dict(kind="torus", analytic=True, parameters=parameters)
+        area = dict(status="measured", value=14, unit="mm2")
+        box = dict(status="measured", unit="mm", kind="tight",
+                   min=dict(x=-3, y=-3, z=-1), max=dict(x=3, y=3, z=1))
+        face = dict(face="A", body="solid", status="measured", orientation=dict(consistent=True),
+                    carrier=carrier, measures=dict(bbox=box, area=area), caveats=[])
+        original = dict(format="inventor", origin="decoded")
+        result = dict(status="ok", refusal=None, generator=self.report["generator"],
+                      decode_report=self.source, measure=dict(faces=[face], input=original))
+
+        def checks():
+            return helper["ring_face_checks"](result, self.report, "solid")
+
+        self.assertEqual(checks(), "torus 14 -3 -3 -1 3 3 1")
+        self.model["faces"] = self.step["TOROIDAL_SURFACE"] = 2
+        result["measure"]["faces"].append(face)
+        with self.assertRaises(ValueError):
+            checks()
+        self.model["faces"] = self.step["TOROIDAL_SURFACE"] = 1
+        result["measure"]["faces"].pop()
+        for record, key, value in [
+                (parameters, "form", "spindle"), (radius, "value", 1),
+                (radius, "value", float("inf")), (radius, "unit", "in"),
+                (box, "kind", "conservative"), (area, "unit", "in2"),
+                (area, "value", float("nan")), (face["orientation"], "consistent", False),
+                (face, "body", "other"), (face, "caveats", ["partial"]),
+                (carrier, "kind", "sphere"), (carrier, "kind", "plane"),
+                (self.model, "faces", 2), (self.step, "TOROIDAL_SURFACE", 2),
+                (result, "generator", "different"), (result["measure"]["input"], "origin", "mesh")]:
+            with self.subTest(key=key):
+                old = record[key]
+                record[key] = value
+                with self.assertRaises(ValueError):
+                    checks()
+                record[key] = old
+
     def test_inventor_is_not_fusion_or_an_assembly(self):
         self.inventor()
         self.assertTrue(supported(self.report, "ipt"))
