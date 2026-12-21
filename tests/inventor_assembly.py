@@ -277,6 +277,66 @@ class AssemblyTests(unittest.TestCase):
             with self.subTest(offset=offset), self.assertRaises(ValueError):
                 verify(bad)
 
+    def test_factory_bom_needs_two_complete_lists_and_the_placed_base(self):
+        rows = {}
+        marker, uid, part = 0x30000002, b"ab"*8, iam.tag("Rotor")
+
+        def put(ref, kind, data):
+            rows[ref-1] = dict(type_id=kind, payload_len=len(data), data=bytearray(data))
+
+        for mode, capacity, start, kind, refs in (
+                (2, 5, 10, "46dbb908f94f1c9fdd5f53af35a056d4", [3, 4, 5, 6]),
+                (1, 4, 20, "74428948984a0884c9b51190cb8bdc71", [7, 8])):
+            put(mode, "f787474c88448c866f1f888bdd758327",
+                bytes(8)+ints(marker, len(refs), capacity, 0, *refs, marker, 0))
+            put(refs[0], kind, ints(marker, 4, capacity, 0, *range(start, start+4)))
+            for i in range(4):
+                put(start+i, "c59d0da2b049ba0c51365b90ff36783f", ints(marker, 1, mode, 0, 100+i, 0))
+            for i, label in enumerate(("Small", "Medium", "Large")):
+                put(start+4+i, "ca674172ce4c8386999d86af4bd2eaac", ints(marker, 1, mode, 0, 80, 0)+iam.tag(label))
+                if mode == 2:
+                    put(refs[i+1], kind, ints(marker, 1, 1, 0, start+4+i)+part+bytes(12)+uid
+                        + bytes(15)+ints(90)+iam.tag("BOMx")+b"\1\0")
+            if mode == 1:
+                put(refs[1], kind, ints(marker, 3, 3, 0, 24, 25, 26)+part+bytes(20))
+
+        def verify(title="Large"):
+            iam.factory_bom(rows, lambda r, size: r["data"], 90, [80, 100, 101, 102, 103], title, uid, part)
+
+        verify()
+        with self.assertRaises(ValueError):
+            verify("Unknown")
+        for ref, pos in [(2, 28), (3, 16), (4, 16), (4, -18), (5, -49), (6, 24), (8, 28),
+                         (12, 16), (14, 16), (16, 28), (23, 16), (25, 8), (26, 28)]:
+            data = rows[ref-1]["data"]
+            data[pos] ^= 1
+            with self.subTest(ref=ref, pos=pos), self.assertRaises((ValueError, KeyError)):
+                verify()
+            data[pos] ^= 1
+
+    def test_factory_table_requires_reciprocal_links_and_one_active_member(self):
+        origin = 0x80000001
+        kind = "967e2826d411bd901000e2962dba09b5"
+        data = (bytes(14)+ints(origin)+bytes(18)+ints(0x30000002, 512)+bytes(8)
+                + bytes.fromhex("d0cf11e0a1b11ae1")+bytes(504+24))
+        root = (bytes(22)+ints(origin+4, 0xffffffff)+bytes(16)+iam.tag("Table")+bytes(4)
+                + ints(0x30000002, 3, 5, 0, origin+1, origin+2, origin+3)+b"\0")
+        rows = {0: dict(type_id=kind, data=bytearray(root))}
+        for i in range(1, 4):
+            row = (bytes(22)+ints(origin+4, i)+bytes(16)+iam.tag(f"Member = Example {i}")
+                   + ints(origin, 0x30000002, 0)+bytes([i == 3]))
+            rows[i] = dict(type_id=kind, data=bytearray(row), payload_len=len(row))
+
+        def verify():
+            iam.factory_table(rows, lambda r, size: r["data"], dict(ordinal=4), data)
+
+        verify()
+        for i, offset in [(0, 22), (0, 80), (1, 26), (1, -1), (2, -13), (3, -1)]:
+            rows[i]["data"][offset] ^= 1
+            with self.subTest(i=i, offset=offset), self.assertRaises((ValueError, KeyError)):
+                verify()
+            rows[i]["data"][offset] ^= 1
+
     def test_saved_radial_frames_and_metadata_are_not_interchangeable(self):
         frames = [(1., 0., 0., 3., 0., -1., 0., 2., 0., 0., -1., 0., 0., 0., 0., 1.),
                   (-1., 0., 0., -1., 0., 1., 0., 2., 0., 0., -1., 0., 0., 0., 0., 1.)]

@@ -92,7 +92,15 @@ state records and named instances. It does not open the workbook or
 select a member by filename. All frames must be present in the file
 and agree with both the pattern and the saved display. A legacy Master
 marker is accepted here alongside a single Default view with no decoded
-visibility overrides. Other partial transfers are refused.
+visibility overrides.
+
+The corresponding four-pin factory has one extra reference with no
+placement. It shares a key with a pin, but has a different occurrence
+ID. Formatlas checks its link to the grounded part, the part number
+and identifier in all three bill-of-materials variants, and a second
+grouped list of the same variants and pins. The five displayed parts
+must still have complete state, placement and graphics records. This
+does not identify arbitrary missing parts as hidden or suppressed.
 
 The [box assembly](https://github.com/Developer-Autodesk/design.automation.inventor-csharp-basics/tree/627367284246842012d366b5528ec8dbe737e5ad/Solution/clientApp/inputFiles)
 has three placements and 904 triangles. The repeated handle has 438
@@ -106,7 +114,8 @@ saved instance title and both the original and display geometry show
 24. The two-, three- and four-pin flywheel members display 4,334,
 4,622 and 4,910 triangles. The companion files span different saved
 versions; they are not substituted for the embedded geometry. The
-unnumbered flywheel and full engine do not open.
+unnumbered factory produces the same mesh and component list as the
+four-pin member. The full engine does not open.
 
 The carburetor has eight placed parts and 28,390 triangles. All
 oriented triangles matched saved graphics in the corresponding part
