@@ -39,6 +39,17 @@ and assemblies, Inventor and CATIA. CAD-01–08 evaluated readers; that
 did not finish CAD support. Continue CAD before document layout work.
 Keep measurement pins temporary and tab-local by default.
 
+- **CAD-12 — SOLIDWORKS assembly geometry:** the NIST MTC Rev-D assembly
+  has 36 instances of eight parts. The saved XML describes all 36 as
+  unhidden, but one of two display states hides a subset. The embedded
+  picture and the instance tree do not establish which solids to render.
+  cadmpeg 0.7.11 did not transfer assembly geometry. All eight companion
+  parts (version 9000) produced STEP files but failed the part policy.
+  Two reported unpaired shell edges. Before enabling 3D,
+  verify the display state, per-instance configurations, complete solids
+  and world placements, including flexible and virtual components. Never
+  follow stored paths automatically.
+
 An isolated Open Cascade XCAF probe resolved a two-level STEP assembly
 with four occurrences of one block. The ordinary mesh reader reproduced
 all 32 placed corners (overall 30 × 20 × 16 mm), but a flattened STEP
@@ -124,7 +135,10 @@ STEP reader and matches local placements against the original transfer.
   one saved FreeCAD shape. Checked a 10 × 20 × 30 mm reference box,
   the final shape of a pocketed body, and refusal of a linked assembly.
 
-## In review
+### Integration through [#59](https://github.com/MarioL-Tech/formatlas/pull/59)
+
+PRs #45–59 are merged into `main` at `e1243b8`. The integrated build
+passed 103 Rust, 20 Python and 23 native tests.
 
 - **CAD-12 — Inventor and native format checks:** the
   [NIST FTC/CTC archive](https://www.nist.gov/document/nist-ftc-ctc-pmi-cad-models)
@@ -140,7 +154,7 @@ STEP reader and matches local placements against the original transfer.
   other body is 640 or 1,408 mm³. Incorrect individual bounds or volume
   are rejected even when the total volume matches. A separate assembly
   probe failed at container decoding, before occurrence resolution.
-  Keep `.sldasm` disabled. A CATPart probe with strict rejection disabled
+  Keep 3D assembly import disabled. A CATPart probe with strict rejection disabled
   for diagnosis yielded 35 of 40 faces and no solid. Never use that
   fallback for previews.
 - **CAD-12** — [Alibre saved solids](alibre.md). Of 24 Alibre Design
@@ -209,6 +223,14 @@ STEP reader and matches local placements against the original transfer.
   Picking repeated occurrences in the model revealed the matching tree
   row, expanded its parents and skipped hidden and clipped geometry.
   Measurement clicks continued to use the original CAD helper.
+
+### Saved assembly inspection
+
+- **CAD-12 — [SOLIDWORKS assembly structure](solidworks.md#saved-assembly-structure):**
+  read only the indexed component XML and optional PNG. Independently
+  checked 36 occurrences in the NIST MTC assembly and a subassembly
+  containing one part in a second file. These are saved references,
+  not 3D models. The geometry blocker above remains open.
 
 ## Linux prototype
 

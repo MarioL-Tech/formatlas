@@ -22,6 +22,7 @@ mod pdf;
 mod picture;
 mod print_page;
 mod printing;
+mod sldasm;
 mod spacemouse;
 mod step;
 mod tab_groups;
@@ -53,6 +54,7 @@ use picture::Picture;
 enum Kind {
     Pdf,
     Docx,
+    SolidWorksAssembly,
     Cad(step::Format),
     Converted(step::Preview),
     Stl,
@@ -79,6 +81,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "ipt" => Kind::Converted(step::Preview::Inventor),
         "ad_prt" => Kind::Converted(step::Preview::Alibre),
         "sldprt" => Kind::Converted(step::Preview::SolidWorks),
+        "sldasm" => Kind::SolidWorksAssembly,
         "sc" | "solidcraft" => Kind::Converted(step::Preview::SolidCraft),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
@@ -103,6 +106,7 @@ fn name(path: &Path) -> String {
 enum Loaded {
     Pdf(usize),
     Docx(Docx),
+    Assembly(sldasm::Saved),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
     Dxf(loaders::DxfPreview),
@@ -115,6 +119,7 @@ enum View {
     Loading(Job<Loaded>),
     Pdf(Pdf),
     Docx(Docx),
+    Assembly(Box<sldasm::Assembly>),
     Model(Model),
     Picture(Picture),
     Dxf(Box<dxf::Drawing>),
@@ -354,6 +359,7 @@ impl Formatlas {
         let load = move |stdin| match kind {
             Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
             Kind::Docx => Docx::open(&source).map(Loaded::Docx),
+            Kind::SolidWorksAssembly => sldasm::open(&source).map(Loaded::Assembly),
             Kind::Cad(format) => step::open(&source, format).map(|mesh| {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
@@ -570,6 +576,7 @@ impl Formatlas {
                 tab.view = match result {
                     Ok(Loaded::Pdf(pages)) => View::Pdf(Pdf::new(pages)),
                     Ok(Loaded::Docx(doc)) => View::Docx(doc),
+                    Ok(Loaded::Assembly(saved)) => View::Assembly(Box::new(saved.view(ctx))),
                     Ok(Loaded::Model(mesh, description)) => {
                         View::Model(Model::new(mesh, description))
                     }
@@ -826,6 +833,7 @@ impl eframe::App for Formatlas {
                             ui.label(RichText::new("Read-only").weak());
                             ui.separator();
                             match &mut tab.view {
+                                View::Assembly(assembly) => assembly.toolbar(ui),
                                 View::Model(model) if self.cad_renderer.is_ok() => {
                                     model.toolbar(ui)
                                 }
@@ -846,6 +854,7 @@ impl eframe::App for Formatlas {
                     View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
                     View::Docx(doc) => doc.show(ui),
+                    View::Assembly(assembly) => assembly.show(ui, &tab.path),
                     View::Model(model) => match &self.cad_renderer {
                         Ok(renderer) => {
                             if let Some(axes) = motion {

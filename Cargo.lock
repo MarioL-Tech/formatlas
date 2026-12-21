@@ -1337,6 +1337,7 @@ dependencies = [
  "egui_commonmark",
  "egui_extras",
  "epaint_default_fonts",
+ "flate2",
  "glam",
  "gltf",
  "gstreamer",

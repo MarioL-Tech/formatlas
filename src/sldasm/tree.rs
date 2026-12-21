@@ -1,0 +1,666 @@
+//! Inventory of saved component occurrences; no geometry or external links.
+
+use std::collections::{HashMap, HashSet};
+
+use roxmltree::{Document, Node, ParsingOptions};
+
+use crate::loaders::LoadResult;
+
+const NS: &str = "http://www.solidworks.com/sw2003/schema";
+const MAX_NODES: u32 = 4096;
+const MAX_XML_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LABEL_BYTES: usize = 1024;
+const MAX_ROWS: usize = 4096;
+const MAX_DEPTH: usize = 32;
+const INVALID: &str = "Invalid or incomplete SOLIDWORKS assembly inventory.";
+const LIMIT: &str = "This SOLIDWORKS assembly inventory exceeds the preview limits.";
+
+#[derive(Debug)]
+pub(super) struct Tree {
+    pub configuration: String,
+    pub stale: bool,
+    pub rows: Vec<Row>,
+}
+
+impl Tree {
+    // Keep the path to each hit so identical children of repeated assemblies
+    // remain distinguishable. Rows are in depth-first order.
+    pub fn matching_rows(&self, query: &str) -> Vec<usize> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return (0..self.rows.len()).collect();
+        }
+        let mut indices = Vec::new();
+        let mut depth = 0;
+        for (i, row) in self.rows.iter().enumerate().rev() {
+            if row.depth < depth
+                || row.name.to_lowercase().contains(&query)
+                || row.file.to_lowercase().contains(&query)
+            {
+                indices.push(i);
+                depth = row.depth;
+            }
+        }
+        indices.reverse();
+        indices
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Row {
+    pub depth: usize,
+    pub name: String,
+    pub file: String,
+    pub configuration: String,
+    pub assembly: bool,
+    pub hidden: bool,
+    pub suppressed: bool,
+    pub excluded: bool,
+    pub virtual_part: bool,
+    pub flexible: bool,
+}
+
+type Id = u64;
+
+#[derive(Clone, Copy)]
+struct File<'a> {
+    basename: &'a str,
+    assembly: bool,
+}
+
+struct Model<'a> {
+    file: Id,
+    configuration: &'a str,
+    children: Vec<Occurrence<'a>>,
+}
+
+struct Occurrence<'a> {
+    model: Id,
+    name: &'a str,
+    number: &'a str,
+    hidden: bool,
+    suppressed: bool,
+    excluded: bool,
+    virtual_part: bool,
+    flexible: bool,
+}
+
+pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
+    if bytes.len() > MAX_XML_BYTES {
+        return Err(LIMIT.into());
+    }
+    let source = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
+    let doc = Document::parse_with_options(
+        source,
+        ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: MAX_NODES,
+            ..Default::default()
+        },
+    )
+    .map_err(|error| match error {
+        roxmltree::Error::NodesLimitReached => LIMIT,
+        _ => INVALID,
+    })?;
+    let root = doc.root_element();
+    if !root.has_tag_name((NS, "swSolidWorks")) {
+        return Err(INVALID.into());
+    }
+    // The global object count includes display state IDs, not just models.
+    let mut objects = HashMap::new();
+    for node in root.descendants().filter(Node::is_element) {
+        if node.tag_name().namespace() != Some(NS) {
+            return Err(INVALID.into());
+        }
+        if let Some(id) = node.attribute("id")
+            && objects.insert(decimal(id)?, node).is_some()
+        {
+            return Err(INVALID.into());
+        }
+        if node
+            .ancestors()
+            .nth(MAX_DEPTH + 1)
+            .is_some_and(|n| n.is_element())
+        {
+            return Err(LIMIT.into());
+        }
+    }
+
+    check_count(root, objects.len())?;
+    let mut sections = HashMap::new();
+    for node in elements(
+        root,
+        &[
+            "swHeader",
+            "swModelList",
+            "swConfigurationList",
+            "swExtFeatureList",
+        ],
+    )? {
+        check_count(node, node.children().filter(Node::is_element).count())?;
+        if sections.insert(node.tag_name().name(), node).is_some() {
+            return Err(INVALID.into());
+        }
+    }
+    let section = |name| sections.get(name).copied().ok_or(INVALID);
+    let mut files = HashMap::new();
+    let mut root_file = None;
+    for node in elements(section("swHeader")?, &["swFile"])? {
+        leaf(node)?;
+        let id = id_attr(node, "id")?;
+        let assembly = match node.attribute("swDocType") {
+            Some("ASSEMBLY") => true,
+            Some("PART") => false,
+            _ => return Err(INVALID.into()),
+        };
+        if root_file.is_none() {
+            if !assembly {
+                return Err(INVALID.into());
+            }
+            root_file = Some(id);
+        }
+        let path = attr(node, "swPath")?;
+        let basename = path.rsplit(['/', '\\']).next().ok_or(INVALID)?;
+        // A Windows drive-relative path can omit the directory separator.
+        let basename = match basename.as_bytes() {
+            [drive, b':', ..] if drive.is_ascii_alphabetic() => &basename[2..],
+            _ => basename,
+        };
+        files.insert(
+            id,
+            File {
+                basename: label(basename)?,
+                assembly,
+            },
+        );
+    }
+    let root_file = root_file.ok_or(INVALID)?;
+
+    let mut models = HashMap::new();
+    for node in elements(section("swModelList")?, &["swModel"])? {
+        let id = id_attr(node, "id")?;
+        let file = id_attr(node, "swFileRef")?;
+        let assembly = files.get(&file).ok_or(INVALID)?.assembly;
+        let configuration = label(attr(node, "swConfigurationName")?)?;
+        let mut occurrences = Vec::new();
+        for occurrence in elements(node, &["swReference"])? {
+            if !assembly {
+                return Err(INVALID.into());
+            }
+            leaf(occurrence)?;
+            id_attr(occurrence, "id")?;
+            let model = id_attr(occurrence, "swModelRef")?;
+            // A reference can repeat the target's configuration. Do not
+            // silently choose one if the saved records disagree.
+            let target = objects.get(&model).ok_or(INVALID)?;
+            for key in ["swConfigurationName", "swConfigurationId"] {
+                if let Some(value) = occurrence.attribute(key)
+                    && target.attribute(key) != Some(value)
+                {
+                    return Err(INVALID.into());
+                }
+            }
+            let number = attr(occurrence, "swReferenceNumber")?;
+            decimal(number)?;
+            occurrences.push(Occurrence {
+                model,
+                name: label(attr(occurrence, "swName")?)?,
+                number,
+                hidden: flag(occurrence, "swHidden")?,
+                suppressed: flag(occurrence, "swSuppressed")?,
+                excluded: flag(occurrence, "swExcludeFromBOM")?,
+                virtual_part: flag(occurrence, "swIsVirtualComponent")?,
+                flexible: flag(occurrence, "swFlexible")?,
+            });
+        }
+        models.insert(
+            id,
+            Model {
+                file,
+                configuration,
+                children: occurrences,
+            },
+        );
+    }
+
+    let mut active = None;
+    let mut configurations = HashSet::new();
+    for node in elements(section("swConfigurationList")?, &["swConfiguration"])? {
+        // Display-state tables and external features are not occurrence data.
+        if elements(node, &["swDisplayStateList"])?.count() > 1 {
+            return Err(INVALID.into());
+        }
+        id_attr(node, "id")?;
+        let name = label(attr(node, "swName")?)?;
+        let id = id_attr(node, "swModelRef")?;
+        let model = models.get(&id).ok_or(INVALID)?;
+        if !configurations.insert(name)
+            || model.file != root_file
+            || model.configuration != name
+            || node
+                .attribute("swID")
+                .is_some_and(|value| objects[&id].attribute("swConfigurationId") != Some(value))
+        {
+            return Err(INVALID.into());
+        }
+        let stale = flag(node, "swConfigurationNeedsUpdate")?;
+        if flag(node, "swMostRecentConfiguration")? && active.replace((id, name, stale)).is_some() {
+            return Err(INVALID.into());
+        }
+    }
+    let (active, configuration, stale) = active.ok_or(INVALID)?;
+
+    // Validate even inactive models. Memoizing heights keeps shared models
+    // cheap to check while detecting cycles and bounding recursion.
+    let mut heights = HashMap::new();
+    for &id in models.keys() {
+        height(id, MAX_DEPTH + 1, &models, &mut heights)?;
+    }
+    let mut rows = Vec::new();
+    expand(active, 0, (false, false), &models, &files, &mut rows)?;
+    Ok(Tree {
+        configuration: configuration.into(),
+        stale,
+        rows,
+    })
+}
+
+fn height(
+    id: Id,
+    remaining: usize,
+    models: &HashMap<Id, Model<'_>>,
+    heights: &mut HashMap<Id, Option<usize>>,
+) -> LoadResult<usize> {
+    let depth = match heights.get(&id) {
+        Some(depth) => depth.ok_or(INVALID)?, // None means on the current DFS path.
+        None => {
+            let model = models.get(&id).ok_or(INVALID)?;
+            heights.insert(id, None);
+            let mut depth = 0;
+            for child in &model.children {
+                let remaining = remaining.checked_sub(1).ok_or(LIMIT)?;
+                depth = depth.max(1 + height(child.model, remaining, models, heights)?);
+            }
+            heights.insert(id, Some(depth));
+            depth
+        }
+    };
+    if depth > remaining {
+        Err(LIMIT.into())
+    } else {
+        Ok(depth)
+    }
+}
+
+fn expand(
+    id: Id,
+    depth: usize,
+    (parent_hidden, parent_suppressed): (bool, bool),
+    models: &HashMap<Id, Model<'_>>,
+    files: &HashMap<Id, File<'_>>,
+    rows: &mut Vec<Row>,
+) -> LoadResult<()> {
+    // All model/file references and the maximum graph depth are already checked.
+    for child in &models[&id].children {
+        if rows.len() == MAX_ROWS {
+            return Err(LIMIT.into());
+        }
+        let model = &models[&child.model];
+        let file = files[&model.file];
+        let hidden = parent_hidden || child.hidden;
+        let suppressed = parent_suppressed || child.suppressed;
+        rows.push(Row {
+            depth,
+            name: format!("{}-{}", child.name, child.number),
+            file: file.basename.into(),
+            configuration: model.configuration.into(),
+            assembly: file.assembly,
+            hidden,
+            suppressed,
+            excluded: child.excluded,
+            virtual_part: child.virtual_part,
+            flexible: child.flexible,
+        });
+        expand(
+            child.model,
+            depth + 1,
+            (hidden, suppressed),
+            models,
+            files,
+            rows,
+        )?;
+    }
+    Ok(())
+}
+
+fn elements<'a, 'input>(
+    node: Node<'a, 'input>,
+    allowed: &[&str],
+) -> LoadResult<impl Iterator<Item = Node<'a, 'input>>> {
+    if node.children().any(|child| {
+        (child.is_element() && !allowed.contains(&child.tag_name().name()))
+            || (child.is_text() && child.text().is_some_and(|text| !text.trim().is_empty()))
+    }) {
+        return Err(INVALID.into());
+    }
+    Ok(node.children().filter(Node::is_element))
+}
+
+fn leaf(node: Node<'_, '_>) -> LoadResult<()> {
+    elements(node, &[]).map(|_| ())
+}
+
+fn attr<'a>(node: Node<'a, '_>, name: &str) -> LoadResult<&'a str> {
+    node.attribute(name).ok_or_else(|| INVALID.into())
+}
+
+fn label(text: &str) -> LoadResult<&str> {
+    if text.len() > MAX_LABEL_BYTES {
+        return Err(LIMIT.into());
+    }
+    if text.trim().is_empty()
+        || matches!(text, "." | "..")
+        || text.contains(['/', '\\'])
+        || text.chars().any(char::is_control)
+    {
+        return Err(INVALID.into());
+    }
+    Ok(text)
+}
+
+fn decimal(text: &str) -> LoadResult<Id> {
+    // Also restrict the spelling, so a displayed reference number is bounded.
+    if text.is_empty() || text.len() > 20 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(INVALID.into());
+    }
+    text.parse().map_err(|_| INVALID.into())
+}
+
+fn id_attr(node: Node<'_, '_>, name: &str) -> LoadResult<Id> {
+    decimal(attr(node, name)?)
+}
+
+fn check_count(node: Node<'_, '_>, count: usize) -> LoadResult<()> {
+    if let Some(value) = node.attribute("swObjCount")
+        && decimal(value)? != count as u64
+    {
+        return Err(INVALID.into());
+    }
+    Ok(())
+}
+
+fn flag(node: Node<'_, '_>, name: &str) -> LoadResult<bool> {
+    match node.attribute(name) {
+        Some("YES") => Ok(true),
+        Some("NO") => Ok(false),
+        _ => Err(INVALID.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILES: &str = r#"<swFile id="1" swDocType="ASSEMBLY" swPath="C:\Example\Top.sldasm"/>
+        <swFile id="2" swDocType="ASSEMBLY" swPath="/example/Sub.sldasm"/>
+        <swFile id="3" swDocType="PART" swPath="C:\Example/mixed\Pin^Top.sldprt"/>"#;
+    const CONFIGS: &str = r#"<swConfiguration id="6" swName="Active" swModelRef="10"
+        swMostRecentConfiguration="YES" swConfigurationNeedsUpdate="YES"/>
+        <swConfiguration id="7" swName="Inactive" swModelRef="13" swMostRecentConfiguration="NO" swConfigurationNeedsUpdate="NO"/>"#;
+    const MODELS: &str = r#"<swModel id="13" swFileRef="1" swConfigurationName="Inactive"/>
+        <swModel id="10" swFileRef="1" swConfigurationName="Active">
+            <swReference id="20" swModelRef="11" swName="Sub" swReferenceNumber="1" swTransform="ignored"
+              swHidden="YES" swSuppressed="YES" swFlexible="YES" swExcludeFromBOM="YES" swIsVirtualComponent="NO"/>
+            <swReference id="21" swModelRef="11" swName="Sub" swReferenceNumber="2"
+              swHidden="NO" swSuppressed="NO" swFlexible="NO" swExcludeFromBOM="NO" swIsVirtualComponent="NO"/>
+            <swReference id="22" swModelRef="12" swName="Pin" swReferenceNumber="5"
+              swHidden="YES" swSuppressed="NO" swFlexible="NO" swExcludeFromBOM="NO" swIsVirtualComponent="NO"/>
+        </swModel>
+        <swModel id="11" swFileRef="2" swConfigurationName="Sub config">
+            <swReference id="23" swModelRef="12" swName="Pin" swReferenceNumber="3" swIsVirtualComponent="YES"
+              swHidden="NO" swSuppressed="NO" swFlexible="NO" swExcludeFromBOM="NO"/>
+        </swModel>
+        <swModel id="12" swFileRef="3" swConfigurationName="Long"/>"#;
+
+    fn document(models: &str, configs: &str) -> String {
+        format!(
+            r#"<swSolidWorks xmlns="{NS}"><swHeader>{FILES}</swHeader>
+            <swModelList>{models}</swModelList><swConfigurationList>{configs}</swConfigurationList>
+            <swExtFeatureList/></swSolidWorks>"#
+        )
+    }
+
+    #[test]
+    fn lists_saved_occurrences_depth_first_with_effective_flags() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        assert_eq!(tree.configuration, "Active");
+        assert!(tree.stale);
+        assert_eq!(
+            tree.rows
+                .iter()
+                .map(|r| (r.depth, r.name.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (0, "Sub-1"),
+                (1, "Pin-3"),
+                (0, "Sub-2"),
+                (1, "Pin-3"),
+                (0, "Pin-5")
+            ],
+        );
+        let [first, inherited, second, visible, direct] = tree.rows.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!(
+            (&*first.file, &*first.configuration),
+            ("Sub.sldasm", "Sub config")
+        );
+        assert!(
+            first.assembly && first.flexible && first.excluded && first.hidden && first.suppressed
+        );
+        assert!(!first.virtual_part);
+        assert!(
+            second.assembly
+                && !second.hidden
+                && !second.suppressed
+                && !second.flexible
+                && !second.excluded
+        );
+        for row in [inherited, visible, direct] {
+            assert_eq!(
+                (&*row.file, &*row.configuration),
+                ("Pin^Top.sldprt", "Long")
+            );
+            assert!(!row.assembly && !row.excluded && !row.flexible);
+        }
+        assert!(inherited.hidden && inherited.suppressed && inherited.virtual_part);
+        assert!(!visible.hidden && !visible.suppressed && visible.virtual_part);
+        assert!(direct.hidden && !direct.suppressed && !direct.virtual_part);
+    }
+
+    #[test]
+    fn filtering_keeps_parent_paths_for_repeated_children() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        assert_eq!(tree.matching_rows("pin-3"), [0, 1, 2, 3]);
+        assert_eq!(tree.matching_rows("SUB-2"), [2]);
+        assert_eq!(tree.matching_rows(" .SLDPRT "), [0, 1, 2, 3, 4]);
+        assert!(tree.matching_rows("example").is_empty());
+    }
+
+    #[test]
+    fn selects_only_the_active_configuration() {
+        let configs = CONFIGS
+            .replace(
+                "swMostRecentConfiguration=\"YES\"",
+                "swMostRecentConfiguration=\"OLD\"",
+            )
+            .replace(
+                "swMostRecentConfiguration=\"NO\"",
+                "swMostRecentConfiguration=\"YES\"",
+            )
+            .replace("=\"OLD\"", "=\"NO\"");
+        let tree = parse(document(MODELS, &configs).as_bytes()).unwrap();
+        assert_eq!(tree.configuration, "Inactive");
+        assert!(!tree.stale);
+        assert!(tree.rows.is_empty());
+    }
+
+    #[test]
+    fn refuses_conflicting_saved_configuration_references() {
+        let xml = document(MODELS, CONFIGS)
+            .replace(
+                r#"swConfigurationName="Sub config""#,
+                r#"swConfigurationName="Sub config" swConfigurationId="42""#,
+            )
+            .replace(
+                r#"id="20""#,
+                r#"id="20" swConfigurationName="Sub config" swConfigurationId="42""#,
+            );
+        assert!(parse(xml.as_bytes()).is_ok());
+        for (change, id) in [("Other", "42"), ("Sub config", "43")] {
+            let bad = xml.replace(
+                r#"id="20" swConfigurationName="Sub config" swConfigurationId="42""#,
+                &format!(r#"id="20" swConfigurationName="{change}" swConfigurationId="{id}""#),
+            );
+            assert_eq!(parse(bad.as_bytes()).unwrap_err(), INVALID);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_data_without_echoing_it() {
+        let good = document(MODELS, CONFIGS);
+        for (old, new) in [
+            (NS, "urn:wrong"),
+            ("<swFile id=\"2\"", "<swFile xmlns=\"\" id=\"2\""),
+            ("<swModelList>", "<swHeader/><swModelList>"),
+            ("<swModelList>", "<swModelList swObjCount=\"3\">"),
+            ("<swHeader>", "<swHeader swObjCount=\"4\">"),
+            ("<swSolidWorks ", "<swSolidWorks swObjCount=\"2\" "),
+            (
+                "<swExtFeatureList/>",
+                "<swExtFeatureList><x id=\"1\"/></swExtFeatureList>",
+            ),
+            ("<swModelList>", "<swModelList>unexpected text"),
+            ("<swModelList>", "<swModelList><swFile/>"),
+            ("id=\"20\"", "id=\"011\""),
+            ("id=\"20\"", "id=\"-20\""),
+            ("swModelRef=\"11\"", "swModelRef=\"404\""),
+            ("swFileRef=\"2\"", "swFileRef=\"404\""),
+            ("swFileRef=\"2\"", "swFileRef=\"3\""),
+            ("swName=\"Sub\"", "swName=\"/example/Sub\""),
+            ("swHidden=\"YES\"", "swHidden=\"true\""),
+            ("swSuppressed=\"YES\"", ""),
+            (
+                "swMostRecentConfiguration=\"NO\"",
+                "swMostRecentConfiguration=\"YES\"",
+            ),
+            (
+                "swMostRecentConfiguration=\"YES\"",
+                "swMostRecentConfiguration=\"NO\"",
+            ),
+            ("swModelRef=\"10\"", "swModelRef=\"11\""),
+            ("swModelRef=\"10\"", "swModelRef=\"13\""),
+            ("swModelRef=\"13\"", "swModelRef=\"404\""),
+        ] {
+            assert_eq!(
+                parse(good.replacen(old, new, 1).as_bytes()).unwrap_err(),
+                INVALID,
+                "{old} -> {new}"
+            );
+        }
+        assert_eq!(parse(b"\xff").unwrap_err(), INVALID);
+        let dtd = format!("<!DOCTYPE swSolidWorks>{good}");
+        assert_eq!(parse(dtd.as_bytes()).unwrap_err(), INVALID);
+    }
+
+    #[test]
+    fn rejects_cycles_even_in_inactive_models() {
+        let models = MODELS.replace(
+            r#"swConfigurationName="Inactive"/>"#,
+            r#"swConfigurationName="Inactive"><swReference id="24" swModelRef="13"
+              swName="Loop" swReferenceNumber="1" swSuppressed="YES" swHidden="NO" swFlexible="NO"
+              swExcludeFromBOM="NO" swIsVirtualComponent="NO"/></swModel>"#,
+        );
+        assert_eq!(
+            parse(document(&models, CONFIGS).as_bytes()).unwrap_err(),
+            INVALID
+        );
+    }
+
+    fn graph(levels: usize, fanout: usize, extra_root_refs: usize) -> String {
+        use std::fmt::Write as _;
+        const FLAGS: &str = r#"swHidden="NO" swSuppressed="NO" swFlexible="NO" swExcludeFromBOM="NO" swIsVirtualComponent="NO""#;
+        let mut models = String::new();
+        for level in 0..=levels {
+            let id = 100 + level;
+            let (file, config) = if level == 0 {
+                (1, "Active")
+            } else {
+                (2, "Default")
+            };
+            write!(
+                models,
+                r#"<swModel id="{id}" swFileRef="{file}" swConfigurationName="{config}">"#
+            )
+            .unwrap();
+            if level < levels {
+                for i in 0..fanout {
+                    let occ = 1000 + level * fanout + i;
+                    let next = id + 1;
+                    write!(models, r#"<swReference id="{occ}" swName="Sub" swReferenceNumber="{i}" swModelRef="{next}" {FLAGS}/>"#).unwrap();
+                }
+            }
+            if level == 0 {
+                for i in 0..extra_root_refs {
+                    let occ = 4000 + i;
+                    let leaf = 100 + levels;
+                    write!(models, r#"<swReference id="{occ}" swName="Extra" swReferenceNumber="{i}" swModelRef="{leaf}" {FLAGS}/>"#).unwrap();
+                }
+            }
+            models.push_str("</swModel>");
+        }
+        document(
+            &models,
+            r#"<swConfiguration id="6" swName="Active" swModelRef="100" swMostRecentConfiguration="YES" swConfigurationNeedsUpdate="NO"/>"#,
+        )
+    }
+
+    #[test]
+    fn bounds_occurrence_depth_and_expanded_rows() {
+        let tree = parse(graph(MAX_DEPTH + 1, 1, 0).as_bytes()).unwrap();
+        assert_eq!(tree.rows.last().unwrap().depth, MAX_DEPTH);
+        assert_eq!(
+            parse(graph(MAX_DEPTH + 2, 1, 0).as_bytes()).unwrap_err(),
+            LIMIT
+        );
+        let tree = parse(graph(11, 2, 2).as_bytes()).unwrap();
+        assert_eq!(tree.rows.len(), MAX_ROWS);
+        assert_eq!(parse(graph(11, 2, 3).as_bytes()).unwrap_err(), LIMIT);
+    }
+
+    #[test]
+    fn bounds_xml_size_node_count_and_depth_and_display_text() {
+        assert_eq!(parse(&vec![b' '; MAX_XML_BYTES + 1]).unwrap_err(), LIMIT);
+        let good = document(MODELS, CONFIGS);
+        let many = format!(
+            "<swExtFeatureList>{}</swExtFeatureList>",
+            "<x/>".repeat(MAX_NODES as usize)
+        );
+        let deep = format!(
+            "<swExtFeatureList>{}{}</swExtFeatureList>",
+            "<x>".repeat(MAX_DEPTH),
+            "</x>".repeat(MAX_DEPTH)
+        );
+        for extension in [many, deep] {
+            assert_eq!(
+                parse(good.replace("<swExtFeatureList/>", &extension).as_bytes()).unwrap_err(),
+                LIMIT
+            );
+        }
+        let long = good.replace(
+            "swName=\"Sub\"",
+            &format!("swName=\"{}\"", "x".repeat(MAX_LABEL_BYTES + 1)),
+        );
+        assert_eq!(parse(long.as_bytes()).unwrap_err(), LIMIT);
+    }
+}
