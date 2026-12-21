@@ -219,6 +219,84 @@ class AssemblyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             iam.check_rim(edges, [0, 0, 0.1], 1)
 
+    def test_radial_member_requires_a_complete_ordered_pattern(self):
+        origin, marker = 0x80000001, 0x30000002
+        pattern = (bytes(10)+ints(0x08200200, origin)+bytes(20)
+                   + ints(marker, 1, 1, 0, origin+7, marker, 2, 4, 0, origin+2, origin+3,
+                          2, marker, 0, 1, 0, 0))
+        table = (bytes(28)+ints(42)+iam.tag("DCx")+b"\1\0"+bytes(8)+ints(512)+bytes(8)
+                 + bytes.fromhex("d0cf11e0a1b11ae1")+bytes(504+24))
+        rows = {}
+
+        def row(i, kind, value):
+            rows[i] = dict(ordinal=i, type_id=kind, data=value)
+
+        row(0, "634d8790d011f8d10008cabc0663dc09", b"")
+        row(1, "bbed39d7d411ca646000afb4129487b0", pattern)
+        for i in (1, 2):
+            row(i+1, "c1219e88d411ae3b6000ef830e73fcb0",
+                bytes(6)+ints(i, 0, marker, 1, 1, 0, origin+6+i, origin+1, marker, 0))
+        row(4, "8a1c2d18d411fe456000b0b3aedafbb0", table)
+        rows[4]["payload_len"] = len(table)
+
+        def payload(record, size):
+            self.assertEqual(len(record["data"]), size)
+            return record["data"]
+
+        self.assertEqual(iam.pattern_states(rows, payload, 42, 2), [7, 8])
+        for i, offset in [(1, 10), (1, 54), (1, 62), (2, 6), (2, 30), (3, 34), (4, 28), (4, 64)]:
+            original = rows[i]["data"]
+            rows[i]["data"] = bytearray(original)
+            rows[i]["data"][offset] ^= 1
+            with self.subTest(i=i, offset=offset), self.assertRaises((ValueError, KeyError)):
+                iam.pattern_states(rows, payload, 42, 2)
+            rows[i]["data"] = original
+
+    def test_member_link_is_not_an_unread_part(self):
+        link = dict(record_len=20, reference_id=3, occurrence_id=4, occurrence_key=1, header_value=1)
+        record = ints(0, 3, 4, 1, 1)
+        link["record_sha256"] = hashlib.sha256(record).hexdigest()
+        prefix = ints(2)+record
+        tail = ints(1, 42, 42, 7, 2)+bytes(8)+b"\1\0\0"
+        for flag, tags in [(1, (32, 25)), (0, (18, 34, 31, 32, 17, 19, 28, 30, 22, 23, 36, 37, 24, 42, 43))]:
+            tail += ints(len(tags), len(tags))
+            for tag in tags:
+                tail += struct.pack("<BBIB", flag, tag, 1, tag)
+                tail += {25: ints(1), 30: iam.tag("inactive")}.get(tag, b"id"*8)+ints(0)
+        tail += bytes(15)+iam.tag("Part family")
+
+        def verify(data):
+            state = dict(section_versions=[31, 21, 13, 21], original_file_name="Part family.iam",
+                         tail_len=len(data), tail_sha256=hashlib.sha256(data).hexdigest())
+            return iam.member_record(prefix+data, state, [link], 42)
+
+        self.assertEqual(verify(tail), len(prefix))
+        for offset in (0, 4, 8, 24, 39, 40, 46, 89, -2):
+            bad = bytearray(tail)
+            bad[offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                verify(bad)
+
+    def test_saved_radial_frames_and_metadata_are_not_interchangeable(self):
+        frames = [(1., 0., 0., 3., 0., -1., 0., 2., 0., 0., -1., 0., 0., 0., 0., 1.),
+                  (-1., 0., 0., -1., 0., 1., 0., 2., 0., 0., -1., 0., 0., 0., 0., 1.)]
+        iam.check_rotation(frames)
+        with self.assertRaises(ValueError):
+            iam.check_rotation(frames[:1]*2)
+        with self.assertRaises(ValueError):
+            iam.check_rotation([frames[0], frames[1][:11]+(1.,)+frames[1][12:]])
+        parts = {1: ("Base", 1, iam.IDENTITY, ()), 2: ("Pin", 2, frames[0], ()), 3: ("Pin", 2, frames[1], ())}
+        meta = bytearray(ints(4))
+        for i in (0, 2, 1, 3):
+            meta += ints(int(i != 0), 0, i)+struct.pack("<16d", *(parts[i][2] if i else iam.IDENTITY))
+            meta += ints(2, 0, 319, i-1, 0, 0, 6, 0) if i > 1 else ints(0, 0, 0, 0, i+1, 0)
+        self.assertEqual(iam.metadata(bytes(4), meta, parts, [2, 3]), ([1, 2, 3], False))
+        with self.assertRaises(ValueError):
+            iam.metadata(bytes(4), meta, parts, [3, 2])
+        meta[-20] = 1
+        with self.assertRaises(ValueError):
+            iam.metadata(bytes(4), meta, parts, [2, 3])
+
     def test_exact_stream_ownership(self):
         data = packet("test", b"sample")
         compressed = bz2.compress(data)
