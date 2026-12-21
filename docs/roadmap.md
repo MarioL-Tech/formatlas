@@ -95,6 +95,20 @@ STEP reader and matches local placements against the original transfer.
   had unresolved saved-state selection and an unverified kernel schema.
   A separate part without a primary partition was refused. Keep `.par`
   disabled; sheet metal and assemblies need separate tests.
+- **CAD-12 — SAT and Parasolid:** cadmpeg 0.7.11 converted both
+  [IronCAD SAT exports](https://github.com/cadmpeg/cadmpeg/tree/af505c33ac005bf23bf688d176fad7e46dee2107/corpus/ironcad)
+  without errors but lost the 10× body scale. The two-block assembly
+  yielded 100 instead of 100,000 mm³; the mixed scene yielded 368.920
+  instead of 368,920.178 mm³. The native volume check rejected both
+  conversions. The Parasolid 34.0 `.x_t` cylinder produced no surfaces,
+  points or faces. Keep these readers disabled.
+- **CAD-12 — IronCAD:** seven single-part `.ics` scenes passed geometry
+  checks, including the inch block (101.6 × 50.8 × 25.4 mm). All four
+  multipart scenes matched their STEP references in FreeCAD, including
+  individual solid positions. However, the converter uses heuristic
+  placement matching, leaves scene streams undecoded and does not
+  establish hidden or suppressed part handling. The current solid-only
+  check also refused all four multipart conversions. Keep scenes disabled.
 
 ## Merged
 
@@ -204,7 +218,7 @@ NixOS and ordinary Linux. Windows is a later target.
 | Images | PNG, JPEG, WebP, SVG, TIFF, GIF | HEIF/HEIC, AVIF, camera RAW |
 | Audio and video | MP3, WAV, FLAC, MP4, MKV, WebM | More containers and codecs |
 | Exchange CAD and meshes | STEP, IGES, BREP, STL, OBJ | glTF, 3MF, JT, PLY, IFC |
-| Native 3D CAD | SolidCraft (`.sc`, legacy `.solidcraft`) | Inventor (`.ipt`, `.iam`), SOLIDWORKS (`.sldprt`, `.sldasm`), CATIA, Creo, NX, Solid Edge, Fusion 360, FreeCAD |
+| Native 3D CAD | SolidCraft (`.sc`, legacy `.solidcraft`) | Inventor (`.ipt`, `.iam`), SOLIDWORKS (`.sldprt`, `.sldasm`), CATIA, Creo, NX, Solid Edge, Fusion 360, FreeCAD, Alibre, IronCAD |
 | 2D CAD | DXF | DWG, DGN, native drawings such as SOLIDWORKS `.slddrw` and Inventor `.idw` |
 | Other data | CSV, JSON, XML | Archive browsing and other data viewers |
 
