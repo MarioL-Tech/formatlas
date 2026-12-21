@@ -249,6 +249,13 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### CATIA saved graphics
 
+- **CAD-12 — round surfaces:** the saved shaft display had only 12
+  segments around some full circles. Subdivide shared circular rims and
+  interiors using the saved cylinder and cone parameters. The 546 input
+  triangles became 27,260 display triangles with no open, repeated or
+  degenerate edges after GPU packing. Keep unsupported spline trims as
+  saved; don't infer dimensions from this refinement.
+
 - **CAD-12 — [CATPart 3D display](catia.md):** recovered all 40 faces
   and 546 saved triangles from the example where STEP conversion dropped
   five faces. Checked the visible scene path against the part graph,
