@@ -1,8 +1,39 @@
-# Experimental SOLIDWORKS part preview
+# Experimental SOLIDWORKS previews
+
+## Saved assembly structure
+
+Open a supported `.sldasm` to browse the last saved configuration.
+**Components** lists occurrences, including repeated parts and subassemblies.
+Filter by instance name or filename. Matching children keep their parent
+rows. Select a row to see the referenced filename, configuration and saved
+flags. Hidden rows are dimmed and suppressed rows struck through, including
+children of hidden or suppressed parents. These flags describe the saved
+references, not display-state overrides or a bill of materials.
+
+The image, if present, is a **static PNG saved by SOLIDWORKS**. Pan and
+zoom it like a picture. It may be out of date or show a different display
+state. Selecting a row cannot highlight anything in it. Formatlas never
+opens referenced files, resolves mates or loads 3D assembly geometry from
+`.sldasm`. Export a self-contained STEP assembly for interactive 3D.
+
+This reader supports selected version-4 block containers, not older
+compound files. It checks the directory against local member headers
+and verifies the sizes and CRCs of the members it reads. The file limit
+is 128 MiB, with up to 4,096 directory entries, 4 MiB of component XML
+(4,096 nodes, no DTD) and 8 MiB of PNG data (up to 2,048 × 2,048).
+The tree requires one active configuration, unambiguous IDs, consistent
+configuration references, explicit flags and no cycles. Expansion stops at 4,096
+occurrences and depth 32, counting top-level components at depth zero.
+
+Format reference: the cadmpeg project's
+[SOLIDWORKS specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/sldprt.md),
+§§1 and 11.1 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+
+## Saved part solids
 
 Formatlas opens selected `.sldprt` files read-only. It shows the last
 saved solid bodies, not a reconstruction of sketches, feature suppression or
-rollback state. It does not open assemblies or drawings, switch
+rollback state. It does not reconstruct assemblies or drawings, switch
 configurations, run macros or offer CAD measurements on the conversion.
 If a file is refused, export STEP from the original application.
 
@@ -28,6 +59,11 @@ not enough:
   These are import checks, not a guarantee of surface accuracy.
 
 ## Verification
+
+The NIST MTC Rev-D assembly contains 36 occurrences of eight parts
+(1, 1, 1, 1, 4, 4, 10 and 14 copies), two display states and a 640 × 480
+image. A separate nested sample has one subassembly containing one part.
+Neither test establishes 3D placement or geometry completeness.
 
 Of 23 public parts in the [cadmpeg corpus](https://github.com/cadmpeg/cadmpeg/tree/af505c33ac005bf23bf688d176fad7e46dee2107/corpus),
 21 passed, including extrusions, cuts, revolutions and curved profiles.
