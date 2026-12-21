@@ -1,0 +1,284 @@
+"""Check the saved, solved carriers of a narrow Inventor blend layout."""
+
+from bisect import bisect_right
+import json
+import math
+from pathlib import Path
+import subprocess
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("Unverified saved Inventor blend.")
+
+
+def indexed(rows, key="id"):
+    result = {r[key]: r for r in rows}
+    require(len(result) == len(rows))
+    return result
+
+
+def knots(values, count, degree):
+    # Clamped, continuous and nonperiodic. No full interior breaks.
+    require(degree in (1, 3) and degree < count <= 64
+            and len(values) == count + degree + 1 and all(abs(x) <= 10000 for x in values)
+            and all(a == b or b-a > 1e-7 for a, b in zip(values, values[1:]))
+            and values == sorted(values) and values[0] == values[degree]
+            and values[-1] == values[count]
+            and all(values[i] < values[i+degree] for i in range(1, count)))
+    return values
+
+
+def trim_points(curve, interval):
+    """Enclose one UV trim by the convex hull of its control points."""
+    form = curve["metadata"]["form"]
+    cv = curve["geometry"]
+    require(curve["metadata"]["kind"] == "general" and form["uv_offset"] == [0, 0]
+            and cv["kind"] == "nurbs" and not cv["periodic"]
+            and cv["poles"]["kind"] == "polynomial")
+    points = cv["poles"]["points"]
+    k = knots(cv["knots"], len(points), cv["degree"])
+    uv = [(p["u"], p["v"]) for p in points]
+    lo, hi = sorted(interval)
+    require(k[0] <= lo < hi <= k[-1])
+    if cv["degree"] == 1:
+        # A straight pcurve can extend well outside its actual edge.
+        a, b = uv
+        return [tuple(x+(y-x)*((t-k[0])/(k[-1]-k[0])) for x, y in zip(a, b))
+                for t in (lo, hi)]
+    # Triple interior knots make each span a separate cubic Bezier.
+    require((lo, hi) == (k[0], k[-1]) and len(uv) % 3 == 1
+            and all(k[j] == k[j+2] for j in range(4, len(uv), 3)))
+    return uv
+
+
+def spline_record(surface, region):
+    require(surface["kind"] == "nurbs" and surface["poles"]["kind"] == "polynomial"
+            and not surface["normal_reversed"] and not surface["u_periodic"]
+            and not surface["v_periodic"] and surface["u_degree"] == surface["v_degree"] == 3)
+    net = surface["poles"]["rows"]
+    rows, cols = len(net), len(net[0])
+    u = knots(surface["u_knots"], rows, 3)
+    v = knots(surface["v_knots"], cols, 3)
+    u0, u1, v0, v1 = region
+    require(u[0] == u0 < u1 == u[-1] and v[0] <= v0 < v1 <= v[-1]
+            and all(len(row) == cols for row in net))
+    # On a bicubic polynomial patch each V derivative is a nonnegative
+    # combination of scaled first differences. Check the entire support
+    # intersecting the trim, not just knots inside the range. If every
+    # coordinate is strictly monotone, no extremum lies in the interior.
+    active = [j for j in range(cols-1) if v[j+1] <= v1+1e-8 and v[j+4] >= v0-1e-8]
+    for axis in "xyz":
+        differences = [row[j+1][axis]-row[j][axis] for row in net for j in active]
+        require(min(differences) > 1e-8 or max(differences) < -1e-8)
+    values = u + v + [p[axis] for row in net for p in row for axis in "xyz"]
+    require(all(abs(x) <= 10000 for x in values))
+    # The native helper checks these against the imported knots and poles.
+    return ["blend", rows, cols, *(format(x, ".12g") for x in values)]
+
+
+def cubic(k, t, point):
+    """de Boor evaluation on one clamped cubic knot span."""
+    j = min(len(k)-5, bisect_right(k, t)-1)
+    values = [point(i) for i in range(j-3, j+1)]
+    for level in range(1, 4):
+        for i in range(3, level-1, -1):
+            a = j-3+i
+            weight = (t-k[a])/(k[a+4-level]-k[a])
+            values[i] = tuple(x+weight*(y-x) for x, y in zip(values[i-1], values[i]))
+    return values[3]
+
+
+def check_lift(surface, segments, bounds):
+    """Bound S(trim) independently of the 3D edge curves, including between samples."""
+    uk, vk = surface["u_knots"], surface["v_knots"]
+    net = [[tuple(p[c] for c in "xyz") for p in row] for row in surface["poles"]["rows"]]
+
+    def speed(rows, k):
+        # Derivative control hull: an upper bound per unit of parameter.
+        return max(3*abs(b-a)/(k[i+4]-k[i+1]) for row in rows
+                   for i, pair in enumerate(zip(row, row[1:])) for a, b in zip(*pair))
+
+    du, dv = speed(zip(*net), uk), speed(net, vk)
+    require(max(du, dv) <= 1000)
+    witnessed = set()
+    # Reserve half the 0.001 mm check for STEP import and a numeric guard.
+    tolerance = 0.00049
+    for _ in range(8192):
+        if not segments:
+            require(len(witnessed) == 6)
+            return
+        curve = segments.pop()
+        # de Casteljau: split the UV control polygon at t = 1/2.
+        left, right = [], []
+        layer = curve
+        while layer:
+            left.append(layer[0])
+            right.append(layer[-1])
+            layer = [((a+c)/2, (b+d)/2) for (a, b), (c, d) in zip(layer, layer[1:])]
+        u, v = left[-1]
+        xyz = cubic(uk, u, lambda i: cubic(vk, v, net[i].__getitem__))
+        radius = max(du*abs(x-u)+dv*abs(y-v) for x, y in curve)
+        split = False
+        for i, target in enumerate(bounds):
+            gap = (xyz[i % 3]-target) * (1 if i < 3 else -1)
+            require(gap >= -tolerance)
+            if gap <= tolerance:
+                witnessed.add(i)
+            if gap-radius < -tolerance or (i not in witnessed and gap-radius <= tolerance and radius > 1e-5):
+                split = True
+        if split:
+            segments.extend((left, right[::-1]))
+    raise ValueError("Blend trim subdivision limit exceeded.")
+
+
+def corroborate(box, boxes):
+    """Match the independent union to the saved boundary, never the full pole hull."""
+    require(box["status"] == "measured" and box["kind"] == "conservative" and box["unit"] == "mm")
+    result = []
+    for end, op, start in (("min", min, 0), ("max", max, 3)):
+        for i, axis in enumerate("xyz", start):
+            value = op(b[i] for b in boxes)
+            outer = box[end][axis]
+            require(math.isfinite(outer) and op(outer, value) == outer
+                    and abs(value-box["boundary"][end][axis]) < 1e-8)
+            result.append(value)
+    return result
+
+
+def check_trim(face, surface, region, geometry, edges, tight_bounds):
+    loop, = face["measures"]["loops"]
+    native = geometry["loops"][loop["loop"]]
+    uses = loop["coedges"]
+    require(native["face"] == face["face"] and loop["role"] == "outer"
+            and loop["listed_order"] == "traversal" and loop["net_shift"] == [0, 0]
+            and 0 <= loop["max_gap"] <= 0.001 and len(uses) == 6
+            and len({c["edge"] for c in uses}) == 6
+            and native["boundary"]["coedges"] == [c["coedge"] for c in uses])
+    u0, u1, v0, v1 = region
+    ends, boxes, segments = [], [], []
+    for use in uses:
+        coedge = geometry["coedges"][use["coedge"]]
+        edge = edges[use["edge"]]
+        require(coedge["owner_loop"] == loop["loop"] and coedge["edge"] == edge["edge"]
+                and not use["seam"] and use["uv_source"] == "pcurve"
+                and edge["kind"] == "procedural" and edge["status"] == "measured"
+                and face["face"] in edge["faces"] and len(edge["faces"]) == 2)
+        pc, = coedge["pcurves"]
+        uv = trim_points(geometry["pcurves"][pc["pcurve"]], pc["parameter_range"])
+        require(all(u0 <= u <= u1 and v0-1e-8 <= v <= v1+1e-8
+                    and surface["v_knots"][0] <= v <= surface["v_knots"][-1] for u, v in uv))
+        segments.extend(uv[j:j+4] for j in range(0, len(uv)-1, 3))
+        ends.append((uv[0], uv[-1]))
+        boxes.append(tight_bounds(edge["bbox"]))
+    # The pcurves can have opposite parameter senses. Both endpoints
+    # must join the adjacent entries in this single, ordered outer loop.
+    for i, pair in enumerate(ends):
+        neighbors = (ends[i-1], ends[(i+1) % len(ends)])
+        require(any(all(min(math.dist(p, q) for q in side) < 1e-8
+                        for p, side in zip(order, neighbors)) for order in (pair, pair[::-1])))
+    bounds = corroborate(face["measures"]["bbox"], boxes)
+    check_lift(surface, segments, bounds)
+    return bounds
+
+
+def check_curves(geometry, curves, edges, tight_bounds):
+    require(set(curves) == {e["curve"] for e in edges.values() if e["kind"] == "procedural"})
+    for edge in edges.values():
+        require(edge["status"] == "measured" and edge["placement"]["space"] == "model"
+                and geometry["edges"][edge["edge"]]["carrier"]["curve"] == edge["curve"])
+        tight_bounds(edge["bbox"])
+    for key, record in curves.items():
+        solved = geometry["curves"][key]["geometry"]
+        curve = solved["value"]
+        require(solved["kind"] == "solved" and curve["kind"] == "nurbs"
+                and curve["degree"] == 3 and curve["poles"]["kind"] == "polynomial")
+        definition = record["definition"]
+        if definition["kind"] == "intersection":
+            cache = definition["cache"]
+        else:
+            require(definition["kind"] == "surface_curve" and definition["family"]["kind"] == "blend")
+            cache = definition["family"]["tail"]["form"]["cache"]
+            require(cache["kind"] == "solved_cache")
+        require(0 < cache["fit_tolerance"] <= 0.01)
+
+
+def verify(doc, report, body, entities, tight_bounds):
+    counts = report["check_report"]["entity_counts"]
+    require(doc["ir_version"] == "11" and doc["fragment"] is False
+            and doc["source"]["identity"] == report["decode_report"]["identity"]
+            and doc["units"]["length"] == "millimeter"
+            and len(entities["faces"]) == body["faces"] == counts["faces"]
+            and len(entities["edges"]) == counts["edges"])
+    g = doc["geometry"]
+    solid, = g["bodies"]
+    product, = doc["model"]["product_definitions"]
+    active, = doc["native"]["inventor"]["active_carrier"]
+    link, = doc["native"]["inventor"]["body_native_keys"]
+    require(active["enabled"] is True and active["family"] == "asm" and active["state"] == "selected"
+            and active["segment_version_major"] == 25 and active["schema"] == 43
+            and link["source_brep"] == f'B{active["segment_token"]}:record:{active["record_ordinal"]}'
+            and link["body"] == solid["id"] == body["body"] and solid["kind"] == "solid"
+            and product["kind"] == "part" and product["bodies"] == [solid["id"]]
+            and body["placement"]["space"] == "model" and body["caveats"] == [])
+    geometry = {k: indexed(g[k]) for k in ("faces", "surfaces", "loops", "coedges", "pcurves",
+                                          "edges", "curves")}
+    blends = indexed(g["procedural_surfaces"], "surface")
+    curves = indexed(g["procedural_curves"], "curve")
+    edges = indexed(entities["edges"], "edge")
+    require(1 <= len(blends) == counts["procedural_surfaces"] <= 4
+            and len(curves) == counts["procedural_curves"]
+            and set(edges) == set(geometry["edges"])
+            and set(geometry["faces"]) == {f["face"] for f in entities["faces"]})
+    check_curves(geometry, curves, edges, tight_bounds)
+    analytic, records, omitted = [], {}, []
+    for face in entities["faces"]:
+        carrier = face["carrier"]
+        key = carrier["surface"]
+        require(geometry["faces"][face["face"]]["surface"] == key and face["placement"]["space"] == "model"
+                and carrier["placement"]["class"] == "identity")
+        if carrier["kind"] != "procedural":
+            analytic.append(tight_bounds(face["measures"]["bbox"]))
+            continue
+        blend = blends.pop(key)
+        definition = blend["definition"]
+        form = definition["cache"]["form"]
+        solved = geometry["surfaces"][key]["geometry"]
+        require(carrier["chain"] == ["procedural", "cache:nurbs"] and carrier["analytic"] is False
+                and definition["kind"] == "blend" and definition["cross_section"] == "circular"
+                and definition["radius"]["kind"] == "constant" and definition["radius"]["signed_radius"] > 0
+                and definition["cache"]["kind"] == "revision" and form["revision"] == 22220
+                and form["cache"]["kind"] == "solved_cache"
+                and 0 < form["cache"]["fit_tolerance"] <= 0.01 and solved["kind"] == "solved")
+        side0, side1 = definition["supports"]
+        auxiliary = [side0["surface"], side1["surface"], form["slice"], definition["spine"]]
+        require(auxiliary == [blend["id"]+":"+s for s in ("native_side0:surface", "native_side1:surface",
+                                                          "native_slice", "spine")])
+        omitted.extend(auxiliary)
+        region = blend["record_bounds"]
+        record = spline_record(solved["value"], region)
+        bounds = check_trim(face, solved["value"], region, geometry, edges, tight_bounds)
+        records[face["face"]] = record, bounds
+    loss, = (l for l in report["export"]["losses"]
+             if l["code"]["value"]["code"] == "geometry.carrier-not-written")
+    expected = ", ".join(f"'{name}'" for name in sorted(omitted))
+    require(not blends and loss["code"]["value"]["kind"] == "geometry_not_transferred"
+            and loss["message"] == f"{len(omitted)} geometry carrier(s) were not written: {expected}")
+    # Only admit blends strictly inside the box attained by the analytic
+    # faces. Their trim uncertainty cannot determine an overall extremum.
+    bounds = corroborate(body["bbox"], analytic)
+    for _, box in records.values():
+        require(all(bounds[i]+0.001 < box[i] <= box[i+3] < bounds[i+3]-0.001 for i in range(3)))
+    return bounds, records
+
+
+def read_geometry(report):
+    doc, audit = Path("/tmp/part.cadir.json"), Path("/tmp/audit.json")
+    subprocess.run(["/cadmpeg", "convert", "/input.ipt", "--no-salvage", "--report", audit, "-o", doc],
+                   check=True, timeout=60, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+    require(doc.stat().st_size <= 32*1024*1024 and audit.stat().st_size <= 4*1024*1024)
+    other = json.loads(audit.read_bytes())
+    require(other["status"] == "ok" and other["refusal"] is None and not other["export"]["losses"]
+            and all(other[key] == report[key] for key in ("generator", "decode_report", "check_report")))
+    return json.loads(doc.read_bytes())

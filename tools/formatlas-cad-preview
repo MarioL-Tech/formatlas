@@ -99,6 +99,11 @@ INVENTOR_ANALYTIC = INVENTOR_DECODE | {
     ("inventor", "appearance.face-override-unresolved", "warning"),
 }
 INVENTOR_FACE_LIMIT = 512
+INVENTOR_BLEND_HISTORY = {
+    "feature.edge-sample-fitted", "feature.split-face-controls-assumed",
+    "feature.split-face-selection-native", "feature.mirror-operands-native",
+    "feature.circular-pattern-mode-unread", "feature.circular-pattern-operands-native",
+}
 INVENTOR_SKETCH = {
     "sketch.graph-open": "feature_history_retained",
     "sketch.member-native": "feature_history_retained",
@@ -441,18 +446,22 @@ def display_properties(result):
     return " ".join(map(str, ("formatlas-display-check-v2", version, faces, volume, area, *bounds)))
 
 
+def body_record(body, bounds):
+    volume = body["volume"]
+    if not (body["orientation"]["consistent"] is True and body["faces"] > 0
+            and volume["status"] == "measured" and volume["unit"] == "mm3"
+            and math.isfinite(volume["value"]) and volume["value"] > 0):
+        raise ValueError("No verifiable body placement.")
+    return " ".join(map(str, [body["faces"], volume["value"], *bounds]))
+
+
 def body_checks(bodies):
     """Ordered per-solid checks prevent a missing or misplaced body hiding in the total."""
-    records = []
-    for body in bodies:
-        volume = body["volume"]
-        bounds = tight_bounds(body["bbox"])
-        if not (body["orientation"]["consistent"] is True and body["faces"] > 0
-                and volume["status"] == "measured" and volume["unit"] == "mm3"
-                and math.isfinite(volume["value"]) and volume["value"] > 0):
-            raise ValueError("No verifiable body placement.")
-        records.append(" ".join(map(str, [body["faces"], volume["value"], *bounds])))
-    return " ".join(records)
+    return " ".join(body_record(b, tight_bounds(b["bbox"])) for b in bodies)
+
+
+def inventor_blend_count(report):
+    return report["export"]["census"]["counts"].get("B_SPLINE_SURFACE_WITH_KNOTS", 0)
 
 
 def normalized_inventor(report):
@@ -482,11 +491,12 @@ def sketch_warning(loss):
     return True
 
 
-def inventor_face_checks(result, report, body):
+def inventor_face_checks(result, report, body, blends=None):
     # The STEP warning covers both radius sign changes and self-intersection.
     # Only ordinary ring tori are eligible, and OCCT must verify every trim.
     faces = result["measure"]["faces"]
-    if not (original_geometry(result, report, "inventor")
+    blends = dict(blends or {})
+    if not (original_geometry(result, report, "inventor") and len(blends) == inventor_blend_count(report)
             and 1 <= len(faces) == report["check_report"]["entity_counts"]["faces"] <= INVENTOR_FACE_LIMIT):
         raise ValueError(UNSUPPORTED)
     records = []
@@ -502,11 +512,16 @@ def inventor_face_checks(result, report, body):
         if not (face["body"] == body and face["face"] not in seen
                 and face["status"] == "measured" and face["caveats"] == []
                 and face["orientation"]["consistent"] is True
-                and carrier["analytic"] is True and kind in ("torus", "plane", "cylinder", "cone", "sphere")
                 and area["status"] == "measured" and area["unit"] == "mm2"
                 and math.isfinite(area["value"]) and area["value"] > 0):
             raise ValueError(UNSUPPORTED)
         seen.add(face["face"])
+        if kind == "procedural" and normalized:
+            record, bounds = blends.pop(face["face"])
+            records.append(" ".join(map(str, [*record, area["value"], *bounds])))
+            continue
+        if carrier["analytic"] is not True or kind not in ("torus", "plane", "cylinder", "cone", "sphere"):
+            raise ValueError(UNSUPPORTED)
         record = [kind]
         if not normalized and kind not in ("plane", "cylinder"):
             raise ValueError(UNSUPPORTED)
@@ -535,7 +550,7 @@ def inventor_face_checks(result, report, body):
     elif cylinders != step.get("CYLINDRICAL_SURFACE", 0) or len(faces)-cylinders != step.get("PLANE", 0):
         raise ValueError(UNSUPPORTED)
     checks = " ".join(records)
-    if len(checks) > 96 * 1024:  # Bound the single argument passed to the native reader.
+    if blends or len(checks) > 96 * 1024:  # Bound the single argument passed to the native reader.
         raise ValueError(UNSUPPORTED)
     return checks
 
@@ -585,12 +600,26 @@ def supported(report, extension="f3d", cache_app=None):
             return False
         bodies = 1
         decode_policy, export_policy = INVENTOR_DECODE, INVENTOR_EXPORT
+        blends = inventor_blend_count(report)
         if normalized_inventor(report):
             if not 1 <= step.get("TOROIDAL_SURFACE", 0) <= model["faces"] <= INVENTOR_FACE_LIMIT:
                 return False
-            # Conditional on individual native face checks in preview().
-            decode_policy = INVENTOR_ANALYTIC
             export_policy = INVENTOR_EXPORT | {("step", "geometry.analytic-surface-normalized", "warning")}
+            if blends:
+                # Provisional only: verify every omitted support and solved
+                # spline against the source before invoking the native helper.
+                if not (1 <= blends <= 4 and blends == model.get("procedural_surfaces")
+                        and 0 < model["edges"] <= 1024):
+                    return False
+                decode_losses = [l for l in decode_losses if not (
+                    l["severity"] == "warning" and l["code"]["value"]["namespace"] == "inventor"
+                    and l["code"]["value"].get("kind") == "feature_history_retained"
+                    and l["code"]["value"]["code"] in INVENTOR_BLEND_HISTORY)]
+                export_policy = export_policy | {("step", "geometry.carrier-not-written", "warning")}
+            else:
+                decode_policy = INVENTOR_ANALYTIC
+        elif blends:
+            return False
         elif retained_sketch(report):
             # Only the saved solid is displayed, never a sketch rebuild.
             if (not 1 <= model["faces"] <= INVENTOR_FACE_LIMIT
@@ -677,11 +706,22 @@ def preview(extension):
     if extension in volume_formats:
         measured = measure(report, extension)
         args.append(str(saved_volume(measured, result, volume_formats[extension])))
-        if model["bodies"] > 1 or extension == "ipt":
+        if extension == "ipt" and inventor_blend_count(result):
+            sys.path.insert(0, "/reader")
+            import inventor_blends
+            body, = measured["measure"]["bodies"]
+            entities = measure(report, extension, "--faces", "--edges")
+            if not original_geometry(entities, result, "inventor"):
+                sys.exit(UNSUPPORTED)
+            bounds, records = inventor_blends.verify(
+                inventor_blends.read_geometry(result), result, body, entities["measure"], tight_bounds)
+            args.append(body_record(body, bounds))
+            args.append(inventor_face_checks(entities, result, body["body"], records))
+        elif model["bodies"] > 1 or extension == "ipt":
             args.append(body_checks(measured["measure"]["bodies"]))
-        if extension == "ipt" and (normalized_inventor(result) or retained_sketch(result)):
-            body = measured["measure"]["bodies"][0]["body"]
-            args.append(inventor_face_checks(measure(report, extension, "--faces"), result, body))
+            if extension == "ipt" and (normalized_inventor(result) or retained_sketch(result)):
+                body = measured["measure"]["bodies"][0]["body"]
+                args.append(inventor_face_checks(measure(report, extension, "--faces"), result, body))
     subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL)
 
 
@@ -715,6 +755,9 @@ def sandbox(source, flags):
             args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
         elif not check_display:
             programs.append(("formatlas-step-mesh", "/mesh"))
+            if extension == "ipt":
+                module = Path(__file__).resolve().with_name("inventor_blends.py")
+                args.extend(["--ro-bind", str(module), "/reader/inventor_blends.py"])
     for name, dest in programs:
         program = shutil.which(name)
         if not program:

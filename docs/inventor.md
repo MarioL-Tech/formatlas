@@ -27,14 +27,39 @@ Face colors may be absent. The preview never reruns a sketch or feature.
 
 For a STEP warning about normalized analytic surfaces, Formatlas makes
 an additional check. The warning can refer to a sign convention or to
-a self-intersecting surface. Only parts with up to 512 faces, all planes,
-cylinders, cones, spheres or ordinary ring tori, qualify. The saved and converted tori
+a self-intersecting surface. The analytic path accepts up to 512 faces:
+planes, cylinders, cones, spheres and ordinary ring tori. The saved and converted tori
 must have a major radius larger than their positive tube radius. Open
 Cascade checks every face in order against the original surface type,
 trimmed area (within 0.001%) and tight bounds (within 0.001 mm). It also
 compares cone half-angles and sphere radii within 0.001%. Missing or
 ambiguous measurements block the preview. These checks are internal,
 not dimensions available in the viewer.
+
+### Saved blends
+
+Selected Inventor 2021 parts also have up to four internal circular
+blends stored as solved bicubic spline surfaces. Formatlas checks the
+saved surfaces, not a reconstruction of the fillet operation. Their
+control points can extend well outside the part. For each blend:
+
+- Require one loop of six trimmed edges. Check that the surface is
+  strictly monotone in one parameter for each of X, Y and Z over the
+  trimmed region. This puts all coordinate extrema on the boundary.
+- Compare the tight 3D edge bounds with the trim curves evaluated on
+  the surface. Bound the intervals between samples using the spline
+  derivatives and subdivide as needed. Reserve 0.00049 mm for this
+  comparison and 0.0005 mm for the imported face. All overall extrema
+  must be attained on the other, analytic faces.
+- Compare the knot sequences, multiplicities and every control point
+  with the imported surface. Require the usual volume, area, topology
+  and placement checks. The extra decode is limited to 32 MiB of
+  geometry data, 1,024 edges and 8,192 trim intervals per blend.
+
+These are checks on the transfer of the saved approximation. The
+original spline fit tolerance can be as large as 0.01 mm. The checks
+do not establish engineering accuracy or the result of regenerating
+the feature in Inventor.
 
 ## Saved assembly mesh
 
@@ -135,17 +160,19 @@ has a different origin, face partition and volume. It is not an exact
 reference for this part. A second local part also produced one valid
 solid.
 
-Of the 11 Inventor 2021 parts in the NIST FTC/CTC collection, five
-passed: CTC-01, CTC-03, CTC-04, FTC-09 and FTC-11. CTC-03 and FTC-09 contain sheet-metal
+Of the 11 Inventor 2021 parts in the NIST FTC/CTC collection, six
+passed: CTC-01, CTC-03, CTC-04, CTC-05, FTC-09 and FTC-11.
+CTC-03 and FTC-09 contain sheet-metal
 history or annotations that do not need to be rebuilt to show the solid.
 FreeCAD read the converted solids with 131 and 91 faces respectively,
 matching the decoded tight bounds and volumes within 0.001 mm and
-0.001 mm³. For CTC-05 the decoder reported only conservative bounds,
-not tight ones. A difference of over 10 mm from the converted solid's
-tight bounds therefore cannot establish a geometry error or verify the
-placement on its own. A separate check of the decoded trim curves and surface
-control points corroborated the overall STEP bounds, but not the tight
-bounds of four individual blend faces. Formatlas refuses this part.
+0.001 mm³.
+
+For CTC-05 the conservative control hull extends to Y = −10.842 mm,
+but the actual part starts at Y = 0. The four saved blends matched all
+1,504 control points and 252 knot entries, counting multiplicities.
+The largest difference between a blend's 3D edge bounds and the
+imported face bounds was 0.000464 mm. All 158 face checks passed.
 
 CTC-04 has 368 faces, including 66 cones, 22 spheres and 27 ring tori.
 FreeCAD independently read the converted STEP. All face types, trimmed

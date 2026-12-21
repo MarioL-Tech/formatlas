@@ -6,8 +6,10 @@
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeWedge.hxx>
 #include <BRepTools.hxx>
+#include <Geom_BSplineSurface.hxx>
 #include <IGESControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
+#include <TopoDS_Face.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Trsf.hxx>
@@ -45,11 +47,28 @@ int main(int argc, char** argv) {
     }
     if (argc == 3 && option != "--preview" && option != "--pair" &&
         option != "--hole" && option != "--wedge" &&
-        option != "--sphere" && option != "--cone") return 1;
+        option != "--sphere" && option != "--cone" && option != "--spline") return 1;
     auto shape = option == "--preview" ? cylinders(14000) : BRepPrimAPI_MakeBox(20.0, 10.0, 6.0).Shape();
     if (option == "--pair") shape = cylinders(2);
     if (option == "--sphere") shape = BRepPrimAPI_MakeSphere(2.0).Shape();
     if (option == "--cone") shape = BRepPrimAPI_MakeCone(3.0, 0.0, 4.0).Shape();
+    if (option == "--spline") {
+        // Same box, with the top plane expressed as a polynomial patch.
+        BRepPrimAPI_MakeBox box(20.0, 10.0, 6.0);
+        shape = box.Shape();
+        TColgp_Array2OfPnt poles(1, 4, 1, 4);
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j)
+                poles(i+1, j+1) = gp_Pnt(i*20.0/3, j*10.0/3, 6.0);
+        TColStd_Array1OfReal u(1, 2), v(1, 2);
+        u(1) = v(1) = 0;
+        u(2) = 20;
+        v(2) = 10;
+        TColStd_Array1OfInteger mult(1, 2);
+        mult.Init(4);
+        BRep_Builder().UpdateFace(box.TopFace(), new Geom_BSplineSurface(poles, u, v, mult, mult, 3, 3),
+                                  TopLoc_Location(), 1e-7);
+    }
     if (option == "--wedge") {
         // A 6 mm rise over 6√3 mm gives a 30° slope relative to the base.
         shape = BRepPrimAPI_MakeWedge(20.0, 6.0 * std::sqrt(3.0), 6.0,
