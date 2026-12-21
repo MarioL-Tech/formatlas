@@ -1,7 +1,10 @@
 # Experimental CATIA V5 display
 
 Open a supported `.CATPart` to orbit, section or print its saved 3D mesh.
-It can look faceted and may be out of date. It isn't a reconstructed
+On verified cylinders and cones, Formatlas adds display points along
+the stored surfaces and circular rims and uses smooth surface normals.
+It preserves sharp joins and doesn't round unknown trims. Some sections
+can still look faceted, and saved graphics may be out of date. This isn't a reconstructed
 solid. Formatlas doesn't run CATIA, follow links, rebuild features,
 interpret PMI or offer measurements on these triangles. For other parts
 or for original-geometry measurements, export a self-contained STEP file.
@@ -32,7 +35,9 @@ An independent reader checked all 59 native vertices and the two uses of
 all 89 edges. For all 40 faces the display vertices and box extrema
 matched the analytic surfaces and bounds to within one millionth of
 the corresponding face-box diagonal. This checks the vertices, **not**
-the curved surface between them. The 14 NIST FTC/CTC CATParts tested
+the curved surface between them. With display refinement, every checked
+circular segment on this example spans less than 2° instead of up to
+45°. The 14 NIST FTC/CTC CATParts tested
 were refused. This isn't general CATIA support.
 
 Format reference: the cadmpeg project's

@@ -144,6 +144,49 @@ class SavedDisplay(unittest.TestCase):
                 with self.subTest(p=p), self.assertRaises((ValueError, IndexError, KeyError, struct.error)):
                     reader.mesh(broken if array is rep else rep, broken if array is surf else surf)
 
+    def test_round_rims_share_positions_but_not_cap_normals(self):
+        # A dodecagonal display of a circular cylinder, with two flat caps.
+        core = bytes(7) + b"\x33" + pack(">6f", 0, 0, 0, 0, 0, 1) + bytes(40) + b"\1"
+        surface = reader.Revolution(core, 0)
+        low, high = (0, 0, 0), (0, 0, 2)
+        ring = [(math.cos(i*math.pi/6), math.sin(i*math.pi/6)) for i in range(12)]
+        triangles = []
+        circles = {}
+        for u, v in zip(ring, ring[1:] + ring[:1]):
+            a, b = (*u, 0), (*v, 0)
+            c, d = (*u, 2), (*v, 2)
+            triangles.extend([(a, b, d, 0), (a, d, c, 0), (b, a, low, 1), (c, d, high, 2)])
+            circles[tuple(sorted((a, b)))] = low, 1
+            circles[tuple(sorted((c, d)))] = high, 1
+
+        refined = reader.refine(triangles, [surface, None, None], circles)
+        edges = {}
+        for a, b, c, face in refined:
+            normal = reader.unit(reader.area_vector(a, b, c))
+            for x, y in ((a, b), (b, c), (c, a)):
+                self.assertNotIn((x, y), edges)
+                edges[x, y] = face
+                if face:
+                    self.assertEqual(normal[2], -1 if face == 1 else 1)
+                else:
+                    self.assertAlmostEqual(math.hypot(*x[:2]), 1)
+                    self.assertGreater(reader.dot(surface.normal(x), normal), 0.999)
+        rims = [math.dist(x, y) for (x, y), f in edges.items() if not f and edges[y, x]]
+        self.assertEqual(len(edges), 3 * len(refined))
+        self.assertTrue(all((y, x) in edges for x, y in edges))
+        self.assertEqual(len(rims), 2 * 192)
+        self.assertLess(max(rims), math.radians(2))
+
+    def test_cone_apex_and_unsafe_splits(self):
+        core = bytes(7) + b"\x34" + pack(">6f", 0, 0, 0, 0, 0, math.pi/4) + bytes(40) + b"\xff"
+        cone = reader.Revolution(core, 0)
+        origin, p, q = (0, 0, 0), (1, 0, 1), (0.8, 0.6, 1)
+        self.assertIsNone(cone.normal(origin))
+        self.assertIsNone(cone.midpoint(origin, p))
+        self.assertAlmostEqual(math.hypot(*cone.midpoint(p, q)[:2]), 1, places=6)
+        self.assertLess(cone.normal(p)[0], 0)
+        self.assertFalse(reader.safe_split(origin, (2, 0, 0), (1, 1, 0), (1, 2, 0), None))
+
     def test_strips_and_fans(self):
         packet = b"\x01\x46\x01\x01\xff" + pack("<I", 8) + bytes([4, 4]) + pack(">8H", *range(8))
         end, triangles, _ = reader.packet(packet, 0, False)

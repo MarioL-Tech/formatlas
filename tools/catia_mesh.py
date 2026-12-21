@@ -270,7 +270,7 @@ def check_face(surf, pos, cells, frame, points):
     return bounds + 41
 
 
-def edge_support(surf, pos, line, boundaries):
+def edge_support(surf, pos, line, boundaries, circles):
     """Each native edge lists the two faces sharing its display segments."""
     require(surf[pos] == 0x60 and le(surf, pos + 1) != 0)
     kind = struct.unpack_from("<H", surf, pos+5)[0]
@@ -283,6 +283,8 @@ def edge_support(surf, pos, line, boundaries):
             tolerance = max(1e-6, circle[3]*1e-6)
             require(math.isfinite(circle[3]) and circle[3] > 0 and all(
                 abs(math.dist(p, circle[:3]) - circle[3]) <= tolerance for p in line))
+            for a, b in zip(line, line[1:]):
+                circles[tuple(sorted((a, b)))] = circle[:3], circle[3]
             pos += 16
     left, right = surf[pos], surf[pos+1]
     require(left != right)
@@ -294,6 +296,7 @@ def edge_support(surf, pos, line, boundaries):
 def check_edges(rep, pos, points, boundaries, surf, support):
     """Match both directed uses of every polyline and its original endpoints."""
     endpoints = set()
+    circles = {}
     tags = set()
     for kind in (1, 2):
         require(rep.startswith(bytes([1, kind]), pos))
@@ -311,7 +314,7 @@ def check_edges(rep, pos, points, boundaries, surf, support):
             tag = le(surf, support+1)
             require(tag not in tags)
             tags.add(tag)
-            support = edge_support(surf, support, line, boundaries)
+            support = edge_support(surf, support, line, boundaries, circles)
         require(rep.startswith(DELIMITER, pos))
         pos += len(DELIMITER)
     require(not boundaries and rep.startswith(b"\x01\x06", pos)
@@ -327,6 +330,7 @@ def check_edges(rep, pos, points, boundaries, surf, support):
         endpoints.remove(struct.unpack_from("<3f", rep, pos+3))
         pos += 15
     require(rep[pos:] == DELIMITER + b"\0" and support == len(surf))
+    return circles
 
 
 def subtract(a, b):
@@ -341,19 +345,156 @@ def cross_product(u, v):
     return tuple(u[i-2]*v[i-1] - u[i-1]*v[i-2] for i in range(3))
 
 
+def unit(v):
+    size = math.hypot(*v)
+    return tuple(x/size for x in v) if size else None
+
+
+class Revolution:
+    """A verified cylinder or cone in the saved coordinate frame."""
+
+    def __init__(self, surf, pos):
+        self.origin = struct.unpack_from(">3f", surf, pos+8)
+        x, y, value = struct.unpack_from(">3f", surf, pos+20)
+        self.axis = unit((x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value)))
+        self.radius = abs(value) if surf[pos+7] == 0x33 else None
+        self.angle = 0 if self.radius else abs(value)
+        self.sign = 1 if surf[pos+72] == 1 else -1
+
+    def radial(self, p):
+        return unit(cross_product(self.axis, cross_product(subtract(p, self.origin), self.axis)))
+
+    def normal(self, p):
+        radial = self.radial(p)
+        if not radial:  # cone apex: no unique normal
+            return None
+        return tuple(self.sign * (r*math.cos(self.angle) - z*math.sin(self.angle))
+                     for r, z in zip(radial, self.axis))
+
+    def midpoint(self, a, b):
+        u, v = self.radial(a), self.radial(b)
+        if not u or not v or not 0.5 <= dot(u, v) < math.cos(math.radians(2)):
+            return None
+        mid = tuple((x+y)/2 for x, y in zip(a, b))
+        height = dot(subtract(mid, self.origin), self.axis)
+        radius = self.radius or height*math.tan(self.angle)
+        direction = self.radial(mid)
+        if not direction or radius <= 0:
+            return None
+        return tuple(o + z*height + r*radius
+                     for o, z, r in zip(self.origin, self.axis, direction))
+
+
+def area_vector(a, b, c):
+    return cross_product(subtract(b, a), subtract(c, a))
+
+
+def safe_split(a, b, c, p, surface):
+    # A growing rim can overtake a thin triangle or cross a hole.
+    reference = unit(area_vector(a, b, c))
+    for x, y in ((a, p), (p, b)):
+        n = unit(area_vector(x, y, c))
+        if not n or dot(reference, n) <= 0:
+            return False
+        if surface:
+            if any(dot(surface.normal(q) or n, n) < 0.25 for q in (x, y, c)):
+                return False
+        elif dot(reference, n) < 0.99999:
+            return False
+    return True
+
+
+def refine(triangles, surfaces, circles):
+    """Split both sides together. Never change a straight or unknown trim."""
+    if not any(surfaces):
+        return triangles
+    pairs = {}
+
+    def add(a, b, c, face):
+        pairs[a, b] = c, face
+        pairs[b, c] = a, face
+        pairs[c, a] = b, face
+
+    for a, b, c, face in triangles:
+        add(a, b, c, face)
+    for level in range(7):
+        # Shorten interior diagonals on planar caps so thin annular
+        # shoulders can follow both rims without folding across a trim.
+        flipped = False
+        for a, b in list(pairs):
+            if a > b or (a, b) not in pairs:
+                continue
+            c, left = pairs[a, b]
+            d, right = pairs[b, a]
+            if left != right or surfaces[left] or (c, d) in pairs:
+                continue
+            if math.dist(c, d) >= math.dist(a, b)*0.99999:
+                continue
+            n = area_vector(a, b, c)
+            if dot(n, area_vector(c, d, b)) <= 0 or dot(n, area_vector(d, c, a)) <= 0:
+                continue
+            del pairs[a, b], pairs[b, a]
+            add(c, d, b, left)
+            add(d, c, a, left)
+            flipped = True
+        before = len(pairs)
+        for a, b in list(pairs):
+            if a > b or len(pairs) + 6 > 300_000:
+                continue
+            c, left = pairs[a, b]
+            d, right = pairs[b, a]
+            surface = surfaces[left] or surfaces[right]
+            if not surface:
+                continue
+            circle = circles.get((a, b))
+            if not circle and (left != right or level >= 4):
+                continue
+            p = surface.midpoint(a, b)
+            if p is None:
+                continue
+            if circle:
+                center, radius = circle
+                tolerance = max(1e-6, radius*1e-6)
+                if abs(math.dist(p, center) - radius) > tolerance:
+                    continue
+                if abs(dot(subtract(p, center), surface.axis)) > tolerance:
+                    continue
+                if surfaces[left] and surfaces[right]:
+                    other = surfaces[right].midpoint(a, b)
+                    if not other or math.dist(other, p) > tolerance:
+                        continue
+            if (not safe_split(a, b, c, p, surfaces[left])
+                    or not safe_split(b, a, d, p, surfaces[right])
+                    or any((p, q) in pairs for q in (a, b, c, d))):
+                continue
+            del pairs[a, b], pairs[b, a]
+            add(a, p, c, left)
+            add(p, b, c, left)
+            add(b, p, d, right)
+            add(p, a, d, right)
+            if circle:
+                circles[tuple(sorted((a, p)))] = circles[tuple(sorted((p, b)))] = circle
+        if before == len(pairs) and not flipped:
+            break
+    return [(a, b, c, face) for (a, b), (c, face) in pairs.items() if a < b and a < c]
+
+
 def mesh(rep, surf):
     points, start = positions(rep)
     faces, pos = trim_faces(rep, start)
     used = set()
     edges = {}
     triangles = []
+    surfaces = []
     boundaries = {}
     support = 14
     previous = 0
     for face, (cells, frame) in enumerate(faces):
         require(le(surf, support) > previous)
         previous = le(surf, support)
-        support = check_face(surf, support, cells, frame, points)
+        next_face = check_face(surf, support, cells, frame, points)
+        surfaces.append(None if surf[support+7] == 0x32 else Revolution(surf, support))
+        support = next_face
         local = set()
         for ids in cells:
             a, b, c = (points[i] for i in ids)
@@ -365,10 +506,10 @@ def mesh(rep, surf):
                 require(edge not in edges)
                 edges[edge] = len(triangles)
                 local.add(edge)
-            triangles.append((a, b, c, cross))
+            triangles.append((a, b, c, face))
         boundaries.update({(x, y): face for x, y in local if (y, x) not in local})
     require(len(used) == len(points))
-    check_edges(rep, pos, points, boundaries, surf, support)
+    circles = check_edges(rep, pos, points, boundaries, surf, support)
     # No missing, detached or multiply-covered surfaces.
     reached = set()
     pending = [0]
@@ -381,15 +522,19 @@ def mesh(rep, surf):
     require(len(reached) == len(triangles))
 
     center = tuple((min(axis) + max(axis)) / 2 for axis in zip(*points))
-    require(math.fsum(dot(subtract(a, center), cross) for a, _, _, cross in triangles) > 0)
+    require(math.fsum(dot(subtract(a, center), area_vector(a, b, c))
+                      for a, b, c, _ in triangles) > 0)
+    triangles = refine(triangles, surfaces, circles)
     scale = math.hypot(*(max(axis) - min(axis) for axis in zip(*points))) / 2
     require(1e-6 <= scale <= 1e6)
     count = 3 * len(triangles)
     output = bytearray(f"formatlas-mesh-v4\n{len(triangles)} {count} detail mm {scale}\n".encode())
-    for a, b, c, cross in triangles:
-        length = math.hypot(*cross)
-        normal = tuple(x/length for x in cross)
+    for a, b, c, face in triangles:
+        flat = unit(area_vector(a, b, c))
+        surface = surfaces[face]
         for p in (a, b, c):
+            normal = (surface.normal(p) if surface else None) or flat
+            require(dot(normal, flat) > 0)
             output.extend(struct.pack("<6f", *(x/scale for x in subtract(p, center)), *normal))
     output.extend(struct.pack(f"<{count}I", *range(count)))
     return output
