@@ -24,6 +24,8 @@ const CACHE_PREFIX: &str = "step-v5-";
 
 pub struct Geometry {
     pub vertices: Vec<[f32; 6]>,
+    /// Normalized display limits for the cutaway slider, never for dimensions.
+    pub display_bounds: [glam::Vec3; 2],
     pub indices: Vec<u32>,
     pub coarse: bool,
     pub units_per_normalized: f64,
@@ -349,8 +351,15 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
             std::array::from_fn(|i| f32::from_le_bytes(bytes[i * 4..][..4].try_into().unwrap()))
         })
         .collect::<Vec<_>>();
-    if vertices.iter().flatten().any(|value| !value.is_finite()) {
-        return Err("Invalid STEP mesh vertex.".into());
+    let mut low = glam::Vec3::splat(f32::INFINITY);
+    let mut high = glam::Vec3::splat(f32::NEG_INFINITY);
+    for vertex in &vertices {
+        if !vertex.iter().all(|v| v.is_finite()) {
+            return Err("Invalid STEP mesh vertex.".into());
+        }
+        let point = glam::Vec3::from_slice(vertex);
+        low = low.min(point);
+        high = high.max(point);
     }
     let indices = index_data
         .chunks_exact(INDEX_BYTES)
@@ -364,6 +373,7 @@ fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
     }
     Ok(Geometry {
         vertices,
+        display_bounds: [low, high],
         indices,
         coarse,
         units_per_normalized,

@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod components;
+mod section;
 
 pub struct Model {
     mesh: Arc<CadMesh>,
@@ -25,6 +26,7 @@ pub struct Model {
     viewport_size: Vec2,
     dimensions: Box<Dimensions>,
     components: components::Panel,
+    section: section::Section,
 }
 
 const ISO: Vec3 = Vec3::new(1.0, -1.0, 1.0);
@@ -57,6 +59,7 @@ fn camera(eye: Vec3) -> Quat {
 impl Model {
     pub fn new(mesh: CadMesh, description: &'static str) -> Self {
         Self {
+            section: section::Section::new(&mesh),
             mesh: Arc::new(mesh),
             description,
             rotation: camera(ISO),
@@ -128,7 +131,10 @@ impl Model {
             };
             ui.toggle_value(&mut self.components.open, label);
         }
-        self.dimensions.toolbar(ui, &self.mesh);
+        self.section.toolbar(ui);
+        if !self.section.enabled {
+            self.dimensions.toolbar(ui, &self.mesh);
+        }
     }
 
     fn view_menu(&mut self, ui: &mut egui::Ui, time: f64) {
@@ -163,6 +169,7 @@ impl Model {
                 self.rotation,
                 self.offset,
                 self.zoom,
+                self.section.plane(),
             ),
             self.components.visible.as_deref(),
         )
@@ -184,7 +191,8 @@ impl Model {
             }
             CadMesh::Triangles(_) => None,
         };
-        let sense = if self.dimensions.picking() {
+        let measuring = !self.section.enabled && self.dimensions.picking();
+        let sense = if measuring {
             Sense::click_and_drag()
         } else {
             Sense::drag()
@@ -217,7 +225,13 @@ impl Model {
             self.zoom = (self.zoom * (controls.zoom_delta(scroll) * 0.004).exp()).clamp(0.1, 25.0);
         }
 
-        let view = CadView::new(rect, self.rotation, self.offset, self.zoom);
+        let view = CadView::new(
+            rect,
+            self.rotation,
+            self.offset,
+            self.zoom,
+            self.section.plane(),
+        );
         let overlays_visible = rect.contains_rect(overlay);
         CadRenderer::draw(
             renderer,
@@ -228,7 +242,7 @@ impl Model {
             self.components.visible.clone(),
         );
         let can_pick = |point| {
-            self.dimensions.picking()
+            measuring
                 && rect.is_positive()
                 && !pointer.dragged()
                 && (!overlays_visible || !overlay.contains(point))
@@ -244,7 +258,9 @@ impl Model {
         if let Some(cursor) = click {
             self.dimensions.pick(ui, &self.mesh, view, cursor);
         }
-        self.dimensions.paint(ui, &painter, view);
+        if !self.section.enabled {
+            self.dimensions.paint(ui, &painter, view);
+        }
         if overlays_visible {
             let mut view_ui = ui.new_child(
                 egui::UiBuilder::new()

@@ -8,7 +8,7 @@ use eframe::{
     egui_glow::{CallbackFn, ShaderVersion},
     glow::{self, HasContext as _},
 };
-use glam::{Mat3, Quat, Vec3};
+use glam::{Mat3, Quat, Vec3, Vec4};
 
 use crate::{mesh_files::TriangleMesh, step};
 
@@ -23,15 +23,17 @@ pub struct CadView {
     rotation: Mat3,
     pan: Vec2,
     points_per_unit: f32,
+    plane: Vec4,
 }
 
 impl CadView {
-    pub fn new(rect: Rect, rotation: Quat, pan: Vec2, zoom: f32) -> Self {
+    pub fn new(rect: Rect, rotation: Quat, pan: Vec2, zoom: f32, plane: Vec4) -> Self {
         Self {
             rect,
             rotation: Mat3::from_quat(rotation),
             pan,
             points_per_unit: rect.width().min(rect.height()) * 0.44 * zoom,
+            plane,
         }
     }
 
@@ -73,23 +75,31 @@ in vec3 normal;
 uniform mat3 rotation;
 uniform vec2 scale;
 uniform vec2 offset;
+uniform vec4 section_plane;
+out float cut_distance;
 out vec3 surface_normal;
 void main() {
     vec3 point = rotation * position;
     gl_Position = vec4(point.xy * scale + offset, -point.z * 0.5, 1.0);
     surface_normal = rotation * normal;
+    cut_distance = dot(section_plane, vec4(position, 1.0));
 }";
 const FRAGMENT_SHADER: &str = "
 in vec3 surface_normal;
+in float cut_distance;
 uniform bool highlighted;
 out vec4 color;
 void main() {
+    float width = fwidth(cut_distance);
+    if (cut_distance > 0.0) discard;
     vec3 light = normalize(vec3(0.25, 0.4, 0.88));
     float length_sq = dot(surface_normal, surface_normal);
     vec3 normal = surface_normal * inversesqrt(max(length_sq, 1e-12));
     float shade = 0.36 + 0.64 * abs(dot(normal, light));
     vec3 tint = highlighted ? vec3(1.0, 0.63, 0.14) : vec3(0.49, 0.74, 0.90);
     color = vec4(tint * shade, 1.0);
+    if (width > 0.0 && -cut_distance < 1.25 * width)
+        color = vec4(0.12, 0.90, 0.78, 1.0);
 }";
 
 pub struct CadRenderer {
@@ -101,6 +111,7 @@ pub struct CadRenderer {
     scale: Option<glow::UniformLocation>,
     offset: Option<glow::UniformLocation>,
     highlighted: Option<glow::UniformLocation>,
+    section_plane: Option<glow::UniformLocation>,
     uploaded: Weak<CadMesh>,
 }
 
@@ -143,6 +154,7 @@ impl CadRenderer {
                 scale: gl.get_uniform_location(program, "scale"),
                 offset: gl.get_uniform_location(program, "offset"),
                 highlighted: gl.get_uniform_location(program, "highlighted"),
+                section_plane: gl.get_uniform_location(program, "section_plane"),
                 uploaded: Weak::new(),
             })
         }
@@ -328,6 +340,7 @@ impl CadRenderer {
             gl.uniform_matrix_3_f32_slice(self.rotation.as_ref(), false, &rotation);
             gl.uniform_2_f32(self.scale.as_ref(), sx, sy);
             gl.uniform_2_f32(self.offset.as_ref(), ox, oy);
+            gl.uniform_4_f32_slice(self.section_plane.as_ref(), &view.plane.to_array());
             match &**mesh {
                 CadMesh::Step(geometry) => {
                     for (range, highlighted) in
