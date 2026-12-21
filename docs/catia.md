@@ -16,7 +16,9 @@ or for original-geometry measurements, export a self-contained STEP file.
 - A nested V5_CFV2 part with one visible 3D representation and three
   auxiliary references, a compact Split scene, or a ring-shaped part
   with a separate coordinate system. A second four-allocation layout
-  contains a solid followed by three placed coordinate systems. The reader checks the
+  contains a solid followed by three placed coordinate systems. Selected
+  drilled parts have a chamfer result and a single translated triad.
+  The reader checks the
   scene hierarchy, visible allocation list, ancestor identities, visibility
   overrides and main body selection. No CATProduct or CATDrawing support.
 - Compressed display positions, one short face count, one- or two-byte handles
@@ -50,6 +52,15 @@ or for original-geometry measurements, export a self-contained STEP file.
   Only here, allow an extended first edge count (255–1,024) and up to
   one binary32 spacing of the center coordinate, capped at 0.000031 mm,
   when checking rounded face bounds, planes, cylinders and circular edges.
+- For the drilled layout, verify the part's own CGM allocation sequence,
+  visible solid and triad intervals, twelve-coordinate axis definition,
+  final chamfer and in-work point. Do not select the drawing's separate
+  geometry. Apply the same bounded rounding allowance to circular edges
+  only. For the standard axis encoding, restore an in-plane direction
+  when the squared residual is at most four binary32 epsilons. Keep the
+  saved triangles. A bore tip has no unique normal: check both half-cone
+  fans against their shared apex, circular rim and cylindrical wall, then
+  use the triangle normal at the tip and surface normals elsewhere.
 - Limits: 16 MiB file, 512 KiB per directory, 1,024 stream descriptors
   with up to eight extents each,
   2 MiB main display stream, 16,384 part entities, 254 faces, 65,535
@@ -72,7 +83,7 @@ An independent reader matched both uses of all 53 edges and all 34
 native vertices. Three planes and a cylinder had analytic parameters;
 the remaining 17 faces did not.
 
-Three of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
+Four of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
 reader matched all 7,580 triangles, 24 edges and 16 vertices. Four
 half-torus faces, four cylindrical faces and two planes form a single
 closed surface. Its display volume is about 0.14% below the analytic
@@ -94,8 +105,15 @@ All 1,647 visualization groups were checked, including the saved solid
 output and the three separate datum groups. This checks the saved
 display, not which annotation capture CATIA would activate.
 
+For CTC-01 CT5290, all 117 face bounds and sampled vertex positions
+agree with the original planes, cylinders and cones within one millionth
+of each face-box diagonal. The saved mesh retains all 6,932 triangles,
+including the two drill tips. Independently checked 318 physical edges,
+206 tagged vertices and one connected shell. The verification concerns
+the saved display only, not current solid geometry.
+
 Format reference: the cadmpeg project's
 [CATIA specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/catia.md),
-§§3, 5 and 7 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+§§3, 5–7 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 Formatlas implements a restricted display reader rather than converting
 the part to STEP.

@@ -175,6 +175,70 @@ class SavedDisplay(unittest.TestCase):
         self.assertEqual(reader.coordinate_roundoff((400., 0., 0.), 3), 2**-15)
         self.assertEqual(reader.coordinate_roundoff((1.e6, 0., 0.), 3), 2**-15)
 
+    def test_drilled_axis_roundoff_is_not_a_real_tilt(self):
+        x, = struct.unpack("<f", pack("<f", math.sqrt(.75)))
+        self.assertGreater(reader.carrier_axis(x, -.5, 5, reader.RING)[2], .0001)
+        axis = reader.carrier_axis(x, -.5, 5, reader.DRILLED)
+        self.assertEqual(axis[2], 0.)
+        self.assertAlmostEqual(math.hypot(*axis), 1.)
+        tilted = reader.carrier_axis(.999, 0., -5., reader.DRILLED)
+        self.assertAlmostEqual(tilted[2], -math.sqrt(1-.999**2))
+        with self.assertRaises(ValueError):
+            reader.carrier_axis(1., .01, 1., reader.DRILLED)
+
+    def test_visible_allocations_are_addresses_not_byte_offsets(self):
+        header = bytearray(109)
+        header[0] = 1
+        header[5:55] = (pack("<I", 21) + b"2018Fall@3DExperience")*2
+        header[78:82] = pack("<I", 4)
+        header[86:98] = b"\x82\x38\x01\0\0\x38\x04\x01\0\0\x17\x01"
+        box = pack("<6f", -1, 1, -2, 2, -3, 3) + b"\xf4\xea"
+        solid = b"\xb2\x13\x5b\x1e\x05\x81\x03\x05\x01" + box
+        datum = b"\xb4\x13\x5b\x1f\x08\0\x01\x81\x06\x44\x05\x01" + box
+
+        def child(kind):
+            return bytes((0xb2, 3, kind, 1, 5, 1))
+
+        records = solid + child(0x65) + child(0x60) + child(0x61) + datum + child(0x5d)*3
+        header[105:] = pack("<I", len(records))
+        header[1:5] = pack("<I", len(header)+len(records)-5)
+        data = header + records
+        self.assertEqual(reader.allocation_boxes(data, (1, 260)), [((-1, 1), (-2, 2), (-3, 3))]*2)
+        for at in (87, 92, 105, 110, 111, 113, 109+len(solid)+2, len(data)-16):
+            broken = data.copy()
+            broken[at] ^= 1
+            with self.subTest(at=at), self.assertRaises(ValueError):
+                reader.allocation_boxes(broken, (1, 260))
+
+    def test_drill_tip_requires_both_fans_and_matching_wall(self):
+        def support(cone):
+            data = bytes(7) + bytes([0x34 if cone else 0x33])
+            value = math.pi/4 if cone else -1.
+            return reader.Revolution(data + pack(">6f", 0, 0, 0, 0, 0, value) + bytes(40) + b"\xff", 0)
+
+        cone, wall = support(True), support(False)
+        points = [(0., 0., 0.)]*2 + [(1., 0., 1.), (0., -1., 1.), (-1., 0., 1.), (0., 1., 1.)]
+        normals = [cone.normal(p) for p in points]
+        normals[:2] = [normals[4], normals[2]]
+        fans = [[(0, 2, 3), (0, 3, 4)], [(1, 4, 5), (1, 5, 2)]]
+        edges, circles = {}, {}
+        for fan in fans:
+            for _, a, b in fan:
+                edges[points[b], points[a]] = 0
+                circles[tuple(sorted((points[a], points[b])))] = ((0., 0., 1.), 1.)
+
+        def verify(parts, stored=normals, rims=circles):
+            reader.check_drills(parts, [(fan, None) for fan in fans], points, stored,
+                                edges, [(None, None, None, 2)], rims)
+
+        verify([cone, cone, wall])
+        with self.assertRaises(ValueError):
+            verify([cone, None, wall])
+        with self.assertRaises(ValueError):
+            verify([cone, cone, wall], [normals[1]]+normals[1:])
+        with self.assertRaises(ValueError):
+            verify([cone, cone, wall], rims={key: (center, 2.) for key, (center, _) in circles.items()})
+
     def test_offset_circle_needs_placed_datum_layout(self):
         # A radius of 1.1 at x=400 rounds the rim by about 0.000006 mm.
         x, = struct.unpack("<f", pack("<f", 401.1))

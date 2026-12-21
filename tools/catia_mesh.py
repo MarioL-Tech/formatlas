@@ -1,6 +1,6 @@
 """Checked CATPart display packets, not a reconstruction of CATIA solids.
 
-Layout reference: cadmpeg's CATIA specification §§3, 5 (CC BY 4.0).
+Layout reference: cadmpeg's CATIA specification §§3, 5, 6 (CC BY 4.0).
 See docs/catia.md. Only single-3DRep layouts with one- or two-byte handles.
 """
 import math
@@ -32,6 +32,7 @@ MAGIC = b"V5_CFV2\0"
 DELIMITER = b"\x10\x24\x04\xff\xff\0\0\0"
 FRAME = b"\x04\xfd\xff\0\0\0\x01"
 FBB = re.compile(rb"[\x30\xb0]\x04\x04\xff")
+NO_DATUM, RING, DRILLED, PLACED = range(4)
 
 
 def streams(data):
@@ -83,30 +84,104 @@ def streams(data):
     return [(name, b"".join(data[a:b] for a, b in extents)) for name, extents in entries]
 
 
+def declarations(data, kind):
+    return (m.start() for m in re.finditer(kind + b"\0", data)
+            if m.start() >= 40 and data[m.start()-32:m.start()-28] == b"\x01\0\x03\0"
+            and data[m.start()-24:m.start()-16] == b"\x01\0\x6c\0\x02\0\0\0"
+            and data[m.start()-8:m.start()-4] == b"\x02\0\x81\x20")
+
+
 def declared(outer, kind):
     """Resolve declaration -> metadata stream -> content, not a filename."""
     data = one(s for name, s in outer if name == "Data")
-    pos = one(m.start() for m in re.finditer(kind + b"\0", data)
-              if m.start() >= 40 and data[m.start()-32:m.start()-28] == b"\x01\0\x03\0"
-              and data[m.start()-24:m.start()-16] == b"\x01\0\x6c\0\x02\0\0\0"
-              and data[m.start()-8:m.start()-4] == b"\x02\0\x81\x20")
+    return content(outer, data, one(declarations(data, kind)))
+
+
+def content(outer, data, pos, *, storage_only=False):
     classes = re.match(rb"[!-~]+\0[!-~]+\0+\x03\0\xf7\0\x03\0\0\0", data[pos:pos+256])
     require(classes)
     key = "%x_%x_%08x_%x" % struct.unpack_from(">4I", data, pos + classes.end())
     meta = one(s for name, s in outer if name == key)
-    require(be(meta, 0) == len(meta) and be(meta, 8) == 3)
+    names = ["\x03CATStorageProperty"] if storage_only else ["\x03CATPropertySets", "\x03CATStorageProperty"]
+    require(be(meta, 0) == len(meta) and be(meta, 8) == len(names)+1)
     values = []
     p = 12
-    for _ in range(3):
+    for _ in range(len(names)+1):
         length, _, tag, n = struct.unpack_from(">IIHI", meta, p)
         require(tag == 2 and length == n + 14 and 2 <= n <= 256 and p + length <= len(meta))
         value = meta[p+14:p+length].decode("utf-16be")
         require(value.endswith("\0"))
         values.append(value[:-1])
         p += length
-    require(p == len(meta) and values[:2] == ["\x03CATPropertySets", "\x03CATStorageProperty"]
-            and values[2].startswith("Cont_"))
-    return one(s for name, s in outer if name == values[2])
+    require(p == len(meta) and values[:-1] == names and values[-1].startswith("Cont_"))
+    if storage_only:
+        require(values[-1] == "Cont_" + key)
+    return one(s for name, s in outer if name == values[-1])
+
+
+def part_geometry(outer, display):
+    """Keep the part's CGM stream separate from the drawing's restarted group."""
+    data = one(s for name, s in outer if name == "Data")
+    part, seen, graphics, drawing = (one(declarations(data, key)) for key in
+                                     (b"CATPrtCont", b"CATSeeBodyCont", b"CATCGRCont", b"CATDrwCont"))
+    geometry, other = declarations(data, b"CGMGeom")
+    restart = one(declarations(data, b"V4AnndCont"))
+    require(part < geometry < seen < graphics < drawing < restart < other and le(data, restart-28) == 1
+            and all(data.startswith(b"CGMGeom\0CATContainer\0", i) for i in (geometry, other))
+            and [le(data, i-28) for i in (part, geometry, seen, graphics, drawing, other)]
+            == [2, 3, 5, 8, 11, 3])
+    require(content(outer, data, graphics, storage_only=True) == display)
+    return content(outer, data, geometry, storage_only=True)
+
+
+def allocation_boxes(data, slots):
+    """Cross-check both visible allocations against the framed CGM run (§§3.1, 6)."""
+    release = struct.pack("<I", 21) + b"2018Fall@3DExperience"
+    require(data[0] == 1 and le(data, 1) == len(data)-5 and data.startswith(release*2, 5)
+            and data[78:82] == struct.pack("<I", 4) and data[86] == 0x82
+            and data[95:98] == b"\0\x17\x01")
+    for at, slot in zip((87, 91), slots, strict=True):
+        require(data[at] == 0x38 and int.from_bytes(data[at+1:at+4], "little") == slot)
+    # This dialect has a five-byte opening, two counted release strings,
+    # fixed metadata and two three-byte allocation references. The run
+    # length immediately precedes the first frame; never scan for 5B.
+    pos = 109
+    end = pos + le(data, pos-4)
+    require(end <= len(data) and end-pos <= 2*1024*1024)
+    address = 0
+    boxes = []
+    following = []
+    while pos < end:
+        tag, flag, kind = data[pos:pos+3]
+        require(tag in (0xa5, 0xb2, 0xb3, 0xb4) and flag in (3, 0x13, 0x83))
+        size = le(data, pos+3) if tag == 0xa5 else data[pos+3]
+        pos += 7 if tag == 0xa5 else 4
+        width = 1 if tag == 0xa5 else tag-0xb1
+        lead = data[pos]
+        if width == 1:
+            require(lead % 4 == 1)
+            step = lead >> 2
+        else:
+            require(lead == 4*(width-1))
+            step = int.from_bytes(data[pos+1:pos+width], "little")
+        address += step
+        pos += width
+        require(step and size and pos+size <= end)
+        if following:
+            require(flag == 3 and kind == following.pop())
+        if address in slots:
+            require(not following and flag == 0x13 and kind == 0x5b and address == slots[len(boxes)])
+            # Solid owns 65 -> 60 -> 61; the datum has separate vertex records.
+            following = [0x61, 0x60, 0x65] if not boxes else [0x5d]*3
+            prefix = b"\x81\x03\x05\x01" if not boxes else b"\x81\x06\x44\x05\x01"
+            require(size == len(prefix)+26 and data.startswith(prefix, pos)
+                    and data[pos+size-2:pos+size] == b"\xf4\xea")
+            bounds = struct.unpack_from("<6f", data, pos+len(prefix))
+            require(all(math.isfinite(x) for x in bounds))
+            boxes.append(tuple(zip(bounds[::2], bounds[1::2])))
+        pos += size
+    require(len(boxes) == 2 and not following)
+    return boxes
 
 
 def axis_system(data, slot, *, placed=False):
@@ -156,7 +231,8 @@ def axis_system(data, slot, *, placed=False):
 def representation(data):
     outer = streams(data)
     require(data.count(MAGIC) == 2)
-    inner = streams(one(s for name, s in outer if name.startswith("Cont_") and s.startswith(MAGIC)))
+    display = one(s for name, s in outer if name.startswith("Cont_") and s.startswith(MAGIC))
+    inner = streams(display)
     main = one(s for name, s in inner if name == "MainDataStream" and len(s) > 64)
     surf = one(s for name, s in inner if name == "SurfacicReps")
     require(len(main) <= 2 * 1024 * 1024 and surf[0] == 255 and le(surf, 1) == len(surf)
@@ -180,7 +256,11 @@ def representation(data):
     mixed = False
     # In the four-child variant the solid precedes three rotated datum
     # systems. The older five-child scene instead ends in a hidden group.
-    placed = count == 4 and le(main, 47) == 4
+    layout = NO_DATUM
+    if count == 2:
+        layout = DRILLED if le(main, 47) == 2 else RING
+    elif count == 4 and le(main, 47) == 4:
+        layout = PLACED
     if count == 1:
         # A root with a fixed appearance extension, one body, an empty
         # sibling group and the current Split. Do not infer extra shapes.
@@ -194,11 +274,11 @@ def representation(data):
                 and appearance[-1] == 255 and le(main, 196) == 1)
         pos, body = group(200, b"\0\x62\0\x30\x04", 2)
         pos, sibling = group(pos, b"\0\x62\0\0\x04", 0, FRAME[:-1] + b"\0")
-    elif count == 2:
+    elif layout == RING:
         pos, root = group(6, b"\0\0\x05", 3)
         pos, body = group(pos, b"\0\x62\0\x30\x04", 1)
-    elif placed:
-        pos, root = group(6, b"\0\0\x05", 4)
+    elif layout in (PLACED, DRILLED):
+        pos, root = group(6, b"\0\0\x05", count)
         pos, body = group(pos, b"\0\x62\0\0\x04", 1)
     else:
         pos, root = group(6, b"\0\0\x05", 5)
@@ -213,11 +293,11 @@ def representation(data):
     end = pos + 3 + le(main, pos + 3)
     h = pos + 10
     require(main.startswith(b"\0\x30\x04" + FRAME, pos + 7)
-            and le(main, h + 28) == slots[0 if count == 2 or placed else -1] and h + 32 < end)
+            and le(main, h + 28) == slots[0 if layout else -1] and h + 32 < end)
     rep = main[h+32:end]
     if count == 1:
         require(main[end:] == unit and rep[5] < 255)
-    elif count == 2:
+    elif layout == RING:
         # Either an empty tool or one empty child, then the datum triad.
         empty = FRAME[:-1] + b"\0"
         mixed = main.startswith(b"\0\x62\0\x20\x04", end)
@@ -233,14 +313,27 @@ def representation(data):
                 and 0 not in (parent, axes) and len({root, body, feature, parent, axes}) == 5)
         axis_system(main[pos:-4], slots[1])
         datums = parent, axes
-    elif placed:
+    elif layout in (PLACED, DRILLED):
         require(rep[5] == 255 and main[h:h+28] == main[pos-42:pos-14])
         pos = end
         ids = []
+        if layout == DRILLED:
+            # The stored intervals include a 0.1 mm margin on each side.
+            solid_box, axis_box = allocation_boxes(part_geometry(outer, display), slots)
+            points, _ = positions(rep, True)
+            for samples, (low, high) in zip(zip(*points), solid_box):
+                require(abs(min(samples)-low-.1) < 5e-5 and abs(high-max(samples)-.1) < 5e-5)
         for slot in slots[1:]:
             pos, ident = group(pos, b"\0\x62\0\0\x04", 1)
             require(main[pos-42:pos-14] == main[pos+10:pos+38])
-            axis_system(main[pos:pos+376], slot, placed=True)
+            axis_system(main[pos:pos+376], slot, placed=layout == PLACED)
+            if layout == DRILLED:
+                # The million-unit positive extents describe a translated
+                # identity triad, not the rotated systems of the other layout.
+                require(main[pos+26:pos+38] == main[pos+56:pos+68])
+                origin = struct.unpack_from("<3f", main, pos+26)
+                require(all(abs(x-low-.1) < 5e-5 and abs(high-x-1e6-.1) < .032
+                            for x, (low, high) in zip(origin, axis_box)))
             ids.append(ident)
             pos += 376
         require(main[pos:] == struct.pack("<f", 1.))
@@ -253,8 +346,7 @@ def representation(data):
                 and main[end+37:] == b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
     check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature],
                      sibling=sibling, datums=datums, mixed=mixed)
-    axis_count = 3 if placed else int(count == 2)
-    return rep, surf, axis_count, mixed
+    return rep, surf, layout, mixed
 
 
 def positions(rep, mixed=False):
@@ -395,25 +487,37 @@ def trim_faces(rep, start, width):
     return one(candidates), rows[-1] + 8
 
 
-def coordinate_roundoff(center, axes=1):
+def coordinate_roundoff(center, layout=RING):
     # One binary32 spacing covers independent rounding of a point and
     # its center. Never use a large world offset to excuse a poor fit.
     magnitude = max(map(abs, center))
-    limit = 2**-15 if axes == 3 else 2e-6
+    limit = 2**-15 if layout in (PLACED, DRILLED) else 2e-6
     return min(limit, math.ldexp(1., math.frexp(magnitude)[1] - 24)) if magnitude else 0.
 
 
-def check_face(surf, pos, cells, frame, points, compact, axes=False):
+def carrier_axis(x, y, value, layout):
+    remaining = 1 - (x*x + y*y)
+    if layout == DRILLED:
+        # Standard binary32 axis rule (§5): an in-plane unit direction
+        # can lose a few low bits when X and Y are stored independently.
+        require(remaining >= -4*2**-23)
+        z = 0. if remaining <= 4*2**-23 else math.copysign(math.sqrt(remaining), value)
+        return unit((x, y, z))
+    return x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value)
+
+
+def check_face(surf, pos, cells, frame, points, compact, layout=NO_DATUM):
     """Match the saved display against the parallel analytic face roster."""
     length, zero, marker, kind = struct.unpack_from("4B", surf, pos+4)
-    if axes == 3:
-        require(kind in (0x32, 0x33) and (kind == 0x32) == (frame is not None))
+    if layout in (PLACED, DRILLED):
+        require((kind in (0x32, 0x33) or (layout == DRILLED and kind == 0x34))
+                and (kind == 0x32) == (frame is not None))
     if compact and length == zero == 0:
         kind = None  # freeform: bounds only, never infer an analytic surface
     else:
         require(zero == 0 and marker == 0x33 and length == {0x32: 2, 0x33: 26, 0x34: 26, 0x38: 30}.get(kind))
         if kind == 0x38:
-            require(axes and not compact and frame is None)
+            require(layout and not compact and frame is None)
     bounds = pos + 6 + length
     box = struct.unpack_from("<10f", surf, bounds)
     require(surf[bounds+40] in (1, 255) and all(math.isfinite(x) for x in box)
@@ -422,21 +526,21 @@ def check_face(surf, pos, cells, frame, points, compact, axes=False):
     require(tolerance > 0)
     samples = {points[i] for triangle in cells for i in triangle}
     for xyz, center, half in zip(zip(*samples), box[:3], box[3:6]):
-        limit = max(tolerance, coordinate_roundoff((center,), axes)) if axes == 3 else tolerance
+        limit = max(tolerance, coordinate_roundoff((center,), layout)) if layout == PLACED else tolerance
         require(abs(min(xyz) - (center-half)) <= limit
                 and abs(max(xyz) - (center+half)) <= limit)
     require(all(math.dist(p, box[6:9]) <= box[9] + tolerance for p in samples))
     if kind == 0x32:
         require(frame is not None)
-        if axes == 3:
-            tolerance = max(tolerance, coordinate_roundoff(box[6:9], axes))
+        if layout == PLACED:
+            tolerance = max(tolerance, coordinate_roundoff(box[6:9], layout))
         require(all(abs(dot(subtract(p, box[6:9]), frame)) <= tolerance for p in samples))
     elif kind is not None:
         origin_x, origin_y, origin_z, x, y, value = struct.unpack_from(">6f", surf, pos+8)
         require(x*x + y*y <= 1.0001 and math.isfinite(value) and value != 0)
-        if axes and kind == 0x33:
-            tolerance = max(tolerance, coordinate_roundoff((origin_x, origin_y, origin_z), axes))
-        axis = (x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value))
+        if layout in (RING, PLACED) and kind == 0x33:
+            tolerance = max(tolerance, coordinate_roundoff((origin_x, origin_y, origin_z), layout))
+        axis = carrier_axis(x, y, value, layout)
         if kind == 0x38:
             # Only ring tori have an unambiguous radial direction everywhere.
             minor, = struct.unpack_from(">f", surf, pos+32)
@@ -456,11 +560,11 @@ def check_face(surf, pos, cells, frame, points, compact, axes=False):
     return bounds + 41
 
 
-def edge_support(surf, pos, line, boundaries, circles, axes):
+def edge_support(surf, pos, line, boundaries, circles, layout):
     """Each native edge lists the two faces sharing its display segments."""
     require(surf[pos] == 0x60 and le(surf, pos + 1) != 0)
     kind = struct.unpack_from("<H", surf, pos+5)[0]
-    if axes == 3:
+    if layout == PLACED:
         require((kind == 2 and len(line) == 2) or (kind == 18 and len(line) >= 3))
     pos += 7
     if kind:
@@ -469,8 +573,8 @@ def edge_support(surf, pos, line, boundaries, circles, axes):
         if kind == 18:
             circle = struct.unpack_from(">4f", surf, pos)
             tolerance = max(1e-6, circle[3]*1e-6)
-            if axes:
-                tolerance = max(tolerance, coordinate_roundoff(circle[:3], axes))
+            if layout:
+                tolerance = max(tolerance, coordinate_roundoff(circle[:3], layout))
             require(math.isfinite(circle[3]) and circle[3] > 0 and all(
                 abs(math.dist(p, circle[:3]) - circle[3]) <= tolerance for p in line))
             for a, b in zip(line, line[1:]):
@@ -483,7 +587,7 @@ def edge_support(surf, pos, line, boundaries, circles, axes):
     return pos + 2
 
 
-def check_edges(rep, pos, points, boundaries, surf, support, width, axes):
+def check_edges(rep, pos, points, boundaries, surf, support, width, layout):
     """Match both directed uses of every polyline and its original endpoints."""
     endpoints = set()
     circles = {}
@@ -492,7 +596,7 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, axes):
         require(rep.startswith(bytes([1, kind]), pos))
         n = rep[pos+2]
         pos += 3
-        if axes == 3 and kind == 1:
+        if layout == PLACED and kind == 1:
             require(n == 255)
             n = le(rep, pos)
             require(255 <= n <= 1024)
@@ -510,7 +614,7 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, axes):
             tag = le(surf, support+1)
             require(tag not in tags)
             tags.add(tag)
-            support = edge_support(surf, support, line, boundaries, circles, axes)
+            support = edge_support(surf, support, line, boundaries, circles, layout)
         require(rep.startswith(DELIMITER, pos))
         pos += len(DELIMITER)
     require(not boundaries and rep.startswith(b"\x01\x06", pos)
@@ -549,10 +653,10 @@ def unit(v):
 class Revolution:
     """A verified cylinder, cone or ring torus in the saved coordinate frame."""
 
-    def __init__(self, surf, pos):
+    def __init__(self, surf, pos, layout=NO_DATUM):
         self.origin = struct.unpack_from(">3f", surf, pos+8)
         x, y, value = struct.unpack_from(">3f", surf, pos+20)
-        self.axis = unit((x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value)))
+        self.axis = unit(carrier_axis(x, y, value, layout))
         self.torus = surf[pos+7] == 0x38
         self.minor = struct.unpack_from(">f", surf, pos+32)[0] if self.torus else None
         self.radius = abs(value) if surf[pos+7] != 0x34 else None
@@ -809,17 +913,53 @@ def ring_display(triangles, surfaces, circles):
     return triangles
 
 
-def mesh(rep, surf, axes=0, mixed=False):
-    require(axes in (0, 1, 3) and (not mixed or axes) and (axes != 3 or mixed))
+def check_drills(surfaces, faces, points, normals, edges, triangles, circles):
+    """Two half-cone fans close each cylindrical bore at a singular tip."""
+    halves = {}
+    for face, cone in enumerate(surfaces):
+        if not cone or not cone.angle:
+            continue
+        cells, _ = faces[face]
+        apex, start, _ = cells[0]
+        stop = cells[-1][2]
+        require(2 <= len(cells) <= 512 and cone.sign == -1 and points[apex] == cone.origin
+                and all(a == apex for a, _, _ in cells)
+                and all(a[2] == b[1] for a, b in zip(cells, cells[1:])))
+        # The stored tip normal repeats the final generator's normal.
+        # It is not a single surface normal for the whole fan.
+        require(normals[apex] == normals[stop])
+        rims, neighbors = set(), set()
+        for _, u, v in cells:
+            a, b = points[u], points[v]
+            rims.add(circles[tuple(sorted((a, b)))])
+            neighbors.add(triangles[edges[b, a]][3])
+        require(len(rims) == len(neighbors) == 1)
+        center, radius = rims.pop()
+        wall = surfaces[neighbors.pop()]
+        require(wall and wall.radius == radius and wall.sign == -1 and dot(wall.axis, cone.axis) < -.999999
+                and math.hypot(*cross_product(subtract(center, wall.origin), wall.axis)) < 1e-5
+                and math.hypot(*cross_product(subtract(center, cone.origin), cone.axis)) < 1e-5
+                and math.dist(points[start], points[stop]) > 1.99999*radius)
+        halves.setdefault(cone.origin, []).append((apex, start, stop, cone.axis, cone.angle, center, radius))
+    require(halves)
+    for pair in halves.values():
+        require(len(pair) == 2)
+        left, right = pair
+        require(left[0] != right[0] and left[1:3] == (right[2], right[1]) and left[3:] == right[3:])
+
+
+def mesh(rep, surf, layout=NO_DATUM, mixed=False):
+    require(layout in (NO_DATUM, RING, DRILLED, PLACED) and (not mixed or layout)
+            and (layout not in (DRILLED, PLACED) or mixed))
     points, start = positions(rep, mixed)
-    normals = packed_normals(rep, start) if axes else []
+    normals = packed_normals(rep, start) if layout else []
     curved = set()
     compact = rep[5] != 255
     width = 1 if compact else 2
     if compact:
         require(rep[start] == 255 and le(rep, start+1) == 2*len(points))
     faces, pos = trim_faces(rep, start, width)
-    if axes == 3:
+    if layout == PLACED:
         require(not compact and len(set(points)) == len(points))
     used = set()
     edges = {}
@@ -832,12 +972,16 @@ def mesh(rep, surf, axes=0, mixed=False):
     for face, (cells, frame) in enumerate(faces):
         require(le(surf, support) > previous)
         previous = le(surf, support)
-        next_face = check_face(surf, support, cells, frame, points, compact, axes)
-        surfaces.append(None if compact or surf[support+7] == 0x32 else Revolution(surf, support))
-        if axes and surfaces[-1]:
+        next_face = check_face(surf, support, cells, frame, points, compact, layout)
+        surfaces.append(None if compact or surf[support+7] == 0x32 else Revolution(surf, support, layout))
+        if layout and surfaces[-1]:
             for i in {i for ids in cells for i in ids}:
                 normal = surfaces[-1].normal(points[i])
-                require(i < len(normals) and normal and math.dist(normal, normals[i]) < 1e-4)
+                require(i < len(normals))
+                if layout == DRILLED and surfaces[-1].angle and points[i] == surfaces[-1].origin:
+                    require(normal is None)  # Checked with both complete fans below.
+                else:
+                    require(normal and math.dist(normal, normals[i]) < 1e-4)
                 curved.add(i)
         support = next_face
         local = set()
@@ -860,7 +1004,9 @@ def mesh(rep, surf, axes=0, mixed=False):
             triangles.append((a, b, c, face))
         boundaries.update({(x, y): face for x, y in local if (y, x) not in local})
     require(len(used) == len(points) and len(curved) == len(normals))
-    circles = check_edges(rep, pos, points, boundaries, surf, support, width, axes)
+    circles = check_edges(rep, pos, points, boundaries, surf, support, width, layout)
+    if layout == DRILLED:
+        check_drills(surfaces, faces, points, normals, edges, triangles, circles)
     # No missing, detached or multiply-covered surfaces.
     reached = set()
     pending = [0]
@@ -881,10 +1027,10 @@ def mesh(rep, surf, axes=0, mixed=False):
         # No carrier for freeform faces. Keep the saved triangle order,
         # positions and boundaries, including adjoining analytic faces.
         handles = iter(ids for cells, _ in faces for ids in cells)
-    elif axes == 3:
-        # Preserve the complete saved trim triangulation on placed-datum parts.
+    elif layout in (PLACED, DRILLED):
+        # Preserve the complete saved trim triangulation.
         check_packing(triangles, center, scale)
-    elif axes:
+    elif layout == RING:
         require(any(s and s.torus for s in surfaces))
         if mixed:
             try:
@@ -904,7 +1050,7 @@ def mesh(rep, surf, axes=0, mixed=False):
         ids = next(handles) if compact else (None, None, None)
         for p, i in zip((a, b, c), ids):
             normal = (surface.normal(p) if surface else None) or flat
-            if axes == 3:
+            if layout in (PLACED, DRILLED):
                 if not surface:
                     normal = faces[face][1]
                 require(dot(normal, flat) > (0.99 if surface else 0.99999))
