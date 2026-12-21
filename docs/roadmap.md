@@ -42,7 +42,8 @@ Keep measurement pins temporary and tab-local by default.
 - **CAD-12 — SOLIDWORKS assembly solids and nested graphics:** the saved
   mesh below does not reconstruct solids. For the NIST MTC Rev-D assembly,
   cadmpeg 0.7.11 did not transfer assembly geometry. All eight companion
-  parts (version 9000) produced STEP files but failed the part policy.
+  parts (version 9000) produced STEP files but failed the solid policy.
+  One qualifies for a separate saved mesh preview below.
   Two reported unpaired shell edges. The nested sample below has only
   identity placements. Verify nontrivial parent and world placements,
   suppression, flexible and virtual components separately. Never follow
@@ -336,6 +337,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   multiple bodies and general freeform surfaces remain unverified.
 
 ### Older SOLIDWORKS parts
+
+- **CAD-12 — version-9000 standalone display:** the NIST MTC window
+  matched all 1,596 stored vertex slots, normals and 1,164 triangles.
+  Checked all 16 face bounds and ten 4.5 mm bores against the original
+  body. The 81 × 68.2 × 3.175 mm plate less those holes has volume
+  17,034.373 mm³, matching the native measurement. Reconcile XML, model
+  and display stamps before reading either legacy layout. Seven other
+  parts remain refused. In particular, a valid diagnostic STEP solid
+  for one screw had volume 254.981 mm³ versus 254.422 mm³ from the
+  native reader, which also reported approximated geometry.
 
 - **CAD-12 — [saved part meshes](solidworks.md#older-part-meshes):**
   NIST version-11000 CTC-03 and FTC-09 matched the separately measured

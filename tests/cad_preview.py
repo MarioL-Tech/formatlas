@@ -482,7 +482,7 @@ class ConversionTests(unittest.TestCase):
 
 
 class DisplayCheckTests(unittest.TestCase):
-    expected = "formatlas-display-check-v1 6 24 52 -1 -2 -3 1 1 1"
+    expected = "formatlas-display-check-v2 11000 6 24 52 -1 -2 -3 1 1 1"
 
     def setUp(self):
         volume = dict(status="measured", unit="mm3", value=24)
@@ -533,6 +533,24 @@ class DisplayCheckTests(unittest.TestCase):
             (self.primary["declared"], "storage_version", "12000"),
             (self.primary["admission"], "kind", "unverified"), (self.kernel["admission"], "kind", "residual"),
             (self.kernel, "dialect", "parasolid:unknown"), (self.source["identity"]["dialects"], "extra", []),
+        )
+
+    def test_9000_retained_metadata_does_not_excuse_geometry_or_selection_losses(self):
+        manager = loss("sldprt", "metadata.configuration-manager-opaque")
+        manager["code"]["value"]["kind"] = "attributes_not_transferred"
+        manager["message"] = ("Configuration-manager fields and serializer bounds are unresolved; "
+                              "retained bytes are preserved without editable scalar metadata.")
+        self.source["losses"].append(manager)
+        with self.assertRaises(ValueError):
+            helper["display_properties"](self.report)
+        self.primary["declared"] = dict(storage_version="9000", sw_version="9000")
+        self.assertEqual(helper["display_properties"](self.report), self.expected.replace("11000", "9000"))
+        self.reject_changes(
+            (manager, "message", "The active configuration is unknown."),
+            (manager["code"]["value"], "code", "geometry.carrier-not-transferred"),
+            (self.body, "visible", False), (self.body, "surface_kinds", {"procedural": 6}),
+            (self.source["coverage"], "object_stream_class_map_configuration_count", 2),
+            (self.primary["declared"], "storage_version", "11000"),
         )
 
     def test_no_geometry_visibility_or_unknown_diagnostics(self):
