@@ -195,9 +195,6 @@ passed 103 Rust, 20 Python and 23 native tests.
   converter output. The last UFRx record joins an embedded table, not a
   placed part. Verified all nine pin axes against the saved holes, all
   triangle indices and the positions and normals in the viewer mesh.
-  The unnumbered assembly has an extra occurrence without a placement
-  and a duplicate key. It remains blocked, even though its graphics
-  resemble the four-pin member.
 - **CAD-03 — Inventor indexed seams.** Seven of 17 public assemblies
   now open. The carburetor body draws one 128-triangle mesh twice for
   a texture. Its spring has seven pairs of opposite triangles on two
@@ -208,6 +205,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   the spring's coarser display and 17 small normal disagreements across
   three parts. The spring's spline trims and volume do not support
   accurate solid import.
+- **CAD-03 — Inventor flywheel factory.** Eight of 17 public assemblies
+  open. The extra UFRx entry without a placement links to the grounded
+  wheel in three AmRx bill-of-materials records. A second grouped list
+  confirms the variant names and the four pin IDs. All five placements
+  are present independently in AmGraphics and the saved display. The
+  viewer output matches the four-pin member byte for byte (4,910
+  triangles, 5,199 vertex slots). No workbook or linked file is opened.
+  Other missing placements, nested assemblies and empty scenes still
+  block the preview.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,

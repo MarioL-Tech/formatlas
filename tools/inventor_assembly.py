@@ -39,7 +39,7 @@ def unique(rows, key):
     return result
 
 
-def check_report(doc, report, member_offset=None):
+def check_report(doc, report, member_offset=None, factory=False):
     decode = report["decode_report"]
     primary = decode["identity"]["dialects"]["primary"]
     require(report["status"] == "ok" and report["refusal"] is None
@@ -55,7 +55,7 @@ def check_report(doc, report, member_offset=None):
     n = len(doc["native"]["inventor"]["ufrx_occurrences"])
     for loss in decode["losses"]:
         code = loss["code"]["value"]
-        if (member or not doc["model"]["occurrences"]) and loss["severity"] == "warning":
+        if (member or factory or not doc["model"]["occurrences"]) and loss["severity"] == "warning":
             if member and (code["namespace"], code["code"], code["kind"]) == (
                     "inventor", "assembly.occurrence-record-unread", "decode_diagnostic"):
                 require(loss["message"] == (
@@ -67,6 +67,7 @@ def check_report(doc, report, member_offset=None):
             if not member and (code["namespace"], code["code"], code.get("kind")) in (
                     ("inventor", "metadata.property-unmapped", "metadata_not_transferred"),
                     ("inventor", "assembly.constraint-path-native", "assembly_components_external")):
+                require(not factory or code["code"] == "metadata.property-unmapped")
                 continue
             if (code["namespace"], code["code"], code.get("kind")) == (
                     "decode", "record.undecoded", "decode_diagnostic"):
@@ -81,14 +82,16 @@ def check_report(doc, report, member_offset=None):
                 and code["code"] in ("rse.auxiliary-section-untyped", "rse.segment-pair-untyped",
                                      "assembly.component-external"))
     require(unread == int(member))
-    # These four findings are consequences of the untyped member link
-    # and seed. Both must be read from the original streams below.
-    unresolved = {
+    # Account for the missing pattern seed and the separate family link.
+    # The factory also has one unplaced BOM row, verified in AmRx.
+    unresolved = [
         "Inventor UFRxDoc occurrence does not resolve to its file and assembly records",
         "Inventor external-reference occurrence count does not match its typed records",
         "Inventor assembly placement does not resolve to a finite occurrence",
-        f"Inventor external references declare {n+1} occurrences, but the typed assembly table contains {n-1}",
-    } if member else set()
+        f"Inventor external references declare {n+1} occurrences, but the typed assembly table contains {n-1-factory}",
+    ] if member or factory else []
+    if factory:
+        unresolved.append(unresolved[0])
     # CADIR v11 fails to round-trip design records even on these assemblies.
     # No design history or constraint is used to calculate a placement.
     for finding in report["check_report"]["findings"]:
@@ -113,18 +116,50 @@ def display_name(link):
     return name
 
 
-def pattern_states(rows, payload, member_id, count):
+def factory_table(rows, payload, table, data):
+    """Verify the factory's three member records without opening its workbook."""
+    origin = 0x80000001
+    size, = struct.unpack_from("<I", data, 40)
+    require(data[28:40] == struct.pack("<3I", 0, 0, 0x30000002)
+            and size >= 512 and size % 512 == 0 and len(data) == size+76
+            and data[52:60] == bytes.fromhex("d0cf11e0a1b11ae1"))
+    parent, = struct.unpack_from("<I", data, 14)
+    kind = "967e2826d411bd901000e2962dba09b5"
+    root = rows[parent-origin]
+    require(root["type_id"] == kind)
+    header = payload(root, 93)
+    require(header[46:64] == tag("Table")+bytes(4) and header[-1] == 0
+            and struct.unpack_from("<II", header, 22) == (table["ordinal"]+origin, 0xffffffff)
+            and struct.unpack_from("<4I", header, 64) == (0x30000002, 3, 5, 0))
+    labels = set()
+    for i, ref in enumerate(struct.unpack_from("<3I", header, 80), 1):
+        row = rows[ref-origin]
+        require(row["type_id"] == kind and 60 <= row["payload_len"] <= 512)
+        member = payload(row, row["payload_len"])
+        label = member[50:-13].decode("utf-16le")
+        require(struct.unpack_from("<II", member, 22) == (table["ordinal"]+origin, i)
+                and label.startswith("Member = ") and label.isprintable()
+                and member[46:-13] == tag(label)
+                and member[-13:] == struct.pack("<IIIB", parent, 0x30000002, 0, int(i == 3)))
+        labels.add(label)
+    require(len(labels) == 3 and sum(r["type_id"] == kind for r in rows.values()) == 4)
+
+
+def pattern_states(rows, payload, member_id, count, factory=False):
     """Read the actual ordered pattern, not the order of the file links."""
     require(2 <= count <= 4)
     origin = 0x80000001
     table, = (r for r in rows.values() if r["type_id"] == "8a1c2d18d411fe456000b0b3aedafbb0")
     data = payload(table, table["payload_len"])
-    size, = struct.unpack_from("<I", data, 52)
     # This DCx refers to an embedded member table, not a placed part.
     # Don't open the nested compound file or interpret its workbook.
-    require(data[28:44] == struct.pack("<II6sH", member_id, 3, "DCx".encode("utf-16le"), 1)
-            and size >= 512 and size % 512 == 0 and len(data) == size+88
-            and data[64:72] == bytes.fromhex("d0cf11e0a1b11ae1"))
+    if factory:
+        factory_table(rows, payload, table, data)
+    else:
+        size, = struct.unpack_from("<I", data, 52)
+        require(data[28:44] == struct.pack("<II6sH", member_id, 3, "DCx".encode("utf-16le"), 1)
+                and size >= 512 and size % 512 == 0 and len(data) == size+88
+                and data[64:72] == bytes.fromhex("d0cf11e0a1b11ae1"))
     pattern, = (r for r in rows.values() if r["type_id"] == "bbed39d7d411ca646000afb4129487b0")
     elements = {i: r for i, r in rows.items() if r["type_id"] == "c1219e88d411ae3b6000ef830e73fcb0"}
     p = payload(pattern, 98+4*count)
@@ -152,9 +187,8 @@ def directional(native):
     return len(joints) == 1 and joints[0].get("kind") == 3
 
 
-def insert_states(storage, native, member_id=None):
-    """Verify the unprojected DCx identities in the original AmDc stream."""
-    meta, = (m for m in native["segment_meta"] if m["kind"] == "am_dc")
+def record_payloads(storage, native, kind):
+    meta, = (m for m in native["segment_meta"] if m["kind"] == kind)
     token = meta["token"]
     require(re.fullmatch("[a-z0-9]{26}", token))
     bulk, = (b for b in native["segment_bulk"] if b["token"] == token)
@@ -178,13 +212,19 @@ def insert_states(storage, native, member_id=None):
         require(hashlib.sha256(value).hexdigest() == row["payload_sha256"])
         return value
 
+    return rows, payload
+
+
+def insert_states(storage, native, member_id=None, *, factory=False):
+    """Verify the unprojected DCx identities in the original AmDc stream."""
+    rows, payload = record_payloads(storage, native, "am_dc")
     grounds = unique(native["assembly_groundings"], "record_ordinal")
     expected = {}
     named = directional(native)
     if named or member_id is not None:
         roster = unique(native["ufrx_occurrences"], "occurrence_id")
     if member_id is not None:
-        pattern = pattern_states(rows, payload, member_id, len(grounds)-1)
+        pattern = pattern_states(rows, payload, member_id, len(grounds)-1, factory)
         base, = grounds.keys()-set(pattern)
         require(grounds[base]["flags"] == 0x2000200
                 and all(grounds[i]["flags"] == 0x4000200 for i in pattern))
@@ -216,6 +256,7 @@ def insert_states(storage, native, member_id=None):
                 and b[72:] == struct.pack("<I6sH", 3, "DCx".encode("utf-16le"), 1))
         ground, child, mode, key = struct.unpack_from("<IIHI", b, 58)
         gi = ground-0x80000001
+        token = row["token"]
         require(mode == 512 and gi not in identities and grounds[gi]["segment_token"] == token
                 and rows[owner-0x80000001]["type_id"] == "634d8790d011f8d10008cabc0663dc09"
                 and child not in children and rows[child-0x80000001]["type_id"] == "3b2b07cbd3116f656000f888cf29fbb0"
@@ -226,7 +267,9 @@ def insert_states(storage, native, member_id=None):
             require(named or untyped == (gi == pattern[0]))
             label = rows[grounds[gi]["next_reference"]-0x80000001]
             link = roster[key]
-            title = tag(f'{display_name(link)}:{link["header_value"]}')
+            # Only the last factory element has a blank title. Its links
+            # and header still identify it independently of the dense key.
+            title = tag("") if factory and gi == pattern[-1] else tag(f'{display_name(link)}:{link["header_value"]}')
             name = payload(label, 38+len(title)+16)
             require(label["type_id"] == "2ba4482bd2115864600074b79b49ebb0"
                     and struct.unpack_from("<5I", name, 6) == (0, 0, ground, 0, 0)
@@ -367,44 +410,59 @@ def insert_parts(native, references, links, placements, missing):
     return parts
 
 
-def member_record(data, state, links, reference):
-    """Reconcile the one final, non-graphics UFRx block of a family member."""
+def family_records(data, state, links, extra):
     off = len(data)-state["tail_len"]
     start = off-sum(link["record_len"] for link in links)
     require(4 <= start < off < len(data) and state["section_versions"][3] == 21
-            and struct.unpack_from("<I", data, start-4) == (len(links)+1,))
+            and struct.unpack_from("<I", data, start-4) == (len(links)+extra,))
+    records = {}
     for link in links:
         end = start+link["record_len"]
         require(start+20 <= end <= off and struct.unpack_from("<5I", data, start) == (
             0, link["reference_id"], link["occurrence_id"], link["occurrence_key"], link["header_value"])
             and hashlib.sha256(data[start:end]).hexdigest() == link["record_sha256"])
+        records[link["occurrence_id"]] = data[start:end]
         start = end
+    require(len(records) == len(links) and hashlib.sha256(data[off:]).hexdigest() == state["tail_sha256"])
+    return off, records
+
+
+def family_properties(data, active, inactive):
+    """Read only the two known short UFRx property lists."""
+    require(data[20:31] == bytes(8)+b"\1\0\0")
+    pos = 31
+    values = {}
+    for present, tags in ((1, active), (0, inactive)):
+        require(struct.unpack_from("<II", data, pos) == (len(tags), len(tags)))
+        pos += 8
+        for field in tags:
+            require(struct.unpack_from("<BBIB", data, pos) == (present, field, 1, field))
+            pos += 7
+            width = {25: 4, 29: 1}.get(field, 16)
+            if field == 30:
+                length, = struct.unpack_from("<I", data, pos)
+                require(length <= 128)
+                width = 4+2*length
+            value = data[pos:pos+width]
+            if present:
+                values[field] = value
+            elif field == 32 and 32 in values:
+                require(values[32] == value)
+            pos += width
+            require(data[pos:pos+4] == bytes(4))
+            pos += 4
+    return values, pos
+
+
+def member_record(data, state, links, reference):
+    """Reconcile the one final, non-graphics UFRx block of a family member."""
+    off, _ = family_records(data, state, links, 1)
     tail = data[off:]
-    require(hashlib.sha256(tail).hexdigest() == state["tail_sha256"]
-            and struct.unpack_from("<5I", tail) == (1, reference, reference, 7, 2)
-            and tail[20:31] == bytes(8)+b"\1\0\0")
+    require(struct.unpack_from("<5I", tail) == (1, reference, reference, 7, 2))
     # Two present properties, then only inactive attributes. In particular
     # there is no placed part name or prototype ID in the final row.
-    pos = 31
-    for present, tags in ((1, (32, 25)), (0, (18, 34, 31, 32, 17, 19, 28, 30, 22, 23, 36, 37, 24, 42, 43))):
-        require(struct.unpack_from("<II", tail, pos) == (len(tags), len(tags)))
-        pos += 8
-        for tag_id in tags:
-            require(struct.unpack_from("<BBIB", tail, pos) == (present, tag_id, 1, tag_id))
-            pos += 7
-            if tag_id == 30:
-                length, = struct.unpack_from("<I", tail, pos)
-                require(length <= 128)
-                pos += 4+2*length
-            elif tag_id == 25:
-                require(struct.unpack_from("<I", tail, pos) == (1,))
-                pos += 4
-            else:
-                if tag_id == 32:
-                    require(tail[pos:pos+16] == tail[46:62] != bytes(16))
-                pos += 16
-            require(tail[pos:pos+4] == bytes(4))
-            pos += 4
+    values, pos = family_properties(tail, (32, 25), (18, 34, 31, 32, 17, 19, 28, 30, 22, 23, 36, 37, 24, 42, 43))
+    require(values[25] == struct.pack("<I", 1) and values[32] != bytes(16))
     # Empty settings and trailer, then the saved member title.
     filename = state["original_file_name"].replace("\\", "/").rsplit("/", 1)[-1]
     require(filename.lower().endswith(".iam") and 4 < len(filename) <= 132
@@ -436,6 +494,11 @@ def radial_members(storage, native):
     # AmDc pattern, grounding records, placements or display.
     require(parts.keys() == {1, 16, 33} and parts[16]["occurrence_count"] == 1
             and all(r["state"] == [0, 0] and r["path"].lower().endswith(".ipt") for r in parts.values()))
+    check_pattern_links(keys, roster, parts)
+    return offset, keys
+
+
+def check_pattern_links(keys, roster, parts):
     for i, key in enumerate(keys):
         link = roster[key]
         ref = parts[1 if i else 33]
@@ -444,7 +507,81 @@ def radial_members(storage, native):
                 and link["prototype_document_id"] == ref["document_id"]
                 and link["title"] is None and ref["path"].replace("\\", "/").rsplit("/", 1)[-1].casefold()
                 == link["component_name"].casefold()+".ipt")
-    return offset, keys
+
+
+def factory_bom(rows, payload, source, keys, title, uid, number):
+    """Reconcile both the detailed and grouped AmRx variant lists."""
+    require(uid != bytes(16) and len(number) > 4 and number[4:].decode("utf-16le").isprintable())
+    marker = 0x30000002
+    groups = unique([r for r in rows.values() if r["type_id"] == "f787474c88448c866f1f888bdd758327"], "payload_len")
+    require(set(groups) == {40, 48})
+    used = set()
+
+    def read(ref, kind):
+        row = rows[ref-1]
+        require(row["type_id"] == kind and ref not in used and row["payload_len"] <= 512)
+        used.add(ref)
+        return payload(row, row["payload_len"])
+
+    names = []
+    for size, count, capacity, mode, kind in (
+            (48, 4, 5, 2, "46dbb908f94f1c9fdd5f53af35a056d4"),
+            (40, 2, 4, 1, "74428948984a0884c9b51190cb8bdc71")):
+        group = payload(groups[size], size)
+        require(sum(r["type_id"] == kind for r in rows.values()) == count
+                and struct.unpack_from("<4I", group, 8) == (marker, count, capacity, 0)
+                and group[-8:] == struct.pack("<II", marker, 0))
+        pins, *variants = struct.unpack_from(f"<{count}I", group, 24)
+        pin_list = read(pins, kind)
+        require(struct.unpack_from("<4I", pin_list) == (marker, 4, capacity, 0))
+        for key, ref in zip(keys[1:], struct.unpack_from("<4I", pin_list, 16), strict=True):
+            require(read(ref, "c59d0da2b049ba0c51365b90ff36783f") == struct.pack("<6I", marker, 1, mode, 0, key, 0))
+        labels = set()
+        for variant in variants:
+            data = read(variant, kind)
+            n = 1 if mode == 2 else 3
+            require(struct.unpack_from("<4I", data) == (marker, n, n, 0)
+                    and data[16+4*n:].startswith(number))
+            if mode == 2:
+                require(len(data) == 81+len(number) and data[-49:-33] == uid
+                        and data[-18:] == struct.pack("<I", source)+tag("BOMx")+b"\1\0")
+            for ref in struct.unpack_from(f"<{n}I", data, 16):
+                body = read(ref, "ca674172ce4c8386999d86af4bd2eaac")
+                name = body[28:].decode("utf-16le")
+                require(struct.unpack_from("<6I", body) == (marker, 1, mode, 0, keys[0], 0)
+                        and body[24:] == tag(name) and name and name.isprintable())
+                labels.add(name)
+        names.append(labels)
+    require(len(names[0]) == 3 and names[0] == names[1] and title in names[0])
+
+
+def radial_factory(storage, native):
+    links = native["ufrx_occurrences"]
+    parts = unique(native["external_references"], "flags")
+    require(len(links) == 6 and parts.keys() == {1, 17, 33} and not native.get("am_dc_constraints")
+            and len(unique(parts.values(), "database_id")) == len(unique(parts.values(), "document_id")) == 3
+            and all(r["state"] == [0, 0] and not r["state_groups"]
+                    and r["path"].lower().endswith(".ipt") for r in parts.values()))
+    link, = (x for x in links if x["reference_id"] == parts[17]["reference_id"])
+    source = link["occurrence_id"]
+    require(0 < source <= 0xffffffff and parts[17]["occurrence_count"] == 2
+            and link["prototype_document_id"] == parts[17]["document_id"]
+            and link["header_value"] == 1 and link["occurrence_key"] == 5
+            and not link.get("component_name") and not link["title"])
+    keys = insert_states(storage, native, source, factory=True)
+    roster = unique(links, "occurrence_id")
+    require(len(keys) == 5 and set(keys) == roster.keys()-{source})
+    check_pattern_links(keys, roster, parts)
+    state, = native["ufrx"]
+    _, records = family_records(storage.openstream("UFRxDoc").read(), state, links, 0)
+    data = records[source]
+    values, end = family_properties(data, (28, 29, 30, 3), (18, 31, 19, 28, 30, 32, 34, 17, 22, 23, 36, 37, 24, 42, 43))
+    require(values[3].hex() == link["prototype_document_id"] and values[29] == b"\0"
+            and data[end:] == bytes(8)+struct.pack("<I", keys[0])+bytes(3)
+            and all(records[key].endswith(bytes(11)) for key in keys))
+    rows, payload = record_payloads(storage, native, "am_rx")
+    factory_bom(rows, payload, source, keys, display_name(roster[keys[0]]), values[28], values[30])
+    return source, keys
 
 
 def check_rotation(matrices):
@@ -461,23 +598,25 @@ def check_rotation(matrices):
             require(math.hypot(c*x-s*y+u-b[j], s*x+c*y+v-b[j+4]) < 1e-8)
 
 
-def occurrences(doc, report, member_offset=None, keys=()):
+def occurrences(doc, report, member_offset=None, keys=(), source_id=None):
     """Match the UFRx roster to the AmDc and AmGraphics records."""
-    require(bool(keys) == (member_offset is not None))
-    coverage, missing = check_report(doc, report, member_offset)
+    factory = source_id is not None
+    require(int(bool(keys)) == int(member_offset is not None)+int(factory))
+    coverage, missing = check_report(doc, report, member_offset, factory)
     model, native = doc["model"], doc["native"]["inventor"]
     state, = native["ufrx"]
     view, = native["design_view_representations"]
-    n = len(native["ufrx_occurrences"])
+    total = len(native["ufrx_occurrences"])
+    n = total-int(factory)
     transferred = len(model["occurrences"])
-    require(1 <= n <= 256 and state["schema"] == 12 and state["occurrence_count"] == n
+    require(1 <= n <= 256 and state["schema"] == 12 and state["occurrence_count"] == total
             and state["model_state_count"] == state["embedded_reference_count"] == 0
             and view["name"] == "Default" and (state["legacy_active_design_view"] == "Default"
                 or (keys and state["legacy_active_design_view"] == "Master"))
             and not any(level["members"] for level in state.get("levels_of_detail", []))
             and not any(native[k] for k in ("assembly_record_issues", "structural_issues",
                                            "design_view_visibility", "embedded_references", "ufrx_model_states"))
-            and coverage["ufrx_occurrences"] == coverage["assembly_placements"] == n
+            and coverage["ufrx_occurrences"] == total and coverage["assembly_placements"] == n
             and coverage["assembly_occurrences"] == coverage["assembly_occurrences_transferred"] == transferred
             and len(native["assembly_groundings"]) == n
             and (keys or all(x["flags"] in (512, 0x2000200) for x in native["assembly_groundings"])))
@@ -488,6 +627,12 @@ def occurrences(doc, report, member_offset=None, keys=()):
     references = unique(native["external_references"], "reference_id")
     require(len(references) == state["reference_count"] == coverage["external_references"])
     links = unique(native["ufrx_occurrences"], "id")
+    if factory:
+        # Exclude only the proven BOM row, not another occurrence with the
+        # same dense key. It must not have a placement or a render node.
+        links = {i: x for i, x in links.items() if x["occurrence_id"] != source_id}
+        require(missing.count(source_id) == 1)
+        missing.remove(source_id)
     placements = unique(native["assembly_placements"], "occurrence_id")
     instances = unique(native["assembly_occurrences"], "occurrence_id")
     require(len(links) == len(placements) == n and len(instances) == transferred)
@@ -968,10 +1113,12 @@ def preview():
     with olefile.OleFileIO(source, raise_defects=olefile.DEFECT_INCORRECT) as storage:
         native = document["native"]["inventor"]
         count = len(document["model"]["occurrences"])
-        offset, keys = None, ()
+        offset, keys, source_id = None, (), None
         if 2 <= count <= 4 and len(native["ufrx_occurrences"]) == count+1:
             offset, keys = radial_members(storage, native)
-        parts = occurrences(document, json.loads(report.read_bytes()), offset, keys)
+        elif count == 4 and len(native["ufrx_occurrences"]) == 6:
+            source_id, keys = radial_factory(storage, native)
+        parts = occurrences(document, json.loads(report.read_bytes()), offset, keys, source_id)
         if not count:
             insert_states(storage, native)
 
