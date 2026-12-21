@@ -57,6 +57,16 @@ Keep measurement pins temporary and tab-local by default.
   assembly in its embedded configuration and filename. The sketch example
   has neither a measured solid nor any face tables. Do not equate matching
   box dimensions with verified virtual-part identity or cache selection.
+- **CAD-12 — nested version-12000 ROS arm remains Structure-only:**
+  all 22 occurrence paths have display records. Twenty placements agree
+  with composed XML transforms; the other two are suppressed braces with
+  placeholder records. All four saved prototypes are closed, but their
+  31 face tables differ from the standalone parts in 23 cases. The root
+  XML hides all three links in one state and shows them in the other.
+  The separate VisualStates records keep the same flag for those links
+  while switching flags on their tubes, braces and skins. The precedence
+  of these settings isn't verified. Don't infer leaf visibility from the
+  parent columns or the presence of a display record.
 
 An isolated Open Cascade XCAF probe resolved a two-level STEP assembly
 with four occurrences of one block. The ordinary mesh reader reproduced
@@ -474,6 +484,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   remain unverified.
 
 ### Older SOLIDWORKS parts
+
+- **CAD-12 — [symmetric version-11000 solids](solidworks.md#symmetric-version-11000-parts):**
+  the ROS arm base, end effector and wheel have two equal principal
+  moments. Checked all 38 original planar and cylindrical faces against
+  the conversion. Independent analytic volumes agree at 51,050.881,
+  29,059.732 and 84,626.652 mm³. All twelve blind holes in the end
+  effector have distinct rims and bottoms, despite sharing a bottom
+  plane. The chassis still uses its saved mesh. The arm segment has
+  approximate boundary curves and remains refused as a standalone part.
+  No change to display-mesh tolerances or NIST solid admission.
 
 - **CAD-12 — FTC-11 remains blocked:** the converted ring matched
   all six original faces by type, area and tight bounds, and the solid

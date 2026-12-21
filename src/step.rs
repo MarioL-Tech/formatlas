@@ -321,7 +321,7 @@ fn evict_cache(dir: &Path, newest: &Path, budget: u64, limit: usize) -> std::io:
     Ok(())
 }
 
-fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
+pub(crate) fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
     let body = bytes
         .strip_prefix(MAGIC)
         .ok_or("Invalid STEP mesh header.")?;

@@ -200,6 +200,46 @@ class ConversionTests(unittest.TestCase):
         self.report["export"]["losses"][0]["message"] = "Missing mesh body"
         self.assertFalse(supported(self.report, "sldprt"))
 
+    def test_legacy_solid_needs_separate_admission_and_no_selection_losses(self):
+        self.solidworks()
+        self.assertFalse(supported(self.report, "sldprt", legacy=True))
+        primary = self.source["identity"]["dialects"]["primary"]
+        primary.update(dialect="sldprt:sw-version-pre-12000",
+                       declared=dict(storage_version="11000", sw_version="11000"))
+        code = self.source["losses"][0]["code"]["value"]
+        code["kind"] = "feature_history_retained"
+        self.assertFalse(supported(self.report, "sldprt"))
+        self.assertTrue(supported(self.report, "sldprt", legacy=True))
+        for field in ("history.rollback-unread", "design.configuration-suppression-unread",
+                      "geometry.carrier-approximated", "appearance.native-scope-unresolved"):
+            with self.subTest(field=field), patch.dict(code, code=field):
+                self.assertFalse(supported(self.report, "sldprt", legacy=True))
+        for key in ("bodies", "native.sldprt.configurations", "tessellations"):
+            with self.subTest(key=key), patch.dict(self.model, {key: self.model[key]+1}):
+                self.assertFalse(supported(self.report, "sldprt", legacy=True))
+
+    def test_coplanar_faces_require_individual_trim_checks(self):
+        area = dict(status="measured", value=12, unit="mm2")
+        box = dict(status="measured", unit="mm", kind="tight",
+                   min=dict(x=0, y=0, z=0), max=dict(x=3, y=4, z=0))
+        faces = [dict(face=i, body="solid", status="measured", orientation=dict(consistent=True),
+                      carrier=dict(kind="plane", analytic=True), measures=dict(bbox=box, area=area),
+                      caveats=[]) for i in range(6)]
+        result = dict(measure=dict(faces=faces))
+        self.step["PLANE"] = 5
+
+        def checks(shared=True):
+            return helper["face_checks"](result, self.report, "solid", {}, False, shared_planes=shared)
+
+        self.assertEqual(checks().count("plane 12 "), 6)
+        with self.assertRaises(ValueError):
+            checks(False)
+        for record, change in [(faces[1], dict(face=0)), (faces[2], dict(body="other")),
+                               (faces[4]["carrier"], dict(kind="cone")), (self.step, dict(PLANE=0)),
+                               (self.step, dict(PLANE=7)), (box, dict(kind="conservative"))]:
+            with self.subTest(change=change), patch.dict(record, change), self.assertRaises(ValueError):
+                checks()
+
     def test_solidworks_multibody_requires_each_saved_solid(self):
         self.solidworks()
         self.model.update(bodies=2, regions=2, shells=2)
@@ -657,6 +697,34 @@ class DisplayCheckTests(unittest.TestCase):
             (doc["bbox"]["max"], "x", -1), (doc["bbox"]["max"], "x", 2),
         )
 
+    def test_only_two_undefined_axes_at_equal_moments_can_request_solid_checks(self):
+        reason = "mass.principal-axes-degenerate"
+        self.doc["unavailable"] = {"undefined": {reason: 2}}
+        axis = dict(status="unavailable", reason=reason, entity="one", category="undefined")
+        moments = [dict(value=v, unit="mm5", status="measured") for v in (1, 3, 3)]
+        self.body.update(body="one", principal_axes=[dict(status="measured"), axis, axis.copy()],
+                         principal_moments=moments)
+        properties = helper["display_properties"]
+        with self.assertRaises(ValueError):
+            properties(self.report)
+        self.assertEqual(properties(self.report, legacy_solid=True), self.expected)
+        for record, change in [
+                (axis, dict(entity="other")), (axis, dict(reason="unknown")),
+                (axis, dict(status="measured")), (moments[2], dict(value=4)),
+                (moments[1], dict(unit="m5")), (self.body, dict(visible=False)),
+                (self.doc["unavailable"], dict(budget={})),
+                (self.primary, dict(declared=dict(storage_version="9000", sw_version="9000")))]:
+            with self.subTest(change=change), patch.dict(record, change), self.assertRaises(ValueError):
+                properties(self.report, legacy_solid=True)
+        main = helper["main"]
+        preview = Mock()
+        with patch.dict(main.__globals__, {"__file__": "/preview.py", "preview": preview,
+                                           "measure": Mock(return_value=self.report)}):
+            main(["--legacy-part", "sldprt"])
+            preview.assert_called_once_with("sldprt", legacy_body=self.report)
+            with self.assertRaises(SystemExit):
+                main(["--legacy-part", "ipt"])
+
     def test_display_worker_runs_only_measure_and_outputs_one_ascii_line(self):
         main = helper["main"]
         with tempfile.TemporaryDirectory() as folder:
@@ -665,7 +733,7 @@ class DisplayCheckTests(unittest.TestCase):
             def recorded_report(*args, stdout, **kwargs):
                 stdout.write(json.dumps(self.report).encode("ascii"))
 
-            for flags in (["--check-display"], ["--watch", "--check-display"]):
+            for flags in (["--check-display"], ["--watch", "--check-display"], ["--watch", "--legacy-part"]):
                 with (self.subTest(flags=flags), redirect_stdout(io.StringIO()) as out,
                       patch.dict(main.__globals__, {"__file__": "/preview.py", "Path": Mock(return_value=report_path),
                                                     "preview": Mock(side_effect=AssertionError)}),

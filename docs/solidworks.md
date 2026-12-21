@@ -103,7 +103,7 @@ not the feature tree. A multi-body part is not an assembly: Formatlas
 doesn't open referenced documents or solve mates.
 
 The [offline helper](../README.md#linux-without-nix) uses cadmpeg 0.7.11.
-The tested storage versions are 14000, 17000 and 19000, with one
+The usual solid reader covers storage versions 14000, 17000 and 19000, with one
 configuration and Parasolid format 13006. A supported version alone is
 not enough:
 
@@ -117,6 +117,23 @@ not enough:
   bodies it also checks each solid in order against the original face
   count, volume (within 0.001%) and tight bounds (within 0.001 mm).
   These are import checks, not a guarantee of surface accuracy.
+
+### Symmetric version-11000 parts
+
+Some older parts have two equal principal moments of inertia. Their
+individual principal axes in that plane are undefined, but the saved
+geometry and placement don't depend on those directions. Formatlas can
+show a checked solid conversion when those two directions are the only
+unavailable properties. It still requires a single current Default
+configuration and matching XML, model and display stamps.
+
+This path requires one visible, closed solid with up to 512 planar and
+cylindrical faces. It rejects unknown rollback, suppression, appearance
+or geometry diagnostics. Open Cascade checks the converted volume,
+body bounds and every trimmed face in order, including surface type,
+area and tight bounds. Several hole bottoms can share a plane, but each
+face must match separately. Area and volume must agree within 0.001%,
+bounds within 0.001 mm. The preview has no native CAD measurements.
 
 ## Older part meshes
 
