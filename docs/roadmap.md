@@ -285,6 +285,14 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### Inventor face verification
 
+- **CAD-12 — retained sketch history:** reproduced the reported IPT
+  refusal. The saved solid converted successfully, but the history and
+  appearance warnings blocked display. For the verified planar/cylindrical
+  subset, check all faces against the original without rebuilding the
+  sketch. FreeCAD independently confirmed one valid solid, matching volume
+  and all seven face types, areas and tight bounds. The two tested
+  converter versions yielded identical display geometry.
+
 - **CAD-12 — procedural Inventor parts remain blocked.** A separate
   bounds check on the decoded CTC-02 and CTC-05 geometry found matching
   extrema in the STEP solids. For CTC-05 the conservative minimum Y
@@ -304,7 +312,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   as well as ring geometry. The two skipped dimension annotations are
   identified by their source records, not assumed harmless by severity.
   Five of 11 NIST Inventor 2021 parts now pass. A separate local example
-  still opens. Reproduction of another reported IPT failure needs the file.
+  still opens.
   The published cadmpeg 0.7.12 Linux binary produced unchanged body
   properties and STEP entity counts for all ten convertible cases and
   still refused FTC-07. Keep the 0.7.11 pin for now.
