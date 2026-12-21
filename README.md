@@ -20,6 +20,7 @@ The prototype changes tools with the active file:
 | Alibre (`.AD_PRT`, experimental) | [Preview one saved solid](docs/alibre.md) from selected Alibre Design parts. No assemblies, sheet metal, history or measurements. | Read-only |
 | SOLIDWORKS parts (`.sldprt`, experimental) | [Preview saved solids](docs/solidworks.md#saved-part-solids) and isolate individual bodies. Selected older parts show a [checked saved mesh](docs/solidworks.md#older-part-meshes) instead. No drawings, history, PMI or measurements. | Read-only |
 | SOLIDWORKS assemblies (`.sldasm`, experimental) | [Inspect saved 3D meshes](docs/solidworks.md#saved-assembly-mesh) in selected flat and nested assemblies. Choose **Structure** to search components and zoom the saved image. No external file access or measurements. | Read-only |
+| CATIA V5 parts (`.CATPart`, experimental) | [View the saved 3D mesh](docs/catia.md) in selected single-body files. No assemblies, solid reconstruction or measurements. | Read-only |
 | SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. Browse and isolate parts in supported STEP assemblies. OBJ shows geometry without materials. | Read-only |
 | DXF | Switch between model space and supported paper sheets. Pan and zoom either view. Measure supported lines, circles and arcs or export SVG in model space only. | Read-only |
@@ -260,6 +261,8 @@ PATH="$PWD/build/native:$PWD/tools:$PWD/build/dxf-venv/bin:$PATH" \
   cargo run -- tests/fixtures/two-pages.pdf tests/fixtures/drawing.dxf
 ```
 
+CATPart mesh previews need Python 3 and Bubblewrap. Keep the two
+`catia_*.py` modules next to `tools/formatlas-cad-preview`.
 Optional Fusion, Inventor, Alibre, SOLIDWORKS part and SolidCraft previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
 Bubblewrap (`bwrap`), Python 3 and the rebuilt `formatlas-step-mesh` on
 PATH along with `tools/`. The Nix package includes these on x86-64 Linux;

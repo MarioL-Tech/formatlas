@@ -90,7 +90,8 @@ STEP reader and matches local placements against the original transfer.
   part yielded a solid but had unresolved state selection, different
   bounds and volume from its companion STEP, and no finite bounds in
   Formatlas. The companion files aren't authoritative references.
-  Keep all three readers disabled.
+  Keep all three solid conversions disabled. The CATPart display reader
+  below uses a separate saved representation.
 - **CAD-08 — JT:** [jcadlib](https://github.com/liamsi/jcadlib/tree/27a12d1970e7684ef369d0a815aee0b7a194b02b)
   read both [example blocks](https://github.com/bitbybit3d/dxjt_toolkit/tree/ba79776d9fac1fe174b44270455cfb2c336b8307/samples)
   as 12 triangles with bounds 100 × 80 × 60 in source units. All JT 9.5
@@ -245,6 +246,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   with at least one saved normal. Keep the saved winding: flipping individual
   facets breaks edge pairing. The embedded part's strict solid conversion
   still fails; the display preview neither reconstructs nor measures it.
+
+### CATIA saved graphics
+
+- **CAD-12 — [CATPart 3D display](catia.md):** recovered all 40 faces
+  and 546 saved triangles from the example where STEP conversion dropped
+  five faces. Checked the visible scene path against the part graph,
+  allocation roster and appearance overrides. Independent validation
+  matched all 89 edges and 59 native vertices and all 40 analytic face
+  bounds in the stored frame. No conversion or measurements. The 14 NIST
+  CATParts still fail this narrow display policy; other container layouts,
+  multiple bodies and general freeform surfaces remain unverified.
 
 ### Older SOLIDWORKS parts
 

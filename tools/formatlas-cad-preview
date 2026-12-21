@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert a CAD part or check saved solid properties in a private Linux namespace."""
+"""Preview saved geometry or check solid properties in a private Linux namespace."""
 
 import json
 import math
@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import resource
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -585,7 +586,7 @@ def sandbox(source, flags):
     extension = source.suffix.lower().removeprefix(".")
     if extension == "solidcraft":
         extension = "sc"
-    if (extension not in ("f3d", "ipt", "sc", "sldprt", "ad_prt")
+    if (extension not in ("f3d", "ipt", "sc", "sldprt", "ad_prt", "catpart")
             or (check_display and extension != "sldprt")):
         sys.exit(UNSUPPORTED)
     if not source.is_file() or source.stat().st_size > 64 * MIB:
@@ -597,9 +598,16 @@ def sandbox(source, flags):
             "--chdir", "/tmp", "--setenv", "HOME", "/tmp", "--setenv", "RAYON_NUM_THREADS", "2"]
     for path in ("/nix/store", "/usr", "/lib", "/lib64", "/etc/ld.so.cache"):
         args.extend(["--ro-bind-try", path, path])
-    programs = [("cadmpeg", "/cadmpeg")]
-    if not check_display:
-        programs.append(("formatlas-step-mesh", "/mesh"))
+    if extension == "catpart":
+        if source.stat().st_size > 16 * MIB:
+            sys.exit("CATPart mesh previews are limited to 16 MiB.")
+        for module in ("catia_mesh.py", "catia_visibility.py"):
+            args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
+        programs = []
+    else:
+        programs = [("cadmpeg", "/cadmpeg")]
+        if not check_display:
+            programs.append(("formatlas-step-mesh", "/mesh"))
     for name, dest in programs:
         program = shutil.which(name)
         if not program:
@@ -624,13 +632,26 @@ def main(args):
         source = Path(operand)
         if check_display and source.suffix.lower() != ".sldprt":
             sys.exit(UNSUPPORTED)
-        sandbox(source.resolve(strict=True), flags)
+        resolved = source.resolve(strict=True)
+        if (source.suffix.lower() == ".catpart") != (resolved.suffix.lower() == ".catpart"):
+            sys.exit(UNSUPPORTED)
+        sandbox(resolved, flags)
     else:
         if check_display and operand != "sldprt":
             sys.exit(UNSUPPORTED)
         if "--watch" in flags:
             threading.Thread(target=watch_tab, daemon=True).start()
-        if check_display:
+        if operand == "catpart":
+            # Only the two installed modules are mounted here, never a
+            # source directory. No converter, CAD code or external links.
+            sys.path.insert(0, "/reader")
+            import catia_mesh
+            with open("/input.catpart", "rb") as stream:
+                data = stream.read(16 * MIB + 1)
+            if len(data) > 16 * MIB:
+                sys.exit(UNSUPPORTED)
+            sys.stdout.buffer.write(catia_mesh.preview(data))
+        elif check_display:
             print(display_properties(measure(Path("/tmp/report.json"), operand)))
         else:
             preview(operand)
@@ -642,5 +663,5 @@ if __name__ == "__main__":
     except subprocess.TimeoutExpired:
         sys.exit("CAD preview timed out.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError,
-            zipfile.BadZipFile, RuntimeError, subprocess.CalledProcessError):
+            zipfile.BadZipFile, RuntimeError, struct.error, subprocess.CalledProcessError):
         sys.exit(UNSUPPORTED)
