@@ -214,6 +214,19 @@ passed 103 Rust, 20 Python and 23 native tests.
   triangles, 5,199 vertex slots). No workbook or linked file is opened.
   Other missing placements, nested assemblies and empty scenes still
   block the preview.
+- **CAD-03 — Nested Inventor engines (blocked).** The side-exhaust
+  two-shoe scene has 36 top-level placements and 55 rendered leaves.
+  Composing the saved parent and child matrices in order reproduces
+  all 402 draw transforms at display precision. The active Default view
+  owns none of the 163 visibility overrides, but this does not establish
+  the effective level of detail or inherited visibility. The embedded
+  clutch and carburetor contain two and five more placed children than
+  the separate assemblies with matching document IDs. Substituting
+  those files would omit parts. Of 55 leaves, 34 match separate part
+  graphics triangle for triangle; 21 fail the current mesh checks,
+  including fasteners and bearings with unsupported smooth normals.
+  Keep this layout disabled pending independent verification of those
+  surfaces and the saved assembly state.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,
