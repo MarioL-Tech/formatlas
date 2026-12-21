@@ -98,7 +98,7 @@ ALIBRE_EXPORT = {
     ("export", "native.records-omitted", "warning", "passthrough_record_omitted"),
 }
 
-# A SOLIDWORKS preview displays the one saved Parasolid body, not a rebuild
+# A SOLIDWORKS preview displays saved Parasolid bodies, not a rebuild
 # of the feature tree. These diagnostics concern history, annotations or CAM.
 SOLIDWORKS_DECODE = {
     ("sldprt", code, "warning") for code in (
@@ -255,21 +255,38 @@ def saved_volume(result, report, source_format="sldprt"):
     """Only use original-body volume as a conversion check, not a UI measurement."""
     measured = result["measure"]
     doc = measured["document"]
-    body, = measured["bodies"]
-    shell, = body["shells"]
+    bodies = measured["bodies"]
+    model = report["check_report"]["entity_counts"]
     volume = doc["closed_volume"]
     if (result["status"] == "ok" and result["refusal"] is None
             and result["generator"] == report["generator"]
             and result["decode_report"]["identity"] == report["decode_report"]["identity"]
             and measured["input"]["format"] == source_format and measured["input"]["origin"] == "decoded"
-            and doc["bodies"] == 1 and doc["faces"] == report["check_report"]["entity_counts"]["faces"]
-            and body["kind"] == "solid" and body["visible"] is True and body["status"] == "measured"
-            and shell["closed"] is True and shell["role"] == "outer"
+            and doc["bodies"] == len(bodies) == model["bodies"] and doc["faces"] == model["faces"]
+            and all(b["kind"] == "solid" and b["visible"] is True and b["status"] == "measured"
+                    and len(b["shells"]) == 1 and b["shells"][0]["closed"] is True
+                    and b["shells"][0]["role"] == "outer" for b in bodies)
             and not any(doc["orientation"].values())
             and volume["status"] == "measured" and volume["unit"] == "mm3"
             and math.isfinite(volume["value"]) and volume["value"] > 0):
         return volume["value"]
     raise ValueError("No verifiable saved solid.")
+
+
+def body_checks(bodies):
+    """Ordered per-solid checks prevent a missing or misplaced body hiding in the total."""
+    records = []
+    for body in bodies:
+        volume, box = body["volume"], body["bbox"]
+        bounds = [box[end][axis] for end in ("min", "max") for axis in "xyz"]
+        if not (body["orientation"]["consistent"] is True and body["faces"] > 0
+                and volume["status"] == "measured" and volume["unit"] == "mm3"
+                and math.isfinite(volume["value"]) and volume["value"] > 0
+                and box["status"] == "measured" and box["unit"] == "mm"
+                and box["kind"] == "tight" and all(map(math.isfinite, bounds))):
+            raise ValueError("No verifiable body placement.")
+        records.append(" ".join(map(str, [body["faces"], volume["value"], *bounds])))
+    return " ".join(records)
 
 
 def supported(report, extension="f3d", cache_app=None):
@@ -293,7 +310,7 @@ def supported(report, extension="f3d", cache_app=None):
         export_losses = [l for l in export_losses
                          if l["code"]["value"]["code"] != "tessellation.requires-ap242"]
         decode_policy, export_policy = SOLIDWORKS_DECODE, SOLIDWORKS_EXPORT
-        bodies, poles = 1, 0
+        bodies, poles = model["bodies"], 0
     elif extension == "sc":
         declared = primary.get("declared", {})
         if (declared.get("container_format") != "solidcraft-container/1"
@@ -391,7 +408,10 @@ def preview(extension):
         if report.stat().st_size > 8 * MIB:
             sys.exit(UNSUPPORTED)
         source_format = "alibre" if extension == "ad_prt" else "sldprt"
-        args.append(str(saved_volume(json.loads(report.read_bytes()), result, source_format)))
+        measured = json.loads(report.read_bytes())
+        args.append(str(saved_volume(measured, result, source_format)))
+        if model["bodies"] > 1:
+            args.append(body_checks(measured["measure"]["bodies"]))
     subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL)
 
 

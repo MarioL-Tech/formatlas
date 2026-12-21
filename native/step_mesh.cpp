@@ -280,10 +280,8 @@ void check_solids(const TopoDS_Shape& shape, std::string_view bodies, std::strin
 
 // Compare the imported solid to the volume of the original saved body,
 // never to a volume estimated from the display triangles.
-void check_volume(const TopoDS_Shape& shape, const char* text) {
-    std::size_t parsed = 0;
-    const double expected = std::stod(text, &parsed);
-    if (parsed != std::strlen(text) || !std::isfinite(expected) || expected <= 0) {
+void check_volume(const TopoDS_Shape& shape, double expected) {
+    if (!std::isfinite(expected) || expected <= 0) {
         throw std::runtime_error("Invalid source volume.");
     }
     GProp_GProps properties;
@@ -292,6 +290,40 @@ void check_volume(const TopoDS_Shape& shape, const char* text) {
     if (!std::isfinite(volume) || std::abs(volume - expected) > expected * 1e-5) {
         throw std::runtime_error("Converted volume disagrees with the saved solid.");
     }
+}
+
+// Match the converter's saved body order before exposing independent leaves.
+// Reject reordered records rather than guessing which body goes where.
+void check_bodies(const TopoDS_Shape& shape, const char* records, std::vector<Component>& components) {
+    if (shape.ShapeType() != TopAbs_COMPOUND) throw std::runtime_error("Expected multiple solids.");
+    std::istringstream input(records);
+    input.imbue(std::locale::classic());
+    components.push_back({0, "Solid bodies", {}});
+    for (TopoDS_Iterator it(shape); it.More(); it.Next()) {
+        const auto& solid = it.Value();
+        int faces = 0;
+        for (TopExp_Explorer face(solid, TopAbs_FACE); face.More(); face.Next()) ++faces;
+        int expected_faces;
+        double volume;
+        if (!(input >> expected_faces >> volume) || faces != expected_faces) {
+            throw std::runtime_error("Converted body has unexpected faces.");
+        }
+        check_volume(solid, volume);
+        Bnd_Box bounds;
+        BRepBndLib::AddOptimal(solid, bounds, false, false);
+        if (bounds.IsVoid() || bounds.IsOpen()) throw std::runtime_error("Missing body bounds.");
+        for (const auto& point : {bounds.CornerMin(), bounds.CornerMax()}) {
+            for (double coordinate : {point.X(), point.Y(), point.Z()}) {
+                double expected;
+                if (!(input >> expected) || !std::isfinite(expected) || !std::isfinite(coordinate)
+                    || std::abs(coordinate - expected) > 0.001) {
+                    throw std::runtime_error("Converted body disagrees with saved bounds.");
+                }
+            }
+        }
+        components.push_back({1, "Body " + std::to_string(components.size()), solid});
+    }
+    if (!(input >> std::ws).eof()) throw std::runtime_error("Unexpected extra body data.");
 }
 
 // The viewer and measurement rays must share this frame, before any meshing.
@@ -334,13 +366,13 @@ int main(int argc, char** argv) {
     int arg = 1;
     const bool measure = arg < argc && std::string_view(argv[arg]) == "--measure";
     if (measure) ++arg;
-    const bool converted = (argc == 5 || argc == 6) && std::string_view(argv[1]) == "--check-solids";
+    const bool converted = argc >= 5 && argc <= 7 && std::string_view(argv[1]) == "--check-solids";
     if (converted) arg = argc - 1;
     const bool freecad = !converted && arg < argc && std::string_view(argv[arg]) == "--freecad";
     const std::string_view option = (freecad || argc - arg == 2) ? argv[arg++] : "";
     if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep" && !freecad) ||
         (measure && (freecad || !std::filesystem::path(argv[arg]).is_absolute()))) {
-        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES [VOLUME_MM3]] FILE\n"
+        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES [VOLUME_MM3 [BODY_CHECKS]]] FILE\n"
                   << "       formatlas-step-mesh --measure [--iges|--brep] ABSOLUTE_FILE\n"
                   << "       formatlas-step-mesh --freecad DIR\n";
         return 2;
@@ -361,7 +393,13 @@ int main(int argc, char** argv) {
                                                       converted ? nullptr : &components);
         }
         if (converted) check_solids(shape, argv[2], argv[3]);
-        if (converted && argc == 6) check_volume(shape, argv[4]);
+        if (converted && argc >= 6) {
+            std::size_t parsed = 0;
+            const double volume = std::stod(argv[4], &parsed);
+            if (parsed != std::strlen(argv[4])) throw std::runtime_error("Invalid source volume.");
+            check_volume(shape, volume);
+            if (argc == 7) check_bodies(shape, argv[5], components);
+        }
         const auto frame = model_frame(shape);
         if (measure) measure_shape(shape, frame, components);
         else {

@@ -138,6 +138,46 @@ class ConversionTests(unittest.TestCase):
         self.report["export"]["losses"][0]["message"] = "Missing mesh body"
         self.assertFalse(supported(self.report, "sldprt"))
 
+    def test_solidworks_multibody_requires_each_saved_solid(self):
+        self.solidworks()
+        self.model.update(bodies=2, regions=2, shells=2)
+        self.step.update(MANIFOLD_SOLID_BREP=2, CLOSED_SHELL=2)
+        self.assertTrue(supported(self.report, "sldprt"))
+        self.model["occurrences"] = 1
+        self.assertFalse(supported(self.report, "sldprt"))
+        self.model["occurrences"] = 0
+        self.step["CLOSED_SHELL"] = 1
+        self.assertFalse(supported(self.report, "sldprt"))
+
+        def solid(x):
+            return dict(kind="solid", visible=True, status="measured", faces=3,
+                        shells=[dict(role="outer", closed=True)], orientation=dict(consistent=True),
+                        volume=dict(status="measured", value=10, unit="mm3"),
+                        bbox=dict(status="measured", kind="tight", unit="mm",
+                                  min=dict(x=x, y=0, z=0), max=dict(x=x+2, y=2, z=4)))
+
+        bodies = [solid(0), solid(3)]
+        doc = dict(bodies=2, faces=6, closed_volume=dict(status="measured", value=20, unit="mm3"),
+                   orientation={"mixed_faces": []})
+        measure = dict(input=dict(format="sldprt", origin="decoded"), bodies=bodies, document=doc)
+        data = dict(status="ok", refusal=None, generator=self.report["generator"],
+                    decode_report=self.source, measure=measure)
+        self.assertEqual(helper["saved_volume"](data, self.report), 20)
+        records = helper["body_checks"](bodies)
+        self.assertEqual(list(map(float, records.split())), [3, 10, 0, 0, 0, 2, 2, 4,
+                                                            3, 10, 3, 0, 0, 5, 2, 4])
+        b = bodies[1]
+        for record, key, value in [(measure, "bodies", bodies[:1]), (b, "visible", False),
+                                   (b, "kind", "sheet"), (b["shells"][0], "closed", False),
+                                   (b["bbox"], "kind", "approximate"), (b["bbox"]["max"], "x", float("nan")),
+                                   (b["orientation"], "consistent", False), (b["volume"], "value", -10)]:
+            old = record[key]
+            record[key] = value
+            with self.assertRaises(ValueError):
+                helper["saved_volume"](data, self.report)
+                helper["body_checks"](bodies)
+            record[key] = old
+
     def test_solidworks_must_not_lose_referenced_curves_or_surfaces(self):
         self.solidworks()
         item = loss("sldprt", "geometry.carrier-not-transferred")

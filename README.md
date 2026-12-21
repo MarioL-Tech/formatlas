@@ -18,7 +18,7 @@ The prototype changes tools with the active file:
 | Fusion (`.f3d`, experimental) | [Preview single- or multi-body parts](docs/fusion.md) converted locally. Hidden bodies may appear. No measurements, assemblies, history or `.f3z`. Export STEP from Fusion if a file is refused. | Read-only |
 | Inventor (`.ipt`, experimental) | [View a single converted solid](docs/inventor.md) from selected files. No assemblies, drawings, model-state switching, annotations, history or measurements. | Read-only |
 | Alibre (`.AD_PRT`, experimental) | [Preview one saved solid](docs/alibre.md) from selected Alibre Design parts. No assemblies, sheet metal, history or measurements. | Read-only |
-| SOLIDWORKS (`.sldprt`, experimental) | [Preview a saved solid](docs/solidworks.md) from selected single-configuration parts. No assemblies, drawings, history, PMI or measurements. | Read-only |
+| SOLIDWORKS (`.sldprt`, experimental) | [Preview saved solids](docs/solidworks.md) from selected single-configuration parts. Select, hide and isolate individual bodies. No assemblies, drawings, history, PMI or measurements. | Read-only |
 | SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. Browse and isolate parts in supported STEP assemblies. OBJ shows geometry without materials. | Read-only |
 | DXF | Switch between model space and supported paper sheets. Pan and zoom either view. Measure supported lines, circles and arcs or export SVG in model space only. | Read-only |
@@ -54,8 +54,9 @@ included in print snapshots. It clips the displayed surfaces, with no
 filled caps or new CAD faces. The percentage is a display position, not
 a dimension. Turn off **Section** to restore measurements and pins.
 
-For a supported STEP assembly or multi-part FreeCAD preview, click a visible part in the model to
-reveal it in **Components**, or select a part or group in the tree.
+For supported STEP assemblies, multi-part FreeCAD previews and multi-body
+SOLIDWORKS parts, click a visible part in the model to reveal it in
+**Components**, or select a part or group in the tree.
 Click empty space to clear the highlight. While measuring, clicks go
 to the measurement tool. **Hide**, **Show** and **Isolate** affect that
 occurrence, not other copies of the part. **Show all** restores the whole

@@ -34,7 +34,8 @@ ordinary Linux as well as NixOS before claiming distribution support.
 
 ## Next and blocked
 
-**Next: CAD-12, broader CAD coverage.** CAD-01–08 evaluated readers; that
+**Next: CAD-12, major native CAD formats.** Prioritize SOLIDWORKS parts
+and assemblies, Inventor and CATIA. CAD-01–08 evaluated readers; that
 did not finish CAD support. Continue CAD before document layout work.
 Keep measurement pins temporary and tab-local by default.
 
@@ -125,6 +126,15 @@ STEP reader and matches local placements against the original transfer.
 
 ## In review
 
+- **CAD-12 — SOLIDWORKS multi-body parts:** two previously refused parts
+  passed individual solid, volume and placement checks, bringing the
+  public sample result to 21/23. Both include a 3,200 mm³ solid; the
+  other body is 640 or 1,408 mm³. Incorrect individual bounds or volume
+  are rejected even when the total volume matches. A separate assembly
+  probe failed at container decoding, before occurrence resolution.
+  Keep `.sldasm` disabled. A CATPart probe with strict rejection disabled
+  for diagnosis yielded 35 of 40 faces and no solid. Never use that
+  fallback for previews.
 - **CAD-12** — [Alibre saved solids](alibre.md). Of 24 Alibre Design
   28.1.1 parts, 23 passed. All 18 accepted parts with separate STEP
   references matched face counts, tight bounds and volumes. Refused the
