@@ -232,6 +232,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   containing one part in a second file. These are saved references,
   not 3D models. The geometry blocker above remains open.
 
+### Inventor face verification
+
+- **CAD-12 — [Inventor parts](inventor.md):** the FTC-11 converter
+  warning covers both signed radii and self-intersection. Checked four
+  regular ring tori and every trimmed face against the original part,
+  including surface type, area and bounds. FTC-11 now passes (20,624
+  triangles), bringing the NIST set to four of 11. The other ten results
+  are unchanged. Reordered, missing and altered face records were refused.
+
 ## Linux prototype
 
 The first slice uses Rust with `egui` for the desktop shell, Poppler for PDF

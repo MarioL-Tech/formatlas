@@ -1,6 +1,7 @@
 #include "dimensions.hpp"
 #include "step_assembly.hpp"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
@@ -21,6 +22,7 @@
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <gp_Quaternion.hxx>
+#include <gp_Torus.hxx>
 #include <gp_Vec.hxx>
 
 #include <charconv>
@@ -257,7 +259,8 @@ TopoDS_Shape read_freecad(const std::filesystem::path& directory, std::vector<Co
 }
 
 // Check the imported shape, not just the converter's STEP entity counts.
-void check_solids(const TopoDS_Shape& shape, std::string_view bodies, std::string_view faces) {
+void check_solids(const TopoDS_Shape& shape, std::string_view bodies, std::string_view faces,
+                  bool check_face_records) {
     std::size_t solids = 0, face_count = 0;
     if (!shape.IsNull() && shape.ShapeType() == TopAbs_SOLID) {
         solids = 1;
@@ -273,9 +276,16 @@ void check_solids(const TopoDS_Shape& shape, std::string_view bodies, std::strin
         throw std::runtime_error("Unexpected number of converted solid bodies.");
     }
     for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) ++face_count;
+    if (check_face_records && (solids != 1 || face_count < 1 || face_count > 128)) {
+        throw std::runtime_error("Face checks require one solid with 1 to 128 faces.");
+    }
     if (!face_count || std::to_string(face_count) != faces || !BRepCheck_Analyzer(shape).IsValid()) {
         throw std::runtime_error("Converted solid geometry is incomplete or invalid.");
     }
+}
+
+bool matches_property(double actual, double expected) {
+    return std::isfinite(actual) && std::abs(actual - expected) <= expected * 1e-5;
 }
 
 // Compare the imported solid to the volume of the original saved body,
@@ -286,9 +296,29 @@ void check_volume(const TopoDS_Shape& shape, double expected) {
     }
     GProp_GProps properties;
     BRepGProp::VolumeProperties(shape, properties, 1e-8);
-    const double volume = properties.Mass();
-    if (!std::isfinite(volume) || std::abs(volume - expected) > expected * 1e-5) {
+    if (!matches_property(properties.Mass(), expected)) {
         throw std::runtime_error("Converted volume disagrees with the saved solid.");
+    }
+}
+
+bool read_number(std::istringstream& input, double& value) {
+    // Formatted extraction alone would accept adjacent numbers such as 0-1.
+    return (input >> value) && std::isfinite(value) && (input.eof() ||
+        std::isspace(static_cast<char>(input.peek()), std::locale::classic()));
+}
+
+void check_bounds(const TopoDS_Shape& shape, std::istringstream& input, const std::string& entity) {
+    Bnd_Box bounds;
+    BRepBndLib::AddOptimal(shape, bounds, false, false);
+    if (bounds.IsVoid() || bounds.IsOpen()) throw std::runtime_error("Missing " + entity + " bounds.");
+    for (const auto& point : {bounds.CornerMin(), bounds.CornerMax()}) {
+        for (double coordinate : {point.X(), point.Y(), point.Z()}) {
+            double expected;
+            if (!read_number(input, expected) || !std::isfinite(coordinate)
+                || std::abs(coordinate - expected) > 0.001) {
+                throw std::runtime_error("Converted " + entity + " disagrees with saved bounds.");
+            }
+        }
     }
 }
 
@@ -308,22 +338,52 @@ void check_bodies(const TopoDS_Shape& shape, const char* records, std::vector<Co
             throw std::runtime_error("Converted body has unexpected faces.");
         }
         check_volume(solid, volume);
-        Bnd_Box bounds;
-        BRepBndLib::AddOptimal(solid, bounds, false, false);
-        if (bounds.IsVoid() || bounds.IsOpen()) throw std::runtime_error("Missing body bounds.");
-        for (const auto& point : {bounds.CornerMin(), bounds.CornerMax()}) {
-            for (double coordinate : {point.X(), point.Y(), point.Z()}) {
-                double expected;
-                if (!(input >> expected) || !std::isfinite(expected) || !std::isfinite(coordinate)
-                    || std::abs(coordinate - expected) > 0.001) {
-                    throw std::runtime_error("Converted body disagrees with saved bounds.");
-                }
-            }
-        }
+        check_bounds(solid, input, "body");
         components.push_back({1, "Body " + std::to_string(components.size()), solid});
     }
     if (!(input >> std::ws).eof()) throw std::runtime_error("Unexpected extra body data.");
     if (components.size() == 2) components.clear(); // No selector for a single solid.
+}
+
+bool matches_face_kind(const TopoDS_Face& face, std::string_view kind) {
+    const BRepAdaptor_Surface surface(face);
+    const auto type = surface.GetType();
+    if (kind == "plane") return type == GeomAbs_Plane;
+    if (kind == "cylinder") return type == GeomAbs_Cylinder;
+    if (kind != "torus" || type != GeomAbs_Torus) return false;
+    const auto torus = surface.Torus();
+    return std::isfinite(torus.MajorRadius()) && torus.MajorRadius() > torus.MinorRadius()
+        && torus.MinorRadius() > 0;
+}
+
+void check_faces(const TopoDS_Shape& shape, const char* records) {
+    for (const unsigned char byte : std::string_view(records)) {
+        if (byte > 0x7f) throw std::runtime_error("Face checks must be ASCII.");
+    }
+    std::istringstream input(records);
+    input.imbue(std::locale::classic());
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto& face = TopoDS::Face(it.Current());
+        std::string kind;
+        if (!(input >> kind) || !matches_face_kind(face, kind)) {
+            throw std::runtime_error("Converted face has a missing or unexpected surface kind.");
+        }
+        double expected;
+        if (!read_number(input, expected) || expected <= 0) {
+            throw std::runtime_error("Invalid source face area.");
+        }
+        GProp_GProps properties;
+        const double error = BRepGProp::SurfaceProperties(face, properties, 1e-8);
+        if (!std::isfinite(error) || error < 0 || error > 1e-6) {
+            throw std::runtime_error("Could not verify the integral on this CAD face.");
+        }
+        const double area = properties.Mass();
+        if (area <= 0 || !matches_property(area, expected)) {
+            throw std::runtime_error("Converted face disagrees with saved area.");
+        }
+        check_bounds(face, input, "face");
+    }
+    if (!(input >> std::ws).eof()) throw std::runtime_error("Unexpected extra face data.");
 }
 
 // The viewer and measurement rays must share this frame, before any meshing.
@@ -366,13 +426,14 @@ int main(int argc, char** argv) {
     int arg = 1;
     const bool measure = arg < argc && std::string_view(argv[arg]) == "--measure";
     if (measure) ++arg;
-    const bool converted = argc >= 5 && argc <= 7 && std::string_view(argv[1]) == "--check-solids";
+    const bool converted = argc >= 5 && argc <= 8 && std::string_view(argv[1]) == "--check-solids";
+    const bool face_checks = converted && argc == 8;
     if (converted) arg = argc - 1;
     const bool freecad = !converted && arg < argc && std::string_view(argv[arg]) == "--freecad";
     const std::string_view option = (freecad || argc - arg == 2) ? argv[arg++] : "";
     if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep" && !freecad) ||
         (measure && (freecad || !std::filesystem::path(argv[arg]).is_absolute()))) {
-        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES [VOLUME_MM3 [BODY_CHECKS]]] FILE\n"
+        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES [VOLUME_MM3 [BODY_CHECKS [FACE_CHECKS]]]] FILE\n"
                   << "       formatlas-step-mesh --measure [--iges|--brep] ABSOLUTE_FILE\n"
                   << "       formatlas-step-mesh --freecad DIR\n";
         return 2;
@@ -392,13 +453,14 @@ int main(int argc, char** argv) {
             shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.",
                                                       converted ? nullptr : &components);
         }
-        if (converted) check_solids(shape, argv[2], argv[3]);
+        if (converted) check_solids(shape, argv[2], argv[3], face_checks);
         if (converted && argc >= 6) {
             std::size_t parsed = 0;
             const double volume = std::stod(argv[4], &parsed);
             if (parsed != std::strlen(argv[4])) throw std::runtime_error("Invalid source volume.");
             check_volume(shape, volume);
-            if (argc == 7) check_bodies(shape, argv[5], components);
+            if (argc >= 7) check_bodies(shape, argv[5], components);
+            if (face_checks) check_faces(shape, argv[6]);
         }
         const auto frame = model_frame(shape);
         if (measure) measure_shape(shape, frame, components);

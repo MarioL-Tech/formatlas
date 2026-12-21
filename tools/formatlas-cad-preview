@@ -266,6 +266,14 @@ def solidworks_part(source, check, losses):
     )
 
 
+def original_geometry(result, report, source_format):
+    source = result["measure"]["input"]
+    return (result["status"] == "ok" and result["refusal"] is None
+            and result["generator"] == report["generator"]
+            and result["decode_report"]["identity"] == report["decode_report"]["identity"]
+            and source["format"] == source_format and source["origin"] == "decoded")
+
+
 def saved_volume(result, report, source_format="sldprt"):
     """Only use original-body volume as a conversion check, not a UI measurement."""
     measured = result["measure"]
@@ -273,10 +281,7 @@ def saved_volume(result, report, source_format="sldprt"):
     bodies = measured["bodies"]
     model = report["check_report"]["entity_counts"]
     volume = doc["closed_volume"]
-    if (result["status"] == "ok" and result["refusal"] is None
-            and result["generator"] == report["generator"]
-            and result["decode_report"]["identity"] == report["decode_report"]["identity"]
-            and measured["input"]["format"] == source_format and measured["input"]["origin"] == "decoded"
+    if (original_geometry(result, report, source_format)
             and doc["bodies"] == len(bodies) == model["bodies"] and doc["faces"] == model["faces"]
             and all(b["kind"] == "solid" and b["visible"] is True and b["status"] == "measured"
                     and len(b["shells"]) == 1 and b["shells"][0]["closed"] is True
@@ -288,19 +293,67 @@ def saved_volume(result, report, source_format="sldprt"):
     raise ValueError("No verifiable saved solid.")
 
 
+def tight_bounds(box):
+    bounds = [box[end][axis] for end in ("min", "max") for axis in "xyz"]
+    if (box["status"] != "measured" or box["unit"] != "mm" or box["kind"] != "tight"
+            or not all(map(math.isfinite, bounds))):
+        raise ValueError("No verifiable body placement.")
+    return bounds
+
+
 def body_checks(bodies):
     """Ordered per-solid checks prevent a missing or misplaced body hiding in the total."""
     records = []
     for body in bodies:
-        volume, box = body["volume"], body["bbox"]
-        bounds = [box[end][axis] for end in ("min", "max") for axis in "xyz"]
+        volume = body["volume"]
+        bounds = tight_bounds(body["bbox"])
         if not (body["orientation"]["consistent"] is True and body["faces"] > 0
                 and volume["status"] == "measured" and volume["unit"] == "mm3"
-                and math.isfinite(volume["value"]) and volume["value"] > 0
-                and box["status"] == "measured" and box["unit"] == "mm"
-                and box["kind"] == "tight" and all(map(math.isfinite, bounds))):
+                and math.isfinite(volume["value"]) and volume["value"] > 0):
             raise ValueError("No verifiable body placement.")
         records.append(" ".join(map(str, [body["faces"], volume["value"], *bounds])))
+    return " ".join(records)
+
+
+def normalized_inventor(report):
+    return any(loss["code"]["value"]["code"] == "geometry.analytic-surface-normalized"
+               for loss in report["export"]["losses"])
+
+
+def ring_face_checks(result, report, body):
+    # The STEP warning covers both radius sign changes and self-intersection.
+    # Only ordinary ring tori are eligible, and OCCT must verify every trim.
+    faces = result["measure"]["faces"]
+    if not (original_geometry(result, report, "inventor")
+            and 1 <= len(faces) == report["check_report"]["entity_counts"]["faces"] <= 128):
+        raise ValueError(UNSUPPORTED)
+    records = []
+    seen = set()
+    rings = 0
+    for face in faces:
+        carrier = face["carrier"]
+        kind = carrier["kind"]
+        area = face["measures"]["area"]
+        if not (face["body"] == body and face["face"] not in seen
+                and face["status"] == "measured" and face["caveats"] == []
+                and face["orientation"]["consistent"] is True
+                and carrier["analytic"] is True and kind in ("torus", "plane", "cylinder")
+                and area["status"] == "measured" and area["unit"] == "mm2"
+                and math.isfinite(area["value"]) and area["value"] > 0):
+            raise ValueError(UNSUPPORTED)
+        seen.add(face["face"])
+        if kind == "torus":
+            params = carrier["parameters"]
+            major, minor = params["major_radius"], params["minor_radius"]
+            if not (params["form"] == "ring" and major["value"] > minor["value"] > 0
+                    and all(r["status"] == "measured" and r["unit"] == "mm"
+                            and math.isfinite(r["value"]) for r in (major, minor))):
+                raise ValueError(UNSUPPORTED)
+            rings += 1
+        bounds = tight_bounds(face["measures"]["bbox"])
+        records.append(" ".join(map(str, [kind, area["value"], *bounds])))
+    if not rings or rings != report["export"]["census"]["counts"]["TOROIDAL_SURFACE"]:
+        raise ValueError(UNSUPPORTED)
     return " ".join(records)
 
 
@@ -348,6 +401,12 @@ def supported(report, extension="f3d", cache_app=None):
             return False
         bodies = 1
         decode_policy, export_policy = INVENTOR_DECODE, INVENTOR_EXPORT
+        if normalized_inventor(report):
+            if not 1 <= step.get("TOROIDAL_SURFACE", 0) <= model["faces"] <= 128:
+                return False
+            # Conditional on ring_face_checks and native face checks in preview().
+            decode_policy = INVENTOR_DECODE | {("inventor", "sketch.spatial-member-native", "warning")}
+            export_policy = INVENTOR_EXPORT | {("step", "geometry.analytic-surface-normalized", "warning")}
         # STEP can represent a degenerate pole of a cone by a vertex loop
         # instead of an edge loop with one zero-length edge.
         poles = step.get("VERTEX_LOOP", 0)
@@ -395,6 +454,16 @@ def watch_tab():
     os._exit(1)
 
 
+def measure(report, extension, *selectors):
+    with report.open("wb") as stream:
+        subprocess.run(["/cadmpeg", "measure", "--json", *selectors, f"/input.{extension}"],
+                       check=True, timeout=60, stdin=subprocess.DEVNULL, stdout=stream,
+                       stderr=subprocess.DEVNULL)
+    if report.stat().st_size > 8 * MIB:
+        sys.exit(UNSUPPORTED)
+    return json.loads(report.read_bytes())
+
+
 def preview(extension):
     if "--watch" in sys.argv:
         threading.Thread(target=watch_tab, daemon=True).start()
@@ -418,15 +487,13 @@ def preview(extension):
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
     volume_formats = {"sldprt": "sldprt", "ad_prt": "alibre", "ipt": "inventor"}
     if extension in volume_formats:
-        with report.open("wb") as stream:
-            subprocess.run(["/cadmpeg", "measure", "--json", f"/input.{extension}"], check=True,
-                           timeout=60, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.DEVNULL)
-        if report.stat().st_size > 8 * MIB:
-            sys.exit(UNSUPPORTED)
-        measured = json.loads(report.read_bytes())
+        measured = measure(report, extension)
         args.append(str(saved_volume(measured, result, volume_formats[extension])))
         if model["bodies"] > 1 or extension == "ipt":
             args.append(body_checks(measured["measure"]["bodies"]))
+        if extension == "ipt" and normalized_inventor(result):
+            body = measured["measure"]["bodies"][0]["body"]
+            args.append(ring_face_checks(measure(report, extension, "--faces"), result, body))
     subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL)
 
 
