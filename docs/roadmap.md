@@ -350,6 +350,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   None of its 20 positions occurs in the first mesh. Both decoder
   versions agreed. The disk's role and visibility are unresolved:
   neither discard it nor append it to the solid by default.
+- **CAD-12 — older NX MTC displays remain blocked:** the cover and
+  polycarbonate window contain JT 9.4 DM 9.8 scenes with stored temporary
+  filenames. No paths were resolved. Both cadmpeg versions returned
+  identical graphics. The cover has 278 face groups and Euler −48,
+  the window 35 and −18. Edge pairing and vertex fans pass before and
+  after packing, and both areas agree within 5 ppm. But the scenes
+  declare 8,041 and 3,132 polygons while only 6,451 and 2,460 triangles
+  are accounted for. A closed mesh alone does not explain the gaps.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22
