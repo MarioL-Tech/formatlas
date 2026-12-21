@@ -15,7 +15,8 @@ or for original-geometry measurements, export a self-contained STEP file.
 
 - A nested V5_CFV2 part with one visible 3D representation and three
   auxiliary references, a compact Split scene, or a ring-shaped part
-  with a separate coordinate system. The reader checks the
+  with a separate coordinate system. A second four-allocation layout
+  contains a solid followed by three placed coordinate systems. The reader checks the
   scene hierarchy, visible allocation list, ancestor identities, visibility
   overrides and main body selection. No CATProduct or CATDrawing support.
 - Compressed display positions, one short face count, one- or two-byte handles
@@ -41,6 +42,14 @@ or for original-geometry measurements, export a self-contained STEP file.
   split a shared circular trim only at a point that agrees with both
   faces. Keep the saved mesh if the three subdivision passes could
   exceed 100,000 triangles, change winding or collapse display vertices.
+- For the three-coordinate-system layout, follow each material feature's
+  input back to the previous solid result. The saved fillet is followed
+  by four construction points, not another solid. The final three points
+  supply the axis origins. Verify each triad separately; never apply its
+  placement to the part. Keep the saved plane and cylinder triangles.
+  Only here, allow an extended first edge count (255–1,024) and up to
+  one binary32 spacing of the center coordinate, capped at 0.000031 mm,
+  when checking rounded face bounds, planes, cylinders and circular edges.
 - Limits: 16 MiB file, 512 KiB per directory, 1,024 stream descriptors
   with up to eight extents each,
   2 MiB main display stream, 16,384 part entities, 254 faces, 65,535
@@ -63,7 +72,7 @@ An independent reader matched both uses of all 53 edges and all 34
 native vertices. Three planes and a cylinder had analytic parameters;
 the remaining 17 faces did not.
 
-Two of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
+Three of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
 reader matched all 7,580 triangles, 24 edges and 16 vertices. Four
 half-torus faces, four cylindrical faces and two planes form a single
 closed surface. Its display volume is about 0.14% below the analytic
@@ -77,6 +86,13 @@ segments to 224 and 160. Across the coaxial curved faces, the largest
 deviation sampled at triangle edge midpoints and centroids fell from
 0.333 mm to under 0.0057 mm. This is a display check on one part,
 not a tolerance guarantee or a precision model.
+
+For CTC-03 CT5290, an independent reader matched 5,932 triangles,
+2,934 positions, 354 two-sided edges and 236 tagged vertices. The
+62 planar faces and 58 cylindrical faces form one closed shell.
+All 1,647 visualization groups were checked, including the saved solid
+output and the three separate datum groups. This checks the saved
+display, not which annotation capture CATIA would activate.
 
 Format reference: the cadmpeg project's
 [CATIA specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/catia.md),

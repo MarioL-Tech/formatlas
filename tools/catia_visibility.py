@@ -160,12 +160,12 @@ def _visual_value(reader):
     return None
 
 
-def _dimension_style(reader, catalog):
-    """Consume only the observed non-entity NUM.DIMM line style."""
+def _dimension_style(reader, catalog, style='VPLine'):
+    """Consume a scoped numeric annotation's nested style selector and value."""
     at = reader.skip(3)
     _require(reader.data[at:reader.at] == b'\x8d\x84\x8f')
     line = reader.selector()
-    _require(line < len(catalog) and catalog[line] == 'VPLine')
+    _require(line < len(catalog) and catalog[line] == style)
     at = reader.skip(12)
     _require(reader.data[at:at+4] == b'\x83\x82\x87\xe6'
              and math.isfinite(unpack_from('<d', reader.data, at+4)[0]))
@@ -229,7 +229,7 @@ class _FieldOf(NamedTuple):
     field: str
 
 
-def _graph_fields(record, catalog, expected, *, payload=None):
+def _graph_fields(record, catalog, expected, *, payload=None, exact=False):
     """Read requested scalar/list/field-of values without leaving unparsed segments."""
     data = record.data
     payload = _graph_payload(record) if payload is None else payload
@@ -245,6 +245,7 @@ def _graph_fields(record, catalog, expected, *, payload=None):
     payload.end -= 1
     while payload.at < payload.end and payload.peek() != 0xfe:
         key = field(payload)
+        _require(not exact or key in expected, 'unexpected CATPrtCont field')
         if payload.peek() == 0xfd:
             payload.byte()
             value = _FieldOf(payload.integer('feature'), field(payload))
@@ -343,7 +344,7 @@ def _mixed_terminal_row(source, graph, options, catalog):
     return (identity, delimiter), owner
 
 
-def _mixed_fields(prt, info, source, graph, catalog, parent, expected):
+def _mixed_fields(prt, info, source, graph, catalog, parent, expected, *, exact=False):
     """Bind a compact class's paired 7C09 payload to its separator head."""
     entity = _Reader(prt, source.at, source.end)
     _require(entity.byte() in (0, 2))
@@ -363,7 +364,161 @@ def _mixed_fields(prt, info, source, graph, catalog, parent, expected):
         if lead == 0x54:
             head.integer('feature')  # Storage is not an owner reference.
     _require(head.at == head.end, 'unexpected CATPrtCont owner head data')
-    return _graph_fields(graph, catalog, expected, payload=payload)
+    return _graph_fields(graph, catalog, expected, payload=payload, exact=exact)
+
+
+_PLACED_HEADER = (b'OSMX\xa7\x82\x00G\x00\x00\x00NOTHING-CNEXTINFOS-UpdateVersion-StreamBlock-'
+                  b'SafeEarlyBlock-StrongEarly\x0cV5R29SP3HF0\xe7\x04LS=0')
+
+
+def _placed_visibility(reader, catalog, entities, inline_class, required):
+    """The annotation capture is not a show/hide directive on the main body."""
+    tolerances = {'CATTPSToleranceWithDRF', 'CATTPSToleranceWithoutDRF'}
+    widths = {'FromArtToShape': (2, 3), 'VPPoint': (2, 4, 6, 7, 8),
+              'vertical_callout_offset': (5, 8)}
+
+    def take(packet):
+        start = reader.skip(len(packet))
+        _require(reader.data[start:reader.at] == packet)
+
+    for ident in entities:  # Serialized order, including all annotation rows.
+        count = reader.integer('visual') - 1
+        _require(0 <= count <= (reader.end-reader.at)//2)
+        keys = set()
+        for _ in range(count):
+            index = reader.selector(extended_visual=True)
+            _require(index <= len(catalog))
+            key = catalog[index] if index < len(catalog) else None
+            _require(key not in keys)
+            keys.add(key)
+            if key == 'VPGlobal' or key in widths:
+                take(b'\x8e')
+                size = reader.byte() - 0xe7
+                take(b'\x84')
+                _require(1 <= size <= 8)
+                flags = reader.data[reader.skip(size)]
+                if key == 'VPGlobal':
+                    _require(flags in (0, 1, 9) and not (flags == 9 and ident in required),
+                             'hidden or unknown CATPrtCont visibility')
+                else:
+                    _require(size in widths[key])
+            elif key == 'VPLine':
+                take(b'\x83\x82')
+            elif key in ('center_offset', 'vertical_offset', 'TPSExtLineLength', 'NumericalFormatProperty'):
+                take(b'\x87')
+                tag = reader.byte()
+                _require(tag in (0xe6, 0xe8))
+                if tag == 0xe6:
+                    _require(math.isfinite(unpack_from('<d', reader.data, reader.skip(8))[0]))
+            elif key == 'NUM.DINC':
+                _require(inline_class(ident) in tolerances)
+                _dimension_style(reader, catalog, 'TPSTolNumDisplay')
+            elif key == 'TPSManageViewMode':
+                _require(inline_class(ident) in tolerances | {'CATTPSReferenceFrame'})
+                take(b'\x86\x80')
+                _require(reader.word() in (20111, 21011, 30111))
+            elif key in ('TPSManageHideShowBody', None):
+                _require(inline_class(ident) == 'CATTPSCapture')
+                take(b'\x83\x81')
+            else:
+                raise ValueError('unsupported placed CATPrtCont visualization property')
+        if 'TPSManageHideShowBody' in keys or None in keys:
+            _require(keys == {'TPSManageHideShowBody', None})
+    _require(reader.at == reader.end)
+
+
+def _check_placed(prt, rows, sources, graph, visual, catalog, ancestors, datums):
+    """Follow the main body's result chain, not its later in-work datum."""
+    entities = _unique_entities(rows)
+    objects = [graph.frame(9) for _ in rows]
+    _require(graph.at == graph.end and all(r.at < r.end for r in objects))
+    part, body, result = ancestors
+    roster = {'_FtrList': tuple}
+
+    def cls(ident):
+        _require(ident in entities)
+        return _class_name(prt, entities[ident], catalog)
+
+    def inline_class(ident):
+        _require(ident in entities)
+        ordinal, start, end = entities[ident]
+        definition = _Reader(prt, sources[ordinal].at, end)
+        _require(start is None and definition.byte() == 3)
+        alias, kind = (definition.selector(feature=True) for _ in range(2))
+        _require(0 <= alias < len(catalog) and 0 <= kind < len(catalog)
+                 and definition.at == definition.end)
+        return catalog[kind]
+
+    def fields(ident, parent, expected, *, exact=False):
+        _require(ident in entities)
+        info = entities[ident]
+        i = info[0]
+        values = _mixed_fields(prt, info, sources[i], objects[i], catalog, parent, expected, exact=exact)
+        children = values.get('_FtrList', ())
+        _require(len(set(children)) == len(children) and all(j in entities for j in children))
+        return values
+
+    _require(tuple(map(cls, ancestors)) == ('MechanicalPart', 'HybridBody', 'EdgeFillet'))
+    root = fields(part, None, dict(roster, MainTool=int, CurrentFeature=int, _PartProperties=int,
+                                   _DefaultValuesObject=int, _ReferencePlanes=tuple), exact=True)
+    top = root.get('_FtrList', ())
+    _require(len(top) == 10 and top[3] == root.get('MainTool') == body and top[6:9] == datums
+             and root.get('_ReferencePlanes') == top[:3] and root.get('_PartProperties') == top[4]
+             and cls(root.get('_DefaultValuesObject')) == 'DefaultValuesBag'
+             and tuple(map(cls, top[:9])) == ('GSMPlane',)*3 + ('HybridBody', 'MechanicalPartProperties',
+                 'TTRSSet', 'AxisSystem', 'AxisSystem', 'AxisSystem') and inline_class(top[9]) == 'CATTPSSet')
+    _require(fields(top[4], part, {'ResultIN': int}).get('ResultIN') == body)
+    members = fields(body, part, roster, exact=True).get('_FtrList', ())
+    _require(6 <= len(members) <= 512 and members[-5] == result
+             and members[-1] == root.get('CurrentFeature') and not set(top).intersection(members))
+    previous = output = None
+    for ident in members[:-4]:
+        kind = cls(ident)
+        if kind == 'GSMPlane':
+            plane = fields(ident, body, dict(roster, TypeObject=int), exact=True)
+            _require(cls(plane.get('TypeObject')) == 'GSMPlaneOffset')
+            fields(plane['TypeObject'], ident, {})
+            continue
+        _require(kind in ('Pad', 'Pocket', 'Hole', 'RectPattern', 'EdgeFillet', 'Chamfer'))
+        item = fields(ident, body, dict(roster, ResultIN=_FieldOf, ResultOUT=int, ConicRatio=int,
+                                       RibbonList=tuple), exact=kind == 'EdgeFillet')
+        children = item.get('_FtrList', ())
+        output = item.get('ResultOUT')
+        _require(children and children[0] == output and cls(output) == 'Solid')
+        fields(output, ident, {}, exact=True)
+        if previous is None:
+            _require(kind == 'Pad' and 'ResultIN' not in item)
+        else:
+            _require(item.get('ResultIN') == _FieldOf(previous, 'ResultOUT'))
+        if kind == 'EdgeFillet':
+            ratio = item.get('ConicRatio')
+            ribbons = item.get('RibbonList', ())
+            _require(ratio in children and cls(ratio) == 'Real' and ribbons
+                     and len(set(ribbons)) == len(ribbons) and set(ribbons) <= set(children)
+                     and all(cls(j) == 'CstEdgeRibbon' for j in ribbons))
+        previous = ident
+    _require(previous == result)
+
+    # The final four body members are points, not later material operations.
+    # The last three are the origins of the separate saved axis groups.
+    for point in members[-4:]:
+        _require(cls(point) == 'GSMPoint')
+        datum = fields(point, body, dict(roster, TypeObject=int), exact=True)
+        _require(cls(datum.get('TypeObject')) in ('GSMPointCenter', 'GSMPointCoord'))
+        fields(datum['TypeObject'], point, {})
+    for axis, point in zip(datums, members[-3:]):
+        data = fields(axis, part, dict(roster, _Coord=tuple, _Origin=int, _XAxis=int, _YAxis=int), exact=True)
+        refs = data.get('_FtrList', ())
+        _require(len(refs) in (12, 14) and data.get('_Origin') == point and data.get('_Coord') == refs[:12]
+                 and tuple(map(cls, refs[:12])) == ('LENGTH',)*3 + ('Real',)*9)
+        if len(refs) == 14:
+            _require((data.get('_XAxis'), data.get('_YAxis')) == refs[12:]
+                     and all(cls(i) == 'FeatureREDGE' for i in refs[12:]))
+        else:
+            _require('_XAxis' not in data and '_YAxis' not in data)
+        for ref in refs:
+            fields(ref, axis, {})
+    _placed_visibility(visual, catalog, entities, inline_class, {*ancestors, *datums, output})
 
 
 def _check_mixed(prt, rows, sources, graph, visual, catalog, ancestors, datums):
@@ -477,34 +632,44 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
     The caller must already have verified all BagRep vis bytes are 1 and
     that the allocation slot appears in CATSeeBodyCont. For mixed=True, the
-    caller must also verify the empty *saved-scene* datum group and axis triad.
+    caller must also verify the saved datum groups and axis triads.
     """
     _require(isinstance(prt, bytes), 'expected CATPrtCont bytes')
     _require(isinstance(ancestors, list) and len(ancestors) == 3
              and all(type(i) is int and 0 < i < 1 << 32 for i in ancestors)
              and len(set(ancestors)) == 3, 'expected three distinct CATPrtCont ancestors')
-    pos = prt.find(b'\x7c\x05')
-    _require(pos >= 0)
-    stream = _Reader(prt, pos)
+    placed = mixed and isinstance(datums, tuple) and len(datums) == 3
+    if placed:
+        _require(prt.startswith(_PLACED_HEADER))
+        stream = _Reader(prt, len(_PLACED_HEADER))
+        catalog_at = stream.word()
+        stream.frame(12)
+        _require(stream.byte() == 0xe3 and stream.byte() == 0x1a)
+        table = stream.frame(4)
+    else:
+        pos = prt.find(b'\x7c\x05')
+        _require(pos >= 0)
+        stream = table = _Reader(prt, pos)
     rows = []
     entity_frames = []
-    while prt.startswith(b'\x7c\x05', stream.at):
+    while prt.startswith(b'\x7c\x05', table.at, table.end):
         _require(len(rows) < 16_384, 'CATPrtCont entity limit exceeded')
-        frame = stream.frame(5)
+        frame = table.frame(5)
         if mixed:
             entity_frames.append(_Reader(prt, frame.at, frame.end))
         rows.append(_entity(frame))
-    _require(stream.byte() == 0xde)
+    _require(table.byte() == 0xde and (not placed or table.at == table.end))
     graph = stream.frame(8)
     visual = stream.frame(0x0b)
-    _require(stream.byte() == 0xfe)
+    _require(stream.byte() == 0xfe and (not placed or stream.at == catalog_at))
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
     if mixed:
-        _require(sibling is None and isinstance(datums, tuple) and len(datums) == 2
+        _require(sibling is None and isinstance(datums, tuple) and len(datums) in (2, 3)
                  and all(type(i) is int and 0 < i < 1 << 32 for i in datums)
-                 and len(set((*ancestors, *datums))) == 5, 'expected mixed CATPrtCont datums')
-        _check_mixed(prt, rows, entity_frames, graph, visual, catalog, ancestors, datums)
+                 and len(set((*ancestors, *datums))) == 3+len(datums), 'expected mixed CATPrtCont datums')
+        check = _check_placed if placed else _check_mixed
+        check(prt, rows, entity_frames, graph, visual, catalog, ancestors, datums)
         return
     entities = _unique_entities(rows)
     _require(all(ident in entities for ident in ancestors), 'unknown CATPrtCont ancestor')

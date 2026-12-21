@@ -109,18 +109,20 @@ def declared(outer, kind):
     return one(s for name, s in outer if name == values[2])
 
 
-def axis_system(data, slot):
-    """The second allocation is a datum triad, not another solid."""
+def axis_system(data, slot, *, placed=False):
+    """Verify a datum triad, not another solid or a part transform."""
     require(len(data) == 376 and data.startswith(b"\0\x64\xff\x89\xfe\xff\xff\0\0\x04" + FRAME)
             and le(data, 38) == slot and data[42:47] == b"\xff\xff\x02\0\x07")
     # Origin, labelled x/y/z directions and three coordinate planes.
     pos, previous = 47, slot
+    style = data[pos+29-6]  # Third byte of the origin record's eight-byte trailer.
+    require(style == 4 or (placed and style == 12))
 
     def record(kind, size):
         nonlocal pos, previous
         entry = data[pos:pos+size]
         require(entry[0] == kind and le(entry, 1) > previous and entry[5:7] == bytes(2)
-                and entry.endswith(b"\0\x14\x04" + b"\xff"*5))
+                and entry.endswith(bytes((0, 0x14, style)) + b"\xff"*5))
         previous = le(entry, 1)
         pos += size
         return entry[7:-8]
@@ -128,15 +130,25 @@ def axis_system(data, slot):
     point = record(0x54, 29)
     origin = point[2:]
     require(point[:2] == b"\x05\x01" and all(math.isfinite(x) for x in struct.unpack("<3f", origin)))
+    if placed:
+        require(data[26:38] == origin)
+    directions = []
     for i, label in enumerate(b"xyz"):
-        direction = tuple(float(j == i) for j in range(3))
-        require(record(0x55, 44) == origin + struct.pack("<3f", *direction)
-                + b"\x0a\0\x01\x01" + bytes([label]))
+        row = record(0x55, 44)
+        require(row[:12] == origin and row[24:] == b"\x0a\0\x01\x01" + bytes([label]))
+        direction = struct.unpack_from("<3f", row, 12)
+        require(abs(math.hypot(*direction)-1) < 1e-6
+                and all(abs(dot(direction, v)) < 1e-6 for v in directions))
+        if not placed:
+            require(row[12:24] == struct.pack("<3f", *(float(j == i) for j in range(3))))
+        directions.append(direction)
+    require(math.dist(cross_product(*directions[:2]), directions[2]) < 1e-6)
     for i in (2, 0, 1):
         plane = record(0x56, 56)
         u, v = struct.unpack_from("<3f", plane, 12), struct.unpack_from("<3f", plane, 24)
         require(plane[:12] == origin and plane[36:] == struct.pack("<fB", 10., 1)
-                and u[i] == v[i] == 0 and abs(math.hypot(*u)-1) < 1e-6
+                and dot(u, directions[i]) == dot(v, directions[i]) == 0
+                and abs(math.hypot(*u)-1) < 1e-6
                 and abs(math.hypot(*v)-1) < 1e-6 and abs(dot(u, v)) < 1e-6)
     require(pos == len(data))
 
@@ -166,6 +178,9 @@ def representation(data):
 
     sibling = datums = None
     mixed = False
+    # In the four-child variant the solid precedes three rotated datum
+    # systems. The older five-child scene instead ends in a hidden group.
+    placed = count == 4 and le(main, 47) == 4
     if count == 1:
         # A root with a fixed appearance extension, one body, an empty
         # sibling group and the current Split. Do not infer extra shapes.
@@ -182,6 +197,9 @@ def representation(data):
     elif count == 2:
         pos, root = group(6, b"\0\0\x05", 3)
         pos, body = group(pos, b"\0\x62\0\x30\x04", 1)
+    elif placed:
+        pos, root = group(6, b"\0\0\x05", 4)
+        pos, body = group(pos, b"\0\x62\0\0\x04", 1)
     else:
         pos, root = group(6, b"\0\0\x05", 5)
         for slot in slots[:3]:
@@ -195,7 +213,7 @@ def representation(data):
     end = pos + 3 + le(main, pos + 3)
     h = pos + 10
     require(main.startswith(b"\0\x30\x04" + FRAME, pos + 7)
-            and le(main, h + 28) == slots[0 if count == 2 else -1] and h + 32 < end)
+            and le(main, h + 28) == slots[0 if count == 2 or placed else -1] and h + 32 < end)
     rep = main[h+32:end]
     if count == 1:
         require(main[end:] == unit and rep[5] < 255)
@@ -215,6 +233,19 @@ def representation(data):
                 and 0 not in (parent, axes) and len({root, body, feature, parent, axes}) == 5)
         axis_system(main[pos:-4], slots[1])
         datums = parent, axes
+    elif placed:
+        require(rep[5] == 255 and main[h:h+28] == main[pos-42:pos-14])
+        pos = end
+        ids = []
+        for slot in slots[1:]:
+            pos, ident = group(pos, b"\0\x62\0\0\x04", 1)
+            require(main[pos-42:pos-14] == main[pos+10:pos+38])
+            axis_system(main[pos:pos+376], slot, placed=True)
+            ids.append(ident)
+            pos += 376
+        require(main[pos:] == struct.pack("<f", 1.))
+        datums = tuple(ids)
+        mixed = True
     else:
         # The final node is an empty hidden group, never another shape.
         require(rep[5] == 255 and end + 51 == len(main)
@@ -222,7 +253,8 @@ def representation(data):
                 and main[end+37:] == b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
     check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature],
                      sibling=sibling, datums=datums, mixed=mixed)
-    return rep, surf, count == 2, mixed
+    axis_count = 3 if placed else int(count == 2)
+    return rep, surf, axis_count, mixed
 
 
 def positions(rep, mixed=False):
@@ -363,16 +395,19 @@ def trim_faces(rep, start, width):
     return one(candidates), rows[-1] + 8
 
 
-def coordinate_roundoff(center):
+def coordinate_roundoff(center, axes=1):
     # One binary32 spacing covers independent rounding of a point and
     # its center. Never use a large world offset to excuse a poor fit.
     magnitude = max(map(abs, center))
-    return min(2e-6, math.ldexp(1., math.frexp(magnitude)[1] - 24)) if magnitude else 0.
+    limit = 2**-15 if axes == 3 else 2e-6
+    return min(limit, math.ldexp(1., math.frexp(magnitude)[1] - 24)) if magnitude else 0.
 
 
 def check_face(surf, pos, cells, frame, points, compact, axes=False):
     """Match the saved display against the parallel analytic face roster."""
     length, zero, marker, kind = struct.unpack_from("4B", surf, pos+4)
+    if axes == 3:
+        require(kind in (0x32, 0x33) and (kind == 0x32) == (frame is not None))
     if compact and length == zero == 0:
         kind = None  # freeform: bounds only, never infer an analytic surface
     else:
@@ -387,17 +422,20 @@ def check_face(surf, pos, cells, frame, points, compact, axes=False):
     require(tolerance > 0)
     samples = {points[i] for triangle in cells for i in triangle}
     for xyz, center, half in zip(zip(*samples), box[:3], box[3:6]):
-        require(abs(min(xyz) - (center-half)) <= tolerance
-                and abs(max(xyz) - (center+half)) <= tolerance)
+        limit = max(tolerance, coordinate_roundoff((center,), axes)) if axes == 3 else tolerance
+        require(abs(min(xyz) - (center-half)) <= limit
+                and abs(max(xyz) - (center+half)) <= limit)
     require(all(math.dist(p, box[6:9]) <= box[9] + tolerance for p in samples))
     if kind == 0x32:
         require(frame is not None)
+        if axes == 3:
+            tolerance = max(tolerance, coordinate_roundoff(box[6:9], axes))
         require(all(abs(dot(subtract(p, box[6:9]), frame)) <= tolerance for p in samples))
     elif kind is not None:
         origin_x, origin_y, origin_z, x, y, value = struct.unpack_from(">6f", surf, pos+8)
         require(x*x + y*y <= 1.0001 and math.isfinite(value) and value != 0)
         if axes and kind == 0x33:
-            tolerance = max(tolerance, coordinate_roundoff((origin_x, origin_y, origin_z)))
+            tolerance = max(tolerance, coordinate_roundoff((origin_x, origin_y, origin_z), axes))
         axis = (x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value))
         if kind == 0x38:
             # Only ring tori have an unambiguous radial direction everywhere.
@@ -422,6 +460,8 @@ def edge_support(surf, pos, line, boundaries, circles, axes):
     """Each native edge lists the two faces sharing its display segments."""
     require(surf[pos] == 0x60 and le(surf, pos + 1) != 0)
     kind = struct.unpack_from("<H", surf, pos+5)[0]
+    if axes == 3:
+        require((kind == 2 and len(line) == 2) or (kind == 18 and len(line) >= 3))
     pos += 7
     if kind:
         require(kind in (2, 18) and surf[pos:pos+2] == (b"\x33\x36" if kind == 2 else b"\x33\x37"))
@@ -430,7 +470,7 @@ def edge_support(surf, pos, line, boundaries, circles, axes):
             circle = struct.unpack_from(">4f", surf, pos)
             tolerance = max(1e-6, circle[3]*1e-6)
             if axes:
-                tolerance = max(tolerance, coordinate_roundoff(circle[:3]))
+                tolerance = max(tolerance, coordinate_roundoff(circle[:3], axes))
             require(math.isfinite(circle[3]) and circle[3] > 0 and all(
                 abs(math.dist(p, circle[:3]) - circle[3]) <= tolerance for p in line))
             for a, b in zip(line, line[1:]):
@@ -451,8 +491,14 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, axes):
     for kind in (1, 2):
         require(rep.startswith(bytes([1, kind]), pos))
         n = rep[pos+2]
-        require(0 < n < 255)
         pos += 3
+        if axes == 3 and kind == 1:
+            require(n == 255)
+            n = le(rep, pos)
+            require(255 <= n <= 1024)
+            pos += 4
+        else:
+            require(0 < n < 255)
         for _ in range(n):
             require(rep[pos] == 2)
             size = rep[pos+1]
@@ -763,8 +809,8 @@ def ring_display(triangles, surfaces, circles):
     return triangles
 
 
-def mesh(rep, surf, axes=False, mixed=False):
-    require(not mixed or axes)
+def mesh(rep, surf, axes=0, mixed=False):
+    require(axes in (0, 1, 3) and (not mixed or axes) and (axes != 3 or mixed))
     points, start = positions(rep, mixed)
     normals = packed_normals(rep, start) if axes else []
     curved = set()
@@ -773,6 +819,8 @@ def mesh(rep, surf, axes=False, mixed=False):
     if compact:
         require(rep[start] == 255 and le(rep, start+1) == 2*len(points))
     faces, pos = trim_faces(rep, start, width)
+    if axes == 3:
+        require(not compact and len(set(points)) == len(points))
     used = set()
     edges = {}
     triangles = []
@@ -833,6 +881,9 @@ def mesh(rep, surf, axes=False, mixed=False):
         # No carrier for freeform faces. Keep the saved triangle order,
         # positions and boundaries, including adjoining analytic faces.
         handles = iter(ids for cells, _ in faces for ids in cells)
+    elif axes == 3:
+        # Preserve the complete saved trim triangulation on placed-datum parts.
+        check_packing(triangles, center, scale)
     elif axes:
         require(any(s and s.torus for s in surfaces))
         if mixed:
@@ -853,6 +904,10 @@ def mesh(rep, surf, axes=False, mixed=False):
         ids = next(handles) if compact else (None, None, None)
         for p, i in zip((a, b, c), ids):
             normal = (surface.normal(p) if surface else None) or flat
+            if axes == 3:
+                if not surface:
+                    normal = faces[face][1]
+                require(dot(normal, flat) > (0.99 if surface else 0.99999))
             if compact and (face, i) in shading:
                 smooth = unit(shading[face, i])
                 if smooth and dot(smooth, flat) > 0.5:

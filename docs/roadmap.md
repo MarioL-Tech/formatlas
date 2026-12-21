@@ -377,8 +377,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   Independently matched 940 triangles, 48 faces, 752 directed
   boundary segments, 128 edges and 84 vertices. All 470 distinct
   positions have a single connected fan. Check the current fillet
-  separately from the earlier solid and pocket. Twelve other NIST
-  layouts still lack verified scenes or geometry.
+  separately from the earlier solid and pocket.
+
+- **CAD-12 — CATIA placed coordinate systems:** NIST CTC-03 CT5290
+  has 19 linked material results. The last fillet owns the saved solid;
+  the current feature is instead the last of four construction points.
+  Verified all 1,647 visualization groups, three separate datum systems
+  and their origins. Preserved all 5,932 triangles and independently
+  matched 120 faces, 6,104 directed trim segments, 354 edges and 236
+  vertices. The largest position discrepancy after packing was under
+  0.000012 mm. Three of 14 public parts now open; both supplied displays
+  are unchanged. No general history replay or solid measurements.
 
 - **CAD-12 — CATIA ring roundness:** on FTC-11 CT5315, splitting one
   edge at a time left coarse chords on narrow blends. Simultaneous
