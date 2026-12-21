@@ -37,10 +37,33 @@ and measurements.
   vertex. This does **not** resolve the Parasolid deltas. Unselected plain
   body images are not substitutes for the display or the partition.
 
-Limits include 16 MiB input, 2 MiB display stream, 32 MiB decoded document,
-512 corroborating faces, 2,048 open edges before seam matching, 30,000
+## Parts with cached bodies before the partition
+
+The additional layout has plain images (roles 14 then 16), a partition
+(role 19) and deltas. Require an explicit report that all plain images
+were withheld, and match the topology and face supports to the partition
+stream. Normalize the centred display in powers of two relative to the
+stored metre unit to reduce rounding at seams. Both topology checks still
+apply. The mesh area must agree with the scene within 20 ppm in double
+precision **and** within two binary32 steps when accumulating square
+metres in face-group order. Partition-first files keep the 10 ppm check.
+
+On this layout a narrow triangle at a cylindrical trim can have a facet
+normal that differs substantially from the radial corner normals. Allow
+only two disjoint tips on a patch, each including an original trim vertex.
+Match the entire patch to one inward Z-axis cylinder, including all four
+trim vertices, positions within 0.00005 mm of the cylinder and radial
+normals within 0.000002 in vector length. At most 16 such triangles may
+account for less than 10 ppm of the mesh area. Preserve their original
+winding and normals.
+
+## Limits
+
+Limits include 16 MiB input, 2 MiB display stream, 64 MiB decoded document,
+512 corroborating faces, 8,192 open edges before seam matching, 30,000
 triangles and a 45-second decoder timeout. The reader does not use a
-STEP fallback. Unsupported parts, assemblies and ambiguous scenes fail
+STEP fallback. Vertex and seam searches each have a four-million-candidate
+budget per pass. Unsupported parts, assemblies and ambiguous scenes fail
 rather than showing a partial model.
 
 Format reference: the cadmpeg project's

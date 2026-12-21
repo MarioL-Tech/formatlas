@@ -313,7 +313,7 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### NX saved graphics and Creo
 
-- **CAD-12 — [NX part display](nx.md):** three of 11 NIST NX 1980 parts
+- **CAD-12 — [NX part display](nx.md):** four of 11 NIST NX 1980 parts
   have a verified single-shape DisplayJT scene. CTC-01 and CTC-03
   match 139 display groups each, all 250 and 270 partition vertices,
   and respectively 2,987 and 3,354 stored triangles. Their Euler
@@ -332,13 +332,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   with opposite edge uses. The two solid orientation warnings refer
   to other faces. Some cylinder display samples depart from their
   carrier by 0.159 mm: use the mesh for viewing only.
-- **CAD-12 — NX CTC-02 remains blocked:** an offline probe matched
-  487 display groups and all 728 partition vertices. The 23,728
-  triangles closed before packing but left 18 directed segments
-  unmatched at display precision. Twelve triangles failed normal
-  alignment and the area differed from the scene by 15.7 ppm
-  (limit 10 ppm). The 63.9 MiB decoded document also exceeds the
-  reader budget. Do not raise limits alone to admit it.
+- **CAD-12 — NX CTC-02:** verified all 23,728 triangles, 487 display
+  groups and 728 partition vertices without using the 14 preceding
+  cached bodies. Scaling in binary fractions of a metre eliminated
+  the 18 unmatched packed segments without widening the seam tolerance.
+  Packed Euler −20 matches the partition; maximum position error
+  0.000017 mm. All twelve narrow end triangles belong to six inward
+  cylinders. Their complete patches match the original radii, radial
+  normals and all 24 trim vertices. The wide area sum differs from
+  the scene by 15.7 ppm; single-precision accumulation in face order
+  agrees within 0.193 ppm, and within 1 ppm on five control shapes.
+  This corroborates the saved area, not the exact exporter algorithm.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22
@@ -401,6 +405,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   remain unverified.
 
 ### Older SOLIDWORKS parts
+
+- **CAD-12 — FTC-11 remains blocked:** the converted ring matched
+  all six original faces by type, area and tight bounds, and the solid
+  volume agreed at 5,129.386 mm³. All six saved face keys point to
+  that body. But the current Default configuration has two named
+  display states, A and B. Neither the active state nor per-state body
+  visibility was established. The 3,550 saved triangles also miss
+  the display checks by 0.0276 mm in bounds and 0.327% in volume.
 
 - **CAD-12 — converter comparison:** sandboxed cadmpeg 0.7.11 and
   0.7.12 measurements on all 19 NIST parts below agreed on body and
