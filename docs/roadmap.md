@@ -328,8 +328,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   23,121 corners, 156 groups and 249 partition vertices. The packed
   mesh has 4,112 distinct positions after seam comparison and Euler
   characteristic −18, matching the partition. No source facets changed.
-  Two conflicting face orientation readings in the separate solid
-  conversion still rule out using that conversion for geometry.
+  Partition edges 1861 and 1846 each join the torus to a cylinder
+  with opposite edge uses. The two solid orientation warnings refer
+  to other faces. Some cylinder display samples depart from their
+  carrier by 0.159 mm: use the mesh for viewing only.
+- **CAD-12 — NX CTC-02 remains blocked:** an offline probe matched
+  487 display groups and all 728 partition vertices. The 23,728
+  triangles closed before packing but left 18 directed segments
+  unmatched at display precision. Twelve triangles failed normal
+  alignment and the area differed from the scene by 15.7 ppm
+  (limit 10 ppm). The 63.9 MiB decoded document also exceeds the
+  reader budget. Do not raise limits alone to admit it.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22
@@ -375,6 +384,12 @@ passed 103 Rust, 20 Python and 23 native tests.
   remain unverified.
 
 ### Older SOLIDWORKS parts
+
+- **CAD-12 — converter comparison:** sandboxed cadmpeg 0.7.11 and
+  0.7.12 measurements on all 19 NIST parts below agreed on body and
+  face counts, available area and volume to seven decimal places,
+  configuration-map reconciliation counts and diagnostic codes.
+  Updating the decoder alone does not clear these blockers.
 
 - **CAD-12 — version-9000 standalone display:** the NIST MTC window
   matched all 1,596 stored vertex slots, normals and 1,164 triangles.
