@@ -153,6 +153,7 @@ pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Preview {
     Alibre,
+    Catia,
     Inventor,
     Fusion,
     SolidCraft,
@@ -164,6 +165,7 @@ impl Preview {
         match (self, coarse) {
             (Self::Alibre, false) => "Alibre · Experimental saved solid preview",
             (Self::Alibre, true) => "Alibre · Experimental saved solid preview (coarse)",
+            (Self::Catia, _) => "CATIA · Experimental saved mesh · Not a solid",
             (Self::Inventor, false) => "Inventor · Experimental conversion · Geometry only",
             (Self::Inventor, true) => "Inventor · Experimental conversion (coarse) · Geometry only",
             (Self::Fusion, false) => "Fusion · Experimental conversion · Hidden bodies may appear",

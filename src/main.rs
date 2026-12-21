@@ -82,6 +82,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "ad_prt" => Kind::Converted(step::Preview::Alibre),
         "sldprt" => Kind::Converted(step::Preview::SolidWorks),
         "sldasm" => Kind::SolidWorksAssembly,
+        "catpart" => Kind::Converted(step::Preview::Catia),
         "sc" | "solidcraft" => Kind::Converted(step::Preview::SolidCraft),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,

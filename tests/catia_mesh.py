@@ -1,0 +1,155 @@
+"""Original one-body CATPart display fixture. No vendor files or identifiers."""
+from itertools import combinations
+import math
+from pathlib import Path
+import runpy
+import struct
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "tools"))
+import catia_mesh as reader
+
+visibility = runpy.run_path(str(ROOT / "tests/catia_visibility.py"))
+pack = struct.pack
+
+
+def package(entries):
+    data = bytearray(reader.MAGIC + bytes(8) + b"\xff"*8 + bytes(40))
+    directory = bytearray(b"CATIA_V5 CB0001\0")
+    for name, stream in entries:
+        name = (name + "\0").encode("utf-16le")
+        directory.extend(bytes(20) + pack("<H", len(name)) + name + b"\0")
+        size = len(stream)
+        directory.extend(pack(">H10xI64x6I", 106, size, 1, len(data), size, size, 0, 0))
+        data.extend(stream)
+    directory.extend(pack(">I", len(directory) + 12) + b"CB__END\0")
+    struct.pack_into(">II", data, 8, len(data), len(directory))
+    return bytes(data + directory)
+
+
+def declaration(kind, i):
+    return (bytes(8) + b"\x01\0\x03\0" + pack("<I", i) + b"\x01\0\x6c\0\x02\0\0\0"
+            + bytes(8) + b"\x02\0\x81\x20" + bytes(4) + kind
+            + b"\0CATFeatCont\0\x03\0\xf7\0\x03\0\0\0" + pack(">4I", i, 2, 3, 4))
+
+
+def properties(name):
+    fields = bytearray()
+    for value in ("\x03CATPropertySets", "\x03CATStorageProperty", name):
+        raw = (value + "\0").encode("utf-16be")
+        fields.extend(pack(">IIHI", 14 + len(raw), 0, 2, len(raw)) + raw)
+    return pack(">III", len(fields) + 12, 0, 3) + fields
+
+
+def scene(rep):
+    def group(identity, children):
+        return (reader.FRAME + bytes(21) + pack("<I", identity) + b"\xff\x03\x01\0\0\xff"
+                + pack("<I", children))
+
+    root, body, result = visibility["PATH"]
+    data = b"\0\0\x05" + group(root, 5)
+    for i in range(3):
+        data += b"\0\x62\0\0\x04" + group(i+100, 1)
+        data += b"\0\x64\xff\x9a\xff\xff\xff\0\0\x04" + reader.FRAME + bytes(21)
+        data += pack("<I", i+1) + bytes(61)
+    data += b"\0\x62\0\0\x04" + group(body, 1) + b"\0\x62\0\x30\x04" + group(result, 1)
+    data += b"\0\x95\xff" + pack("<I", 39 + len(rep))
+    data += b"\0\x30\x04" + reader.FRAME + bytes(21) + pack("<I", 4) + rep
+    data += (b"\0\x62\0\0\x14\x04\xff\xff\xff\xff\xff" + bytes(26)
+             + b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
+    return b"\xa3\xff" + pack("<I", len(data) + 4) + data
+
+
+def tetrahedron():
+    points = [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 1.)]
+    cells = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
+    rep = b"\xff\xff\x02\0\x01\xff" + pack("<IBI", 4, 255, 4) + bytes(5)
+    rep += b"\xff" + pack("<I", 12) + b"".join(pack("<3f", *p) for p in points)
+    rep += b"\0\x04\x02\x0a\x04"
+    surf = b"\xff" + bytes(11) + b"\x53\0"
+    for i, ids in enumerate(cells, 1):
+        a, b, c = samples = [points[index] for index in ids]
+        u = reader.cross_product(reader.subtract(b, a), reader.subtract(c, a))
+        normal = tuple(x / math.hypot(*u) for x in u)
+        rep += b"\x01\x49\x01\xff" + pack("<I3f", 3, *normal) + pack(">3H", *ids)
+        center = [max(col)/2 for col in zip(*samples)]
+        centroid = [sum(col)/3 for col in zip(*samples)]
+        surf += pack("<I4B10fB", i, 2, 0, 0x33, 0x32, *center, *center, *centroid, 2., 1)
+    rep += b"\x30\x04\x04\xff\0\0\0\0"*4
+    edges = list(combinations(range(4), 2))
+    for k in (1, 2):
+        rep += bytes([1, k, 3])
+        for a, b in edges[3*k-3:3*k]:
+            rep += b"\x02\x02" + pack(">2H", a, b)
+            incident = [i for i, row in enumerate(cells) if a in row and b in row]
+            surf += pack("<BIH4B", 0x60, 10 + a*4 + b, 2, 0x33, 0x36, *incident)
+        rep += reader.DELIMITER
+    rep += b"\x01\x06\x04"
+    for i, p in enumerate(points):
+        rep += b"\x05\x08\x01" + pack("<3f", *p)
+        surf += b"\x54" + pack("<I", 50+i) + bytes(2)
+    surf = surf[:1] + pack("<I", len(surf)) + surf[5:]
+    return rep + reader.DELIMITER + b"\0", surf
+
+
+def fixture():
+    rep, surf = tetrahedron()
+    inner = package([("MainDataStream", scene(rep)), ("SurfacicReps", surf)])
+    return package([
+        ("Data", declaration(b"CATPrtCont", 1) + declaration(b"CATSeeBodyCont", 2)),
+        ("1_2_00000003_4", properties("Cont_Part")),
+        ("2_2_00000003_4", properties("Cont_Visible")),
+        ("Cont_Part", visibility["fixture"]()),
+        ("Cont_Visible", pack("<5I16x", 4, 1, 2, 3, 4)),
+        ("Cont_Graphics", inner),
+    ])
+
+
+class SavedDisplay(unittest.TestCase):
+    def test_decodes_all_faces_in_stored_units(self):
+        magic, header, payload = reader.preview(fixture()).split(b"\n", 2)
+        self.assertEqual(magic, b"formatlas-mesh-v4")
+        self.assertEqual(header.split()[:4], [b"4", b"12", b"detail", b"mm"])
+        self.assertAlmostEqual(float(header.split()[4]), math.sqrt(3)/2)
+        self.assertEqual(len(payload), 12 * 28)
+        self.assertEqual(struct.unpack_from("<12I", payload, 12 * 24), tuple(range(12)))
+
+    def test_refuses_bad_frames_visibility_and_ownership(self):
+        data = fixture()
+        group = b"\xff\x03\x01\0\0\xff"
+        for p in [0, 8, 12, data.index(b"CB__END"), data.index("Cont_Visible".encode("utf-16be")),
+                  data.index(pack("<5I16x", 4, 1, 2, 3, 4)) + 16,
+                  data.index(group) + 2, data.index(b"\0\x95\xff") + 3,
+                  data.rindex(b"\x00\x6a\x00\x00") + 87]:
+            damaged = bytearray(data)
+            damaged[p] ^= 1
+            with self.subTest(p=p), self.assertRaises((ValueError, IndexError, struct.error)):
+                reader.preview(bytes(damaged))
+        with self.assertRaises(ValueError):
+            reader.preview(data[:-1])
+
+    def test_native_mismatches_and_partial_meshes(self):
+        rep, surf = tetrahedron()
+        for array, offsets in [
+            (rep, [11, 24, 28, rep.index(b"\x01\x49")+19, rep.index(b"\x30\x04\x04\xff"),
+                   rep.index(reader.DELIMITER)-1, len(rep)-10]),
+            (surf, [14 + 8 + 3, 14 + 4*49 + 9, len(surf)-7]),
+        ]:
+            for p in offsets:
+                broken = bytearray(array)
+                broken[p] ^= 1
+                with self.subTest(p=p), self.assertRaises((ValueError, IndexError, KeyError, struct.error)):
+                    reader.mesh(broken if array is rep else rep, broken if array is surf else surf)
+
+    def test_strips_and_fans(self):
+        packet = b"\x01\x46\x01\x01\xff" + pack("<I", 8) + bytes([4, 4]) + pack(">8H", *range(8))
+        end, triangles, _ = reader.packet(packet, 0, False)
+        self.assertEqual(end, len(packet))
+        self.assertEqual(triangles, [(0, 1, 2), (2, 1, 3), (4, 5, 6), (4, 6, 7)])
+
+
+if __name__ == "__main__":
+    unittest.main()
