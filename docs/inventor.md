@@ -70,7 +70,18 @@ each original AmDc `DCx` occurrence to its state record in both directions,
 rejects suppression flags, and verifies the stored placements
 against opposed, equal-radius, zero-offset circular rims. Both meshes
 must contain the full rim. No mate is solved and no transform is
-inferred. A partially transferred assembly still fails.
+inferred. Partial transfers do not qualify for this check.
+
+The reader also recognizes one family-member layout: a grounded part
+and a circular pattern of two to four copies of another part. The
+converter omits the seed and stops at a final table reference. Formatlas
+reads that record, checks the embedded table identifier separately from
+the placed parts, and follows the original pattern elements back to their
+state records and named instances. It does not open the workbook or
+select a member by filename. All frames must be present in the file
+and agree with both the pattern and the saved display. A legacy Master
+marker is accepted here alongside a single Default view with no decoded
+visibility overrides. Other partial transfers are refused.
 
 The [box assembly](https://github.com/Developer-Autodesk/design.automation.inventor-csharp-basics/tree/627367284246842012d366b5528ec8dbe737e5ad/Solution/clientApp/inputFiles)
 has three placements and 904 triangles. The repeated handle has 438
@@ -81,7 +92,10 @@ and 14,272 triangles. Its clutch bell assembly displays three parts
 (6,026 triangles). The two gear files share a document ID but have
 distinct database and reference IDs. One file name says 25 teeth; the
 saved instance title and both the original and display geometry show
-24. The full engine does not open.
+24. The two-, three- and four-pin flywheel members display 4,334,
+4,622 and 4,910 triangles. The companion files span different saved
+versions; they are not substituted for the embedded geometry. The
+unnumbered flywheel and full engine do not open.
 
 ## Part verification
 

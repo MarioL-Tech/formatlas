@@ -184,11 +184,20 @@ passed 103 Rust, 20 Python and 23 native tests.
   bringing the public set to three of 17. Both converter versions omitted
   the neutral occurrence tree. All three original AmDc identities
   match their state records, direct insert paths and separate saved
-  placements. Verified all four circular
-  mounting rims, 790 decoded part points and both gear tooth counts
+  placements. Verified all four circular mounting rims, 790 decoded
+  part points and both gear tooth counts
   against the saved meshes. The flywheel variants have incomplete
   occurrence records; the carburetor's single constraint cannot establish
   eight component identities. Neither is admitted by this check.
+- **CAD-03 — Inventor circular patterns.** Six of 17 public assemblies
+  open with the three numbered flywheel members. The original AmDc
+  pattern identifies every pin, including the seed missing from the
+  converter output. The last UFRx record joins an embedded table, not a
+  placed part. Verified all nine pin axes against the saved holes, all
+  triangle indices and the positions and normals in the viewer mesh.
+  The unnumbered assembly has an extra occurrence without a placement
+  and a duplicate key. It remains blocked, even though its graphics
+  resemble the four-pin member.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,

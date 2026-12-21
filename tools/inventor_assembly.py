@@ -39,7 +39,7 @@ def unique(rows, key):
     return result
 
 
-def check_report(doc, report):
+def check_report(doc, report, member_offset=None):
     decode = report["decode_report"]
     primary = decode["identity"]["dialects"]["primary"]
     require(report["status"] == "ok" and report["refusal"] is None
@@ -50,12 +50,21 @@ def check_report(doc, report):
             and primary["admission"]["kind"] == "admitted"
             and doc["units"]["length"] == "millimeter")
     missing = []
+    member = member_offset is not None
+    unread = 0
+    n = len(doc["native"]["inventor"]["ufrx_occurrences"])
     for loss in decode["losses"]:
         code = loss["code"]["value"]
-        if not doc["model"]["occurrences"] and loss["severity"] == "warning":
-            # Only the absence of the entire AmDc occurrence table can be
-            # checked via insert paths. A partial transfer is still fatal.
-            if (code["namespace"], code["code"], code.get("kind")) in (
+        if (member or not doc["model"]["occurrences"]) and loss["severity"] == "warning":
+            if member and (code["namespace"], code["code"], code["kind"]) == (
+                    "inventor", "assembly.occurrence-record-unread", "decode_diagnostic"):
+                require(loss["message"] == (
+                    f"Occurrence record {n} of {n+1} at offset {member_offset} does not match the known layout; "
+                    f"the table read ends there and {n} occurrence(s) before it are kept: malformed container: "
+                    "UFRxDoc occurrence block kind is 0x00000001, expected 0x00000000"))
+                unread += 1
+                continue
+            if not member and (code["namespace"], code["code"], code.get("kind")) in (
                     ("inventor", "metadata.property-unmapped", "metadata_not_transferred"),
                     ("inventor", "assembly.constraint-path-native", "assembly_components_external")):
                 continue
@@ -71,16 +80,29 @@ def check_report(doc, report):
         require(loss["severity"] == "warning" and code["namespace"] == "inventor"
                 and code["code"] in ("rse.auxiliary-section-untyped", "rse.segment-pair-untyped",
                                      "assembly.component-external"))
+    require(unread == int(member))
+    # These four findings are consequences of the untyped member link
+    # and seed. Both must be read from the original streams below.
+    unresolved = {
+        "Inventor UFRxDoc occurrence does not resolve to its file and assembly records",
+        "Inventor external-reference occurrence count does not match its typed records",
+        "Inventor assembly placement does not resolve to a finite occurrence",
+        f"Inventor external references declare {n+1} occurrences, but the typed assembly table contains {n-1}",
+    } if member else set()
     # CADIR v11 fails to round-trip design records even on these assemblies.
     # No design history or constraint is used to calculate a placement.
     for finding in report["check_report"]["findings"]:
         rule, message = finding["rule"], finding["message"]
+        if rule == "inventor/validate.native-records" and message in unresolved:
+            unresolved.remove(message)
+            continue
         require((rule == "design.native-ref-does-not-resolve"
                  and re.fullmatch(r"native_ref \x60inventor:pmdc:(work-plane|feature-property)#[a-z0-9-]+\x60 does not resolve",
                                   message))
                 or (rule == "inventor/validate.native-records" and message in (
                     'Inventor native namespace has missing arenas [] and unexpected arenas ["am_dc_constraints"]',
                     "Inventor assembly design scope does not match the typed assembly records")))
+    require(not unresolved)
     return decode["coverage"], missing
 
 
@@ -91,7 +113,41 @@ def display_name(link):
     return name
 
 
-def insert_states(storage, native):
+def pattern_states(rows, payload, member_id, count):
+    """Read the actual ordered pattern, not the order of the file links."""
+    require(2 <= count <= 4)
+    origin = 0x80000001
+    table, = (r for r in rows.values() if r["type_id"] == "8a1c2d18d411fe456000b0b3aedafbb0")
+    data = payload(table, table["payload_len"])
+    size, = struct.unpack_from("<I", data, 52)
+    # This DCx refers to an embedded member table, not a placed part.
+    # Don't open the nested compound file or interpret its workbook.
+    require(data[28:44] == struct.pack("<II6sH", member_id, 3, "DCx".encode("utf-16le"), 1)
+            and size >= 512 and size % 512 == 0 and len(data) == size+88
+            and data[64:72] == bytes.fromhex("d0cf11e0a1b11ae1"))
+    pattern, = (r for r in rows.values() if r["type_id"] == "bbed39d7d411ca646000afb4129487b0")
+    elements = {i: r for i, r in rows.items() if r["type_id"] == "c1219e88d411ae3b6000ef830e73fcb0"}
+    p = payload(pattern, 98+4*count)
+    marker = 0x30000002
+    flags, owner = struct.unpack_from("<II", p, 10)
+    seed, = struct.unpack_from("<I", p, 54)
+    require(len(elements) == count and flags == 0x08200200
+            and rows[owner-origin]["type_id"] == "634d8790d011f8d10008cabc0663dc09"
+            and struct.unpack_from("<4I", p, 38) == (marker, 1, 1, 0)
+            and struct.unpack_from("<II", p, 58) == (marker, count)
+            and struct.unpack_from("<5I", p, 74+4*count) == (count, marker, 0, 1, 0))
+    result = []
+    for i, ref in enumerate(struct.unpack_from(f"<{count}I", p, 74), 1):
+        elem = payload(elements.pop(ref-origin), 46)
+        ground, parent = struct.unpack_from("<II", elem, 30)
+        require(elem[:4] == bytes(4) and struct.unpack_from("<6I", elem, 6) == (i, 0, marker, 1, 1, 0)
+                and parent == origin+pattern["ordinal"] and struct.unpack_from("<II", elem, 38) == (marker, 0))
+        result.append(ground-origin)
+    require(result[0] == seed-origin and len(set(result)) == count)
+    return result
+
+
+def insert_states(storage, native, member_id=None):
     """Verify the unprojected DCx identities in the original AmDc stream."""
     meta, = (m for m in native["segment_meta"] if m["kind"] == "am_dc")
     token = meta["token"]
@@ -119,35 +175,62 @@ def insert_states(storage, native):
 
     grounds = unique(native["assembly_groundings"], "record_ordinal")
     expected = {}
-    for joint in native["am_dc_constraints"]:
-        for side in joint["sides"]:
-            key, = side["path"]
-            expected[side["occurrence_ordinal"]] = key
-    require(expected.keys() == grounds.keys())
+    if member_id is not None:
+        pattern = pattern_states(rows, payload, member_id, len(grounds)-1)
+        base, = grounds.keys()-set(pattern)
+        require(grounds[base]["flags"] == 0x2000200
+                and all(grounds[i]["flags"] == 0x4000200 for i in pattern))
+        typed = unique(native["assembly_occurrences"], "record_ordinal")
+        roster = unique(native["ufrx_occurrences"], "occurrence_id")
+    else:
+        for joint in native["am_dc_constraints"]:
+            for side in joint["sides"]:
+                key, = side["path"]
+                expected[side["occurrence_ordinal"]] = key
+        require(expected.keys() == grounds.keys())
+    identities = {}
     children = set()
     for ordinal, row in rows.items():
-        if row["type_id"] != "a9efdc06d2113e2200000f9800000000":
+        untyped = row["type_id"] == "a9efdc06d2113e2200000f9800000000"
+        if not untyped and (member_id is None or row["type_id"] != "604d8790d011f8d10008cabc0663dc09"):
             continue
         b = payload(row, 84)
         header, hid, nxt, flags, owner, node, s0, s1 = struct.unpack_from("<IHIIIIii", b)
         require((header, nxt, flags, s0, s1) == (0, 0, 0x200, -1, -1)
                 and b[30:38] == struct.pack("<II", 0x30000002, 0)
-                and b[42:58] == struct.pack("<4I", 0x30000002, 1, 1, 0)
+                and b[42:58] == struct.pack("<4I", 0x30000002, 1, 2 if member_id and untyped else 1, 0)
                 and b[72:] == struct.pack("<I6sH", 3, "DCx".encode("utf-16le"), 1))
         ground, child, mode, key = struct.unpack_from("<IIHI", b, 58)
         gi = ground-0x80000001
-        require(mode == 512 and expected.pop(gi) == key and grounds[gi]["segment_token"] == token
+        require(mode == 512 and gi not in identities and grounds[gi]["segment_token"] == token
                 and rows[owner-0x80000001]["type_id"] == "634d8790d011f8d10008cabc0663dc09"
                 and child not in children and rows[child-0x80000001]["type_id"] == "3b2b07cbd3116f656000f888cf29fbb0"
                 and rows[gi]["type_id"] == "614d8790d011f8d10008cabc0663dc09")
         children.add(child)
+        identities[gi] = key
+        if member_id is not None:
+            require(untyped == (gi == pattern[0]))
+            label = rows[grounds[gi]["next_reference"]-0x80000001]
+            link = roster[key]
+            title = tag(f'{display_name(link)}:{link["header_value"]}')
+            name = payload(label, 38+len(title)+16)
+            require(label["type_id"] == "2ba4482bd2115864600074b79b49ebb0"
+                    and struct.unpack_from("<5I", name, 6) == (0, 0, ground, 0, 0)
+                    and name[38:] == title+bytes(16))
+            if not untyped:
+                item = typed.pop(ordinal)
+                require(item["occurrence_id"] == key and item["related_references"] == [ground]
+                        and item["segment_token"] == token)
         # The final reference points back to this identity. The preceding
         # word is not the occurrence ID (e.g. 5 instead of 6).
         state = payload(rows[gi], 34)
         require(state[:26] == struct.pack("<IH5I", 0, hid+2, grounds[gi]["next_reference"],
                                           grounds[gi]["flags"], owner, node+1, 0xffffffff)
                 and state[30:] == struct.pack("<I", 0x80000001+ordinal))
-    require(not expected)
+    if member_id is not None:
+        require(not typed and identities.keys() == grounds.keys())
+        return [identities[base], *(identities[i] for i in pattern)]
+    require(identities == expected)
 
 
 def insert_chain(native, placements):
@@ -238,9 +321,104 @@ def insert_parts(native, references, links, placements, missing):
     return parts
 
 
-def occurrences(doc, report):
+def member_record(data, state, links, reference):
+    """Reconcile the one final, non-graphics UFRx block of a family member."""
+    off = len(data)-state["tail_len"]
+    start = off-sum(link["record_len"] for link in links)
+    require(4 <= start < off < len(data) and state["section_versions"][3] == 21
+            and struct.unpack_from("<I", data, start-4) == (len(links)+1,))
+    for link in links:
+        end = start+link["record_len"]
+        require(start+20 <= end <= off and struct.unpack_from("<5I", data, start) == (
+            0, link["reference_id"], link["occurrence_id"], link["occurrence_key"], link["header_value"])
+            and hashlib.sha256(data[start:end]).hexdigest() == link["record_sha256"])
+        start = end
+    tail = data[off:]
+    require(hashlib.sha256(tail).hexdigest() == state["tail_sha256"]
+            and struct.unpack_from("<5I", tail) == (1, reference, reference, 7, 2)
+            and tail[20:31] == bytes(8)+b"\1\0\0")
+    # Two present properties, then only inactive attributes. In particular
+    # there is no placed part name or prototype ID in the final row.
+    pos = 31
+    for present, tags in ((1, (32, 25)), (0, (18, 34, 31, 32, 17, 19, 28, 30, 22, 23, 36, 37, 24, 42, 43))):
+        require(struct.unpack_from("<II", tail, pos) == (len(tags), len(tags)))
+        pos += 8
+        for tag_id in tags:
+            require(struct.unpack_from("<BBIB", tail, pos) == (present, tag_id, 1, tag_id))
+            pos += 7
+            if tag_id == 30:
+                length, = struct.unpack_from("<I", tail, pos)
+                require(length <= 128)
+                pos += 4+2*length
+            elif tag_id == 25:
+                require(struct.unpack_from("<I", tail, pos) == (1,))
+                pos += 4
+            else:
+                if tag_id == 32:
+                    require(tail[pos:pos+16] == tail[46:62] != bytes(16))
+                pos += 16
+            require(tail[pos:pos+4] == bytes(4))
+            pos += 4
+    # Empty settings and trailer, then the saved member title.
+    filename = state["original_file_name"].replace("\\", "/").rsplit("/", 1)[-1]
+    require(filename.lower().endswith(".iam") and 4 < len(filename) <= 132
+            and tail.startswith(bytes(15)+tag(filename[:-4]), pos))
+    return off
+
+
+def radial_members(storage, native):
+    """Require one grounded base and a complete circular pattern of one part."""
+    links = native["ufrx_occurrences"]
+    refs = native["external_references"]
+    require(3 <= len(links) <= 5 and len(native["assembly_groundings"]) == len(links)
+            and len(refs) == 4 and not native.get("am_dc_constraints")
+            and all(not r["state_groups"] for r in refs)
+            and len(unique(refs, "database_id")) == len(unique(refs, "document_id")) == 4)
+    database, = native["databases"]
+    table, = (r for r in refs if r["state"] == [8192, 0])
+    require(table["reference_id"] > 0 and table["document_id"] == database["database_id"]
+            and table["path"].lower().endswith(".iam")
+            and table["flags"] == table["occurrence_count"] == 1)
+    member_id = table["reference_id"]
+    state, = native["ufrx"]
+    offset = member_record(storage.openstream("UFRxDoc").read(), state, links, member_id)
+    keys = insert_states(storage, native, member_id)
+    roster = unique(links, "occurrence_id")
+    require(len(keys) == len(set(keys)) == len(links) and member_id not in keys)
+    parts = unique([r for r in refs if r != table], "flags")
+    # One dormant part reference has no occurrence in the UFRx table,
+    # AmDc pattern, grounding records, placements or display.
+    require(parts.keys() == {1, 16, 33} and parts[16]["occurrence_count"] == 1
+            and all(r["state"] == [0, 0] and r["path"].lower().endswith(".ipt") for r in parts.values()))
+    for i, key in enumerate(keys):
+        link = roster[key]
+        ref = parts[1 if i else 33]
+        require(0 < key <= 0xffffffff and link["occurrence_key"] == i+1
+                and link["header_value"] == max(1, i) and link["reference_id"] == ref["reference_id"]
+                and link["prototype_document_id"] == ref["document_id"]
+                and link["title"] is None and ref["path"].replace("\\", "/").rsplit("/", 1)[-1].casefold()
+                == link["component_name"].casefold()+".ipt")
+    return offset, keys
+
+
+def check_rotation(matrices):
+    # Verify the recorded rigid frames. Never generate a missing copy.
+    angle = -math.tau/len(matrices)
+    c, s = math.cos(angle), math.sin(angle)
+    cx, cy = (sum(m[j] for m in matrices)/len(matrices) for j in (3, 7))
+    require(math.hypot(matrices[0][3]-cx, matrices[0][7]-cy) > 1e-5)
+    for a, b in zip(matrices, matrices[1:]+matrices[:1]):
+        require(math.dist(a[8:12], (0, 0, -1, 0)) < 1e-8)
+        for j in range(4):
+            u, v = (cx, cy) if j == 3 else (0, 0)
+            x, y = a[j]-u, a[j+4]-v
+            require(math.hypot(c*x-s*y+u-b[j], s*x+c*y+v-b[j+4]) < 1e-8)
+
+
+def occurrences(doc, report, member_offset=None, keys=()):
     """Match the UFRx roster to the AmDc and AmGraphics records."""
-    coverage, missing = check_report(doc, report)
+    require(bool(keys) == (member_offset is not None))
+    coverage, missing = check_report(doc, report, member_offset)
     model, native = doc["model"], doc["native"]["inventor"]
     state, = native["ufrx"]
     view, = native["design_view_representations"]
@@ -248,14 +426,15 @@ def occurrences(doc, report):
     transferred = len(model["occurrences"])
     require(1 <= n <= 256 and state["schema"] == 12 and state["occurrence_count"] == n
             and state["model_state_count"] == state["embedded_reference_count"] == 0
-            and view["name"] == state["legacy_active_design_view"] == "Default"
+            and view["name"] == "Default" and (state["legacy_active_design_view"] == "Default"
+                or (keys and state["legacy_active_design_view"] == "Master"))
             and not any(level["members"] for level in state.get("levels_of_detail", []))
             and not any(native[k] for k in ("assembly_record_issues", "structural_issues",
                                            "design_view_visibility", "embedded_references", "ufrx_model_states"))
             and coverage["ufrx_occurrences"] == coverage["assembly_placements"] == n
             and coverage["assembly_occurrences"] == coverage["assembly_occurrences_transferred"] == transferred
             and len(native["assembly_groundings"]) == n
-            and all(x["flags"] in (512, 0x2000200) for x in native["assembly_groundings"]))
+            and (keys or all(x["flags"] in (512, 0x2000200) for x in native["assembly_groundings"])))
     definitions = unique(model["product_definitions"], "id")
     root = definitions.pop("inventor:document:product#root")
     require(root["storage"]["kind"] == "file" and not root["bodies"] and not root["instance_bodies"]
@@ -267,11 +446,17 @@ def occurrences(doc, report):
     instances = unique(native["assembly_occurrences"], "occurrence_id")
     require(len(links) == len(placements) == n and len(instances) == transferred)
     counts = Counter(x["reference_id"] for x in links.values())
+    if keys:
+        require(transferred == n-1 and missing == [keys[1]] and len(counts) == 2
+                and instances.keys() == set(keys)-set(missing) and placements.keys() == set(keys))
+        references = {i: references[i] for i in counts}
+        check_rotation([checked_matrix(placements[k]) for k in keys[1:]])
+        require(checked_matrix(placements[keys[0]]) == IDENTITY)
     require(set(counts) == references.keys())
     if not transferred:
         require(not definitions)
         return insert_parts(native, references, links, placements, missing)
-    require(transferred == n and len(references) == len(definitions))
+    require(transferred+bool(keys) == n and len(references) == len(definitions))
     result = {}
     for item in model["occurrences"]:
         link = links[item["native_ref"]]
@@ -291,6 +476,13 @@ def occurrences(doc, report):
         matrix = checked_matrix(placement)
         require(item["transform"] == [r[:3] + [10*r[3]] for r in placement["transform"][:3]])
         result[key] = (display_name(link), item["prototype"], matrix, ())
+    if keys:
+        seed = keys[1]
+        link, = (x for x in links.values() if x["occurrence_id"] == seed)
+        name, prototype, _, _ = result[keys[2]]
+        require(display_name(link) == name and prototype != result[keys[0]][1]
+                and all(result[k][:2] == (name, prototype) for k in keys[2:]))
+        result[seed] = (name, prototype, checked_matrix(placements[seed]), ())
     return result
 
 
@@ -313,23 +505,36 @@ def streams(data, names, limit):
     return values
 
 
-def metadata(aux, meta, parts):
+def metadata(aux, meta, parts, pattern=()):
     count, = struct.unpack_from("<I", meta)
     require(count == len(parts)+1 and aux == bytes(count))
-    stride, rem = divmod(len(meta)-4, count)
+    # Pattern members carry two extra words. The cache roster starts
+    # with the seed; the render list starts with the grounded part.
+    stride, rem = divmod(len(meta)-4-8*len(pattern), count)
     require(not rem and stride in (164, 172))
     ids = []
+    off = 4
     for i in range(count):
-        off = 4 + i*stride
         level, parent, key, *matrix = struct.unpack_from("<3I16d", meta, off)
+        end = off+stride
+        suffix = bytes(16) + bytes([level+1]) + bytes(stride-157)
+        if key in pattern:
+            end += 8
+            suffix = struct.pack("<8I", 2, 0, 319, pattern.index(key)+1,
+                                 0, 0, 4 if stride == 172 else 6, 0) + bytes(stride-164)
         require(parent == 0 and level == int(i != 0)
-                and meta[off+140:off+stride] == bytes(16) + bytes([level+1]) + bytes(stride-157))
+                and meta[off+140:end] == suffix)
+        off = end
         if not i:
             require(key == 0 and tuple(matrix) == IDENTITY)
         else:
             require(tuple(matrix) == parts[key][2])
             ids.append(key)
-    require(set(ids) == parts.keys())
+    require(off == len(meta) and set(ids) == parts.keys())
+    if pattern:
+        base, = parts.keys()-set(pattern)
+        require(ids == [pattern[0], base, *pattern[1:]])
+        ids = [base, *pattern]
     return ids, stride == 172
 
 def tag(name):
@@ -348,10 +553,11 @@ FORMATS = {
 
 
 class Scene:
-    def __init__(self, data, buffer, extended):
+    def __init__(self, data, buffer, extended, patterned=False):
         self.data = data
         self.buffer = buffer
         self.extended = extended
+        self.effect_padding = 6 if extended or patterned else 5
         self.pos = self.used = self.items = 0
         self.formats = {}
         self.meshes = {}
@@ -469,7 +675,7 @@ class Scene:
             stop = min(i for t in (SUB, END if lines else EDGES)
                        if (i := self.data.find(tag(t), self.pos, end)) >= 0)
             tail = self.data[self.pos:stop]
-            require(len(tail) >= 64 and tail.endswith(b"\1" + bytes(6 if self.extended else 5)))
+            require(len(tail) >= 64 and tail.endswith(b"\1" + bytes(self.effect_padding)))
             self.pos = stop
         self.expect(tag(END if lines else EDGES))
         return keys
@@ -533,9 +739,9 @@ def placed(vertex, matrix):
     return tuple(dot(r, p)+r[3] for r in rows) + tuple(dot(r, normal) for r in rows)
 
 
-def mesh(parts, aux, meta, buffer, world):
-    ids, extended = metadata(aux, meta, parts)
-    scene = Scene(world, buffer, extended)
+def mesh(parts, aux, meta, buffer, world, pattern=()):
+    ids, extended = metadata(aux, meta, parts, pattern)
+    scene = Scene(world, buffer, extended, bool(pattern))
     vertices, indices = [], []
     prototypes = {}
     table = ["formatlas-components-v1", "0\t0\tInventor · Saved scene"]
@@ -590,14 +796,19 @@ def preview():
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     require(doc.stat().st_size <= 32*MIB and report.stat().st_size <= 4*MIB)
     document = json.loads(doc.read_bytes())
-    parts = occurrences(document, json.loads(report.read_bytes()))
     with olefile.OleFileIO(source, raise_defects=olefile.DEFECT_INCORRECT) as storage:
-        if not document["model"]["occurrences"]:
-            insert_states(storage, document["native"]["inventor"])
+        native = document["native"]["inventor"]
+        count = len(document["model"]["occurrences"])
+        offset, keys = None, ()
+        if 2 <= count <= 4 and len(native["ufrx_occurrences"]) == count+1:
+            offset, keys = radial_members(storage, native)
+        parts = occurrences(document, json.loads(report.read_bytes()), offset, keys)
+        if not count:
+            insert_states(storage, native)
 
         def read(path):
             return storage.openstream("CacheGraphics/"+path+"/streams").read()
 
         aux, meta = streams(read("Meta"), ("AuxData", "Meta"), MIB)
         buffer, world = streams(read("OGSCache/OGS/DefaultScene"), ("stream_mesh_000", "world"), 24*MIB)
-    return mesh(parts, aux, meta, buffer, world)
+    return mesh(parts, aux, meta, buffer, world, keys[1:])
