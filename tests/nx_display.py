@@ -20,12 +20,14 @@ def container(names):
             + b"FOOTER"+pack("<I", len(entries))+b"".join(entries)+bytes(4))
 
 
-def tetrahedron(split=False):
+def tetrahedron(split=False, second=None):
     a, b, c, d = (0, 0, 0), (10, 0, 0), (0, 10, 0), (0, 0, 10)
     ab = (5, 0, 0)
     faces = [(a, c, b), (a, b, d), (a, d, c), (b, c, d)]
     if split:
         faces[1:2] = [(a, ab, d), (ab, b, d)]
+    if second is not None:
+        faces[0:1] = [(a, c, second), (second, c, b)]
     corners = []
     for p, q, r in faces:
         n = nx.cross(nx.sub(q, p), nx.sub(r, p))
@@ -64,11 +66,30 @@ class NxDisplay(unittest.TestCase):
     def test_seam_subdivision_is_only_for_validation(self):
         for split, count in ((False, 4), (True, 5)):
             shape, corners = tetrahedron(split)
-            result = nx.mesh(shape, corners, 2)
+            result = nx.mesh(shape, corners, range(count), 2)
             _, header, data = result.split(b"\n", 2)
             self.assertTrue(header.startswith(f"{count} {3*count} detail mm ".encode()))
             self.assertEqual(len(data), count*3*28)
             self.assertEqual(data[count*3*24:], pack(f"<{3*count}I", *range(3*count)))
+
+    def test_staggered_splits_keep_distinct_points_and_all_triangles(self):
+        groups = [0, 0, 1, 1, 2, 3]
+        for offset in (-0.00006, 0.00006):
+            shape, corners = tetrahedron(True, (5+offset, 0, 0))
+            result = nx.mesh(shape, corners, groups, 2)
+            _, header, data = result.split(b"\n", 2)
+            self.assertTrue(header.startswith(b"6 18 detail mm "))
+            self.assertNotEqual(data[2*24:2*24+12], data[7*24:7*24+12])
+            self.assertEqual(data[18*24:], pack("<18I", *range(18)))
+            for wrong in ([0]*6, [0, 0, 1, 2, 2, 3], [0, 2, 1, 1, 2, 3]):
+                with self.assertRaises(ValueError):
+                    nx.mesh(shape, corners, wrong, 2)
+
+    def test_subdivision_must_resolve_both_sides(self):
+        for point in ((5.00001, 0, 0), (5.00006, 0.00003, 0)):
+            shape, corners = tetrahedron(True, point)
+            with self.assertRaises(ValueError):
+                nx.mesh(shape, corners, [0, 0, 1, 1, 2, 3], 2)
 
     def test_cracks_normals_and_winding(self):
         shape, corners = tetrahedron(True)
@@ -76,26 +97,26 @@ class NxDisplay(unittest.TestCase):
             broken = corners.copy()
             broken[4] = broken[6] = (point, corners[4][1])
             with self.assertRaises(ValueError):
-                nx.mesh(shape, broken, 2)
+                nx.mesh(shape, broken, range(5), 2)
         broken = corners.copy()
         broken[0] = broken[0][0], (0, 0, 1)
         with self.assertRaises(ValueError):
-            nx.mesh(shape, broken, 2)
+            nx.mesh(shape, broken, range(5), 2)
         inside_out = [(p, tuple(-x for x in n)) for p, n in reversed(corners)]
         with self.assertRaises(ValueError):
-            nx.mesh(shape, inside_out, 2)
+            nx.mesh(shape, inside_out, range(5), 2)
 
     def test_closed_mesh_must_match_partition_topology(self):
         shape, corners = tetrahedron(True)
         with self.assertRaises(ValueError):
-            nx.mesh(shape, corners, 0)
+            nx.mesh(shape, corners, range(5), 0)
 
     def test_declared_display_properties_are_binding(self):
         shape, corners = tetrahedron()
         for change in (dict(area=shape["area"]*1.001), dict(polygon_count_range=[3, 4]),
                        dict(untransformed_bounds=[[0]*3, [0.011]*3])):
             with self.assertRaises(ValueError):
-                nx.mesh(shape | change, corners, 2)
+                nx.mesh(shape | change, corners, range(4), 2)
 
 
 if __name__ == "__main__":

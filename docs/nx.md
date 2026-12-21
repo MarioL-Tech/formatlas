@@ -25,6 +25,13 @@ and measurements.
   both before and after packing. Adjacent faces may subdivide a common edge
   differently: compare the segments within 0.00005 mm of the line, without
   moving vertices, filling holes or altering the displayed triangles.
+- Two long edges can overlap briefly when the two sides place their split
+  points close together. For a comparison interval of 0.0001 mm or less,
+  require reciprocal splits on nearly opposite edges, each over 500 times
+  longer than its projected interval. The interval must exceed 0.00004 mm,
+  with transverse error at most 0.00001 mm. The same two face groups and
+  four triangles must agree before and after packing. Actual saved and
+  packed triangle edges must still exceed 0.0001 mm.
 - Require a corroborating partition with one shell, one face per display
   group by count, and a display position within 0.001 mm of every decoded
   vertex. This does **not** resolve the Parasolid deltas. Unselected plain

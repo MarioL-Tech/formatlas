@@ -313,16 +313,23 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### NX saved graphics and Creo
 
-- **CAD-12 — [NX part display](nx.md):** two of 11 NIST NX 1980 parts
+- **CAD-12 — [NX part display](nx.md):** three of 11 NIST NX 1980 parts
   have a verified single-shape DisplayJT scene. CTC-01 and CTC-03
   match 139 display groups each, all 250 and 270 partition vertices,
   and respectively 2,987 and 3,354 stored triangles. Their Euler
   characteristics (−18 and −32) match before and after packing. The maximum packed
   position error was below 0.000016 mm. The three-node scene is checked
-  separately from FastLoad and from cached Parasolid bodies. CTC-05
-  has a seam subdivision only 0.000069 mm long and conflicting solid
-  orientation readings. FTC-11 declares 7,219 polygons but yields only
-  6,841 rendered triangles. Neither qualifies. No NX solid import.
+  separately from FastLoad and from cached Parasolid bodies. FTC-11
+  declares 7,219 polygons but yields only 6,841 rendered triangles and
+  remains unsupported. No NX solid import.
+- **CAD-12 — NX CTC-05:** four short intervals (about 0.000047 to
+  0.000069 mm) arise only when comparing staggered splits. The shortest
+  stored triangle edge is over 0.003 mm. Matched all 7,707 triangles,
+  23,121 corners, 156 groups and 249 partition vertices. The packed
+  mesh has 4,112 distinct positions after seam comparison and Euler
+  characteristic −18, matching the partition. No source facets changed.
+  Two conflicting face orientation readings in the separate solid
+  conversion still rule out using that conversion for geometry.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22

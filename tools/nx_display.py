@@ -160,11 +160,32 @@ def cross(a, b):
     return (a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
 
 
-def closed(edges, count):
+def staggered(short, edges, groups):
+    """Two long edges can overlap by a tiny interval between staggered splits.
+
+    Both faces must independently split the other edge, with the same two
+    face groups continuing on either side. Keep the four original triangles.
+    """
+    pairs = []
+    for (u, v), (first, direction, flank) in short.items():
+        require((v, u) in short)
+        reverse, back, opposite = short[v, u]
+        require(first == reverse and dot(direction, back)
+                < -0.9999999*math.hypot(*direction)*math.hypot(*back))
+        i, j = edges[u, v], edges[v, u]
+        left, right = edges[flank], edges[opposite]
+        require(len({i, j, left, right}) == 4 and groups[i] != groups[j]
+                and groups[left] == groups[j] and groups[right] == groups[i])
+        pairs.append((i, j, left, right, first))
+    return sorted(pairs)
+
+
+def closed(edges, groups, euler):
     """Match T-junctions for the topology check only. Never edit the display."""
     open_edges = [(a, b) for a, b in edges if (b, a) not in edges]
     require(len(open_edges) <= 2048)
     ends = {p for pair in open_edges for p in pair}
+    short = {}
     for a, b in open_edges:
         direction = sub(b, a)
         axis = max(range(3), key=lambda i: abs(direction[i]))
@@ -184,8 +205,14 @@ def closed(edges, count):
             index = edges.pop((a, b))
             chain.sort()
             for (s, u), (t, v) in zip(chain, chain[1:]):
-                require(t-s > 1e-4 and (u, v) not in edges)
+                require((u, v) not in edges)
+                if t-s <= 1e-4:
+                    # This is a virtual interval, never a stored triangle edge.
+                    require(len(chain) == 3 and 4e-5 < t-s and length > 500*(t-s)
+                            and math.hypot(*cross(direction, sub(v, u))) <= 1e-5*length)
+                    short[u, v] = (u == a, direction, (b, v) if u == a else (u, a))
                 edges[u, v] = index
+    count = len(groups)
     neighbors = [set() for _ in range(count)]
     fans = {}
     for (a, b), index in edges.items():
@@ -208,8 +235,8 @@ def closed(edges, count):
         index = pending.pop()
         seen.add(index)
         pending.update(neighbors[index]-seen)
-    require(len(seen) == count)
-    return len(fans)-len(edges)//2+count
+    require(len(seen) == count and len(fans)-len(edges)//2+count == euler)
+    return staggered(short, edges, groups)
 
 
 def vector(point):
@@ -266,7 +293,7 @@ def corners(native, source, tessellation):
     mesh = tessellation["mesh"]
     vertices = mesh["vertices"]
     require(mesh["kind"] == "shaded_list" and len(vertices) == 3*len(mesh["triangles"]) <= 90000)
-    groups, used, shaded = set(), set(), set()
+    groups, used, shaded = [], set(), set()
     output = []
     for group, poly, attrs in zip(polygons["polygon_groups"], polygons["polygons"],
                                   polygons["vertex_attribute_indices"], strict=True):
@@ -275,7 +302,7 @@ def corners(native, source, tessellation):
         i = len(output)
         require(group >= 0 and len(poly) == len(attrs) == 3
                 and mesh["triangles"][i//3] == [i, i+1, i+2])
-        groups.add(group)
+        groups.append(group)
         for index, attribute in zip(poly, attrs):
             require(0 <= index < len(points) and 0 <= attribute < len(axes))
             used.add(index)
@@ -289,9 +316,9 @@ def corners(native, source, tessellation):
     return groups, output
 
 
-def mesh(shape, vertices, euler):
+def mesh(shape, vertices, groups, euler):
     count = len(vertices)//3
-    require(4 <= count <= 30000 and shape["polygon_count_range"] == [count, count])
+    require(4 <= count == len(groups) <= 30000 and shape["polygon_count_range"] == [count, count])
     cols = list(zip(*(p for p, _ in vertices)))
     bounds = [[op(c) for c in cols] for op in (min, max)]
     require(bounds == [[x*1000 for x in row] for row in shape["untransformed_bounds"]])
@@ -326,7 +353,7 @@ def mesh(shape, vertices, euler):
                 require(math.dist(u, v) > 1e-4 and (u, v) not in table)
                 table[u, v] = i
     require(volume > 0 and math.isclose(area, shape["area"]*1e6, rel_tol=1e-5))
-    require(closed(edges, count) == euler == closed(packed_edges, count))
+    require(closed(edges, groups, euler) == closed(packed_edges, groups, euler))
     result.extend(pack(f"<{len(vertices)}I", *range(len(vertices))))
     return result
 
@@ -395,8 +422,8 @@ def decode(data, document, report):
             and tess["of"] == {"kind": "display", "definition": product["id"]}
             and tess["source_object"] == {"format": "nx", "object_id": shape["id"], "instance_path": []})
     groups, vertices = corners(native, source, tess)
-    euler = verify_body(document["geometry"], product, {p for p, _ in vertices}, groups)
-    return mesh(shape, vertices, euler)
+    euler = verify_body(document["geometry"], product, {p for p, _ in vertices}, set(groups))
+    return mesh(shape, vertices, groups, euler)
 
 
 def preview():
