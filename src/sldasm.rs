@@ -3,6 +3,8 @@ mod container;
 mod graphics;
 mod tree;
 
+pub(crate) use graphics::part::open as open_part;
+
 use std::{io::Cursor, path::Path};
 
 use eframe::egui::{self, RichText};

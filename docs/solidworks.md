@@ -83,6 +83,24 @@ not enough:
   count, volume (within 0.001%) and tight bounds (within 0.001 mm).
   These are import checks, not a guarantee of surface accuracy.
 
+## Older part meshes
+
+For selected version-11000 parts the toolbar says **Experimental saved
+mesh · Not a solid**. This view uses the triangles saved by SOLIDWORKS,
+which can differ from a newly generated model. It doesn't convert the
+part to STEP, infer rollback or suppression, rebuild features or enable
+measurements.
+
+The file must have a single current Default configuration. The offline
+helper checks for one visible closed solid with plane, cylinder or cone
+faces and no unresolved geometry diagnostics. It measures the saved
+body independently of the display stream and the mass-property cache.
+The mesh must match the face count and bounds (within 0.001 mm), form
+one connected surface with opposite triangle edges paired, and agree
+with both area and signed volume within 0.1%. This is a display check,
+not an accuracy guarantee or a change to solid conversion tolerances.
+Limits: 64 MiB input, 32 MiB display stream and 100,000 triangles.
+
 ## Verification
 
 The NIST MTC Rev-D assembly contains 36 occurrences of eight parts
@@ -106,4 +124,6 @@ than assuming identical face partitioning in another export.
 The broader NIST FTC/CTC collection has 11 parts at storage version
 11000 (including the two above). All reported an unread rollback state,
 ten reported unread configuration suppression and six reported unpaired
-shell edges. Formatlas does not enable this older dialect.
+shell edges. None qualify for solid conversion. The separate mesh path
+accepted CTC-03 (139 faces, 3,368 triangles) and FTC-09 (125 faces,
+6,454 triangles). The other nine were refused.
