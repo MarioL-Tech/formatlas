@@ -55,11 +55,11 @@ class _Reader:
         _require(0xd1 <= tag <= 0xe4)
         return (tag - 0xd1) * 256 + self.byte() + (mode != 'feature')
 
-    def selector(self, *, feature=False):
+    def selector(self, *, feature=False, extended_visual=False):
         tag = self.byte()
         if tag == 0x32:
             return self.word() - feature
-        _require(0x34 <= tag <= (0xfd if feature else 0x7f))
+        _require(0x34 <= tag <= (0xfd if feature or extended_visual else 0x7f))
         return tag - 0x34
 
 
@@ -158,14 +158,14 @@ def _visual_value(reader):
     return None
 
 
-def _visibility(reader, catalog, count, ancestors):
+def _visibility(reader, catalog, count, ancestors, *, extended_visual=False):
     vp_global = catalog.index('VPGlobal')
     for ordinal in range(count):
         properties = reader.integer('visual') - 1
         _require(0 <= properties <= (reader.end - reader.at) // 2)
         seen = False
         for _ in range(properties):
-            key = reader.selector()
+            key = reader.selector(extended_visual=extended_visual)
             # Equal to the catalog population is the documented absent-schema sentinel.
             _require(key <= len(catalog))
             flags = _visual_value(reader)
@@ -190,8 +190,8 @@ def _class_name(prt, info, catalog):
     return catalog[index]
 
 
-def _main_tool(record, catalog):
-    """Read MainTool from the compact MechanicalPart's paired 7C09 payload."""
+def _graph_fields(record, catalog, expected):
+    """Read requested scalar/list fields from the bounded paired 7C09 payload."""
     data = record.data
     pos = record.at
     payload = None
@@ -208,7 +208,7 @@ def _main_tool(record, catalog):
         _require(0 <= idx < len(catalog))
         return catalog[idx]
 
-    main_tool = None
+    fields = {}
     # Leave the final FE outside the token reader; escaped values cannot eat it.
     payload.end -= 1
     while payload.at < payload.end and payload.peek() != 0xfe:
@@ -221,22 +221,28 @@ def _main_tool(record, catalog):
         else:
             value = payload.integer('feature')
             if payload.peek() == 0x81:
-                # The scoped form admits this discriminator only with a
-                # complete list; do not recover from a malformed list.
                 payload.byte()
                 _require(value <= (payload.end - payload.at) // 2)
-                for _ in range(value * 2):
+                refs = []
+                for _ in range(value):
+                    ref = payload.integer('feature')
                     payload.integer('feature')
-                value = None
-        if key == 'MainTool':
-            _require(main_tool is None and value is not None,
-                     'unknown or ambiguous CATPrtCont MainTool')
-            main_tool = value
+                    if expected.get(key) is tuple:
+                        refs.append(ref)
+                value = tuple(refs)
+        if key in expected:
+            _require(key not in fields and type(value) is expected[key],
+                     'unknown or ambiguous CATPrtCont graph field')
+            fields[key] = value
     _require(data.count(0xfe, payload.at, record.end) == record.end - payload.at)
-    return main_tool
+    return fields
 
 
-def check_visibility(prt: bytes, ancestors: list[int]) -> None:
+def _main_tool(record, catalog):
+    return _graph_fields(record, catalog, {'MainTool': int}).get('MainTool')
+
+
+def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -264,14 +270,33 @@ def check_visibility(prt: bytes, ancestors: list[int]) -> None:
     _require(all(ident in entities for ident in ancestors), 'unknown CATPrtCont ancestor')
     chain = [entities[ident] for ident in ancestors]
     part, body, result = [_class_name(prt, info, catalog) for info in chain]
-    _require(part == 'MechanicalPart' and result in _SOLID_CLASSES
-             and body in ('MechanicalTool', 'HybridBody'), 'not a supported CATPrtCont solid path')
-    _visibility(visual, catalog, len(rows), {info[0] for info in chain})
+    split = sibling is not None
+    if split:
+        _require(body == 'MechanicalTool' and result == 'Split' and sibling not in ancestors
+                 and sibling in entities and _class_name(prt, entities[sibling], catalog) == 'MechanicalTool',
+                 'invalid CATPrtCont split feature or empty sibling')
+    _require(part == 'MechanicalPart' and (split or (result in _SOLID_CLASSES
+             and body in ('MechanicalTool', 'HybridBody'))), 'not a supported CATPrtCont solid path')
+    _visibility(visual, catalog, len(rows), {info[0] for info in chain}, extended_visual=split)
+    _, body_id, result_id = ancestors
+    root_ord, body_ord, _ = [info[0] for info in chain]
     for ordinal in range(len(rows)):
         record = graph.frame(9)
         _require(record.at < record.end)
-        if ordinal == chain[0][0] and body == 'HybridBody':
+        if ordinal == root_ord and split:
+            fields = _graph_fields(record, catalog,
+                                   {'MainTool': int, 'CurrentFeature': int, '_FtrList': tuple})
+            _require(fields.get('MainTool') == body_id and fields.get('CurrentFeature') == result_id
+                     and fields.get('_FtrList', ()).count(body_id) == 1
+                     and fields['_FtrList'].count(sibling) == 1,
+                     'Split does not select the CATPrtCont main body and current feature')
+        elif ordinal == root_ord and body == 'HybridBody':
             # §7.3.2: a HybridBody is a main body only when MainTool selects it.
-            _require(_main_tool(record, catalog) == ancestors[1],
+            _require(_main_tool(record, catalog) == body_id,
                      'HybridBody is not the selected CATPrtCont main body')
+        if ordinal == body_ord and split:
+            fields = _graph_fields(record, catalog, {'_FtrList': tuple})
+            _require(fields.get('_FtrList', ()).count(result_id) == 1
+                     and sibling not in fields['_FtrList'],
+                     'Split is not a CATPrtCont feature of the selected body')
     _require(graph.at == graph.end, 'CATPrtCont graph count mismatch')

@@ -1,7 +1,7 @@
 """Checked CATPart display packets, not a reconstruction of CATIA solids.
 
 Layout reference: cadmpeg's CATIA specification §§3, 5 (CC BY 4.0).
-See docs/catia.md. Only the single-3DRep, two-byte handle variant.
+See docs/catia.md. Only single-3DRep layouts with one- or two-byte handles.
 """
 import math
 import re
@@ -35,7 +35,7 @@ FBB = re.compile(rb"[\x30\xb0]\x04\x04\xff")
 
 
 def streams(data):
-    """Only contiguous, single-extent streams covering the data region once."""
+    """Reassemble ordered logical extents covering the data region once."""
     require(data.startswith(MAGIC) and data[16:56] == b"\xff" * 8 + bytes(32))
     offset, size = struct.unpack_from(">II", data, 8)
     require(64 < offset and offset + size == len(data) and 128 <= size <= 512 * 1024)
@@ -43,31 +43,44 @@ def streams(data):
     require(d.startswith(b"CATIA_V5 CB0001\0") and d.endswith(b"CB__END\0")
             and be(d, size - 12) == size)
     entries = []
+    ranges = []
     previous = 0
-    for marker in re.finditer(rb"\x00\x6a\x00\x00", d):
+    # The size field counts 86 fixed bytes and 20 per extent (at most eight).
+    for marker in re.finditer(rb"\x00[\x6a-\xf6]\0\0", d):
         pos = marker.start()
+        count, remainder = divmod(d[pos+1] - 86, 20)
+        if remainder or be(d, pos+80) != count:
+            continue
         require(len(entries) < 1024 and pos >= previous + 11 and d[pos-3:pos] == bytes(3))
         # UTF-16LE names include the NUL, then one padding byte. The
         # directory can have additional non-stream entries between them.
-        starts = (i for i in range(max(previous, pos - 257), pos - 10)
-                  if d[i] == pos - i - 3 and not d[i+1] and not any(d[i+3:pos-3:2]))
+        # A printable character inside the name can itself look like
+        # a length. Require the complete frame, not such a suffix.
+        starts = (i for i in range(max(previous + 4, pos - 257), pos - 10)
+                  if d[i] == pos - i - 3 and not d[i+1] and d[i-4:i] == bytes(4)
+                  and not any(d[i+3:pos-3:2]) and all(d[i+2:pos-3:2]))
         start = one(starts)
         name = d[start+2:pos-3].decode("utf-16le")
         length = be(d, pos + 12)
-        count, begin, physical, logical, at, reserved = struct.unpack_from(">6I", d, pos + 80)
-        require(count == 1 and at == reserved == 0 and length == physical == logical > 0
-                and 64 <= begin < begin + length <= offset)
-        entries.append((begin, begin + length, name))
-        previous = pos + 104
+        extents = []
+        size_so_far = 0
+        for i in range(count):
+            begin, physical, logical, at, reserved = struct.unpack_from(">5I", d, pos+84+20*i)
+            require(at == size_so_far and reserved == 0 and physical == logical > 0
+                    and 64 <= begin < begin + physical <= offset)
+            extents.append((begin, begin + physical))
+            size_so_far += physical
+        require(size_so_far == length)
+        ranges.extend(extents)
+        entries.append((name, extents))
+        previous = pos + 84 + 20*count
     require(previous + 12 == size)
     end = 64
-    result = []
-    for begin, stop, name in sorted(entries):
+    for begin, stop in sorted(ranges):
         require(begin == end)
-        result.append((name, data[begin:stop]))
         end = stop
     require(end == offset)
-    return result
+    return [(name, b"".join(data[a:b] for a, b in extents)) for name, extents in entries]
 
 
 def declared(outer, kind):
@@ -104,47 +117,73 @@ def representation(data):
     surf = one(s for name, s in inner if name == "SurfacicReps")
     require(len(main) <= 2 * 1024 * 1024 and surf[0] == 255 and le(surf, 1) == len(surf)
             and surf[12:14] == b"\x53\0")
-    # Three auxiliary references and one shape. Do not select by order
-    # alone: each allocation must agree with the visible body roster.
+    # Each allocation must agree with the visible body roster.
     seen = declared(outer, b"CATSeeBodyCont")
-    require(len(seen) == 36 and le(seen, 0) == 4 and seen[20:] == bytes(16))
-    slots = struct.unpack_from("<4I", seen, 4)
-    require(0 not in slots and len(set(slots)) == 4)
+    count = le(seen, 0)
+    require(count in (1, 4) and len(seen) == 20 + 4*count and seen[-16:] == bytes(16))
+    slots = struct.unpack_from(f"<{count}I", seen, 4)
+    require(0 not in slots and len(set(slots)) == count)
     require(main.startswith(b"\xa3\xff") and le(main, 2) == len(main) - 2)
 
-    def group(pos, prefix, children):
-        require(main.startswith(prefix + FRAME, pos))
+    def group(pos, prefix, children, frame=FRAME):
+        require(main.startswith(prefix + frame, pos))
         h = pos + len(prefix)
         require(main[h+32:h+38] == b"\xff\x03\x01\0\0\xff"
                 and le(main, h + 38) == children)
         return h + 42, le(main, h + 28)
 
-    pos, root = group(6, b"\0\0\x05", 5)
-    for slot in slots[:3]:
-        pos, _ = group(pos, b"\0\x62\0\0\x04", 1)
-        require(main.startswith(b"\0\x64\xff\x9a\xff\xff\xff\0\0\x04" + FRAME, pos)
-                and le(main, pos + 38) == slot)
-        pos += 103
-    pos, body = group(pos, b"\0\x62\0\0\x04", 1)
+    sibling = None
+    if count == 1:
+        # A root with a fixed appearance extension, one body, an empty
+        # sibling group and the current Split. Do not infer extra shapes.
+        require(main.startswith(b"\0\0\x04" + FRAME, 6)
+                and main[41:48] == b"\xff\x03\x01\x01\x01\0\x01")
+        root = le(main, 37)
+        appearance = main[48:196]
+        unit = struct.pack("<f", 1)
+        require(all(math.isfinite(x) for x in struct.unpack_from("<15f", appearance))
+                and appearance[69:145] == unit*3 + (unit + bytes(12))*4
+                and appearance[-1] == 255 and le(main, 196) == 1)
+        pos, body = group(200, b"\0\x62\0\x30\x04", 2)
+        pos, sibling = group(pos, b"\0\x62\0\0\x04", 0, FRAME[:-1] + b"\0")
+    else:
+        pos, root = group(6, b"\0\0\x05", 5)
+        for slot in slots[:3]:
+            pos, _ = group(pos, b"\0\x62\0\0\x04", 1)
+            require(main.startswith(b"\0\x64\xff\x9a\xff\xff\xff\0\0\x04" + FRAME, pos)
+                    and le(main, pos + 38) == slot)
+            pos += 103
+        pos, body = group(pos, b"\0\x62\0\0\x04", 1)
     pos, feature = group(pos, b"\0\x62\0\x30\x04", 1)
     require(main.startswith(b"\0\x95\xff", pos))
     end = pos + 3 + le(main, pos + 3)
     h = pos + 10
     require(main.startswith(b"\0\x30\x04" + FRAME, pos + 7)
             and le(main, h + 28) == slots[-1] and h + 32 < end)
-    # The final node is an empty hidden group, never another shape.
-    require(end + 51 == len(main) and main.startswith(b"\0\x62\0\0\x14\x04\xff\xff\xff\xff\xff", end)
-            and main[end+37:] == b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
-    check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature])
-    return main[h+32:end], surf
+    rep = main[h+32:end]
+    if count == 1:
+        require(main[end:] == unit and rep[5] < 255)
+    else:
+        # The final node is an empty hidden group, never another shape.
+        require(rep[5] == 255 and end + 51 == len(main)
+                and main.startswith(b"\0\x62\0\0\x14\x04\xff\xff\xff\xff\xff", end)
+                and main[end+37:] == b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
+    check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature], sibling=sibling)
+    return rep, surf
 
 
 def positions(rep):
-    require(rep.startswith(b"\xff\xff\x02\0\x01\xff") and rep[10] == 255
-            and rep[15:19] == bytes(4))
-    n = le(rep, 6)
-    require(4 <= n <= 65535 and le(rep, 11) == n)
-    p = 19 + (n + 3) // 4
+    require(rep.startswith(b"\xff\xff\x02\0\x01"))
+    if rep[5] == 255:
+        n = le(rep, 6)
+        require(rep[10] == 255 and rep[15:19] == bytes(4)
+                and 4 <= n <= 65535 and le(rep, 11) == n)
+        controls = 19
+    else:
+        n = rep[5]
+        require(n >= 4 and le(rep, 6) == n and rep[10] == 0)
+        controls = 11
+    p = controls + (n + 3) // 4
     require(rep[p] == 255)
     stop = p + 5 + 4 * le(rep, p + 1)
     require(stop < len(rep))
@@ -152,7 +191,7 @@ def positions(rep):
     previous = (0., 0., 0.)
     p += 5
     for i in range(n):
-        control = (rep[19+i//4] >> (2 * (i % 4))) & 3
+        control = (rep[controls+i//4] >> (2 * (i % 4))) & 3
         keep = (0, 3, 2, 1)[control]
         point = previous[:keep] + struct.unpack_from(f"<{3-keep}f", rep, p)
         require(all(abs(x) <= 1e6 for x in point))
@@ -163,7 +202,7 @@ def positions(rep):
     return points, stop
 
 
-def packet(rep, pos, wide):
+def packet(rep, pos, wide, width=2):
     require(rep[pos] == 1 and 0x41 <= rep[pos+1] <= 0x4f)
     flags = rep[pos+1]
     pos += 2
@@ -197,7 +236,7 @@ def packet(rep, pos, wide):
     else:
         lengths = [count() for _ in range(n)]
     require(all(k >= 3 for k in lengths) and 3*single + sum(lengths) == handles)
-    ids = struct.unpack_from(f">{handles}H", rep, pos)
+    ids = struct.unpack_from(f">{handles}" + ("B" if width == 1 else "H"), rep, pos)
     triangles = [ids[i:i+3] for i in range(0, 3*single, 3)]
     p = 3*single
     for i, size in enumerate(lengths):
@@ -208,10 +247,10 @@ def packet(rep, pos, wide):
             else:
                 triangles.append((ids[p], ids[j+1], ids[j+2]))
         p += size
-    return pos + 2*handles, triangles, normal
+    return pos + width*handles, triangles, normal
 
 
-def trim_faces(rep, start):
+def trim_faces(rep, start, width):
     # This variant declares one short count immediately before the chain.
     marker = one(m.start() for m in re.finditer(rb"\0\x04\x02\x0a", rep) if m.start() >= start)
     n = rep[marker+4]
@@ -219,13 +258,13 @@ def trim_faces(rep, start):
     rows = [m.start() for m in FBB.finditer(rep)]
     require(len(rows) == n and rows[-1] == rows[0] + 8*(n-1))
     candidates = []
-    for wide in (False, True):
+    for wide in ([False] if width == 1 else [False, True]):
         pos = marker + 5
         faces = []
         total = 0
         try:
             for _ in rows:
-                pos, triangles, normal = packet(rep, pos, wide)
+                pos, triangles, normal = packet(rep, pos, wide, width)
                 total += len(triangles)
                 require(total <= 100_000 and pos <= rows[0])
                 faces.append((triangles, normal))
@@ -236,10 +275,13 @@ def trim_faces(rep, start):
     return one(candidates), rows[-1] + 8
 
 
-def check_face(surf, pos, cells, frame, points):
+def check_face(surf, pos, cells, frame, points, compact):
     """Match the saved display against the parallel analytic face roster."""
     length, zero, marker, kind = struct.unpack_from("4B", surf, pos+4)
-    require(zero == 0 and marker == 0x33 and length == {0x32: 2, 0x33: 26, 0x34: 26}.get(kind))
+    if compact and length == zero == 0:
+        kind = None  # freeform: bounds only, never infer an analytic surface
+    else:
+        require(zero == 0 and marker == 0x33 and length == {0x32: 2, 0x33: 26, 0x34: 26}.get(kind))
     bounds = pos + 6 + length
     box = struct.unpack_from("<10f", surf, bounds)
     require(surf[bounds+40] in (1, 255) and all(math.isfinite(x) for x in box)
@@ -254,7 +296,7 @@ def check_face(surf, pos, cells, frame, points):
     if kind == 0x32:
         require(frame is not None)
         require(all(abs(dot(subtract(p, box[6:9]), frame)) <= tolerance for p in samples))
-    else:
+    elif kind is not None:
         origin_x, origin_y, origin_z, x, y, value = struct.unpack_from(">6f", surf, pos+8)
         require(x*x + y*y <= 1.0001 and math.isfinite(value) and value != 0)
         axis = (x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value))
@@ -293,7 +335,7 @@ def edge_support(surf, pos, line, boundaries, circles):
     return pos + 2
 
 
-def check_edges(rep, pos, points, boundaries, surf, support):
+def check_edges(rep, pos, points, boundaries, surf, support, width):
     """Match both directed uses of every polyline and its original endpoints."""
     endpoints = set()
     circles = {}
@@ -307,8 +349,8 @@ def check_edges(rep, pos, points, boundaries, surf, support):
             require(rep[pos] == 2)
             size = rep[pos+1]
             require(size >= 2)
-            ids = struct.unpack_from(f">{size}H", rep, pos+2)
-            pos += 2 + size*2
+            ids = struct.unpack_from(f">{size}" + ("B" if width == 1 else "H"), rep, pos+2)
+            pos += 2 + size*width
             line = [points[i] for i in ids]
             endpoints.update([line[0], line[-1]])
             tag = le(surf, support+1)
@@ -481,19 +523,24 @@ def refine(triangles, surfaces, circles):
 
 def mesh(rep, surf):
     points, start = positions(rep)
-    faces, pos = trim_faces(rep, start)
+    compact = rep[5] != 255
+    width = 1 if compact else 2
+    if compact:
+        require(rep[start] == 255 and le(rep, start+1) == 2*len(points))
+    faces, pos = trim_faces(rep, start, width)
     used = set()
     edges = {}
     triangles = []
     surfaces = []
+    shading = {}
     boundaries = {}
     support = 14
     previous = 0
     for face, (cells, frame) in enumerate(faces):
         require(le(surf, support) > previous)
         previous = le(surf, support)
-        next_face = check_face(surf, support, cells, frame, points)
-        surfaces.append(None if surf[support+7] == 0x32 else Revolution(surf, support))
+        next_face = check_face(surf, support, cells, frame, points, compact)
+        surfaces.append(None if compact or surf[support+7] == 0x32 else Revolution(surf, support))
         support = next_face
         local = set()
         for ids in cells:
@@ -502,6 +549,12 @@ def mesh(rep, surf):
             u, v = subtract(b, a), subtract(c, a)
             cross = cross_product(u, v)
             require(math.hypot(*cross) > 0 and (frame is None or dot(frame, cross) > 0))
+            if compact and frame is None:
+                # Smooth within one face and handle only. Coincident
+                # positions can have different normals at a crease.
+                for i in ids:
+                    old = shading.get((face, i), (0., 0., 0.))
+                    shading[face, i] = tuple(x+y for x, y in zip(old, cross))
             for edge in ((a, b), (b, c), (c, a)):
                 require(edge not in edges)
                 edges[edge] = len(triangles)
@@ -509,7 +562,7 @@ def mesh(rep, surf):
             triangles.append((a, b, c, face))
         boundaries.update({(x, y): face for x, y in local if (y, x) not in local})
     require(len(used) == len(points))
-    circles = check_edges(rep, pos, points, boundaries, surf, support)
+    circles = check_edges(rep, pos, points, boundaries, surf, support, width)
     # No missing, detached or multiply-covered surfaces.
     reached = set()
     pending = [0]
@@ -524,7 +577,12 @@ def mesh(rep, surf):
     center = tuple((min(axis) + max(axis)) / 2 for axis in zip(*points))
     require(math.fsum(dot(subtract(a, center), area_vector(a, b, c))
                       for a, b, c, _ in triangles) > 0)
-    triangles = refine(triangles, surfaces, circles)
+    if compact:
+        # No carrier for freeform faces. Keep the saved triangle order,
+        # positions and boundaries, including adjoining analytic faces.
+        handles = iter(ids for cells, _ in faces for ids in cells)
+    else:
+        triangles = refine(triangles, surfaces, circles)
     scale = math.hypot(*(max(axis) - min(axis) for axis in zip(*points))) / 2
     require(1e-6 <= scale <= 1e6)
     count = 3 * len(triangles)
@@ -532,8 +590,13 @@ def mesh(rep, surf):
     for a, b, c, face in triangles:
         flat = unit(area_vector(a, b, c))
         surface = surfaces[face]
-        for p in (a, b, c):
+        ids = next(handles) if compact else (None, None, None)
+        for p, i in zip((a, b, c), ids):
             normal = (surface.normal(p) if surface else None) or flat
+            if compact and (face, i) in shading:
+                smooth = unit(shading[face, i])
+                if smooth and dot(smooth, flat) > 0.5:
+                    normal = smooth
             require(dot(normal, flat) > 0)
             output.extend(struct.pack("<6f", *(x/scale for x in subtract(p, center)), *normal))
     output.extend(struct.pack(f"<{count}I", *range(count)))

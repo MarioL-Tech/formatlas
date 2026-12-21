@@ -1,7 +1,9 @@
 # Experimental CATIA V5 display
 
-Open a supported `.CATPart` to orbit, section or print its saved 3D mesh.
-On verified cylinders and cones, Formatlas adds display points along
+Open a supported `.CATPart` to orbit, section or print **one saved 3D mesh**.
+Other bodies in the model history may have no saved graphics. Formatlas
+doesn't display those bodies or claim to show the entire model.
+On the analytic layout, Formatlas adds display points along
 the stored surfaces and circular rims and uses smooth surface normals.
 It preserves sharp joins and doesn't round unknown trims. Some sections
 can still look faceted, and saved graphics may be out of date. This isn't a reconstructed
@@ -11,19 +13,25 @@ or for original-geometry measurements, export a self-contained STEP file.
 
 ## What qualifies
 
-- A nested V5_CFV2 part with single-extent streams, three auxiliary
-  references and one visible 3D representation. The reader checks the
+- A nested V5_CFV2 part with one visible 3D representation, either with
+  three auxiliary references or a compact Split scene. The reader checks the
   scene hierarchy, visible allocation list, ancestor identities, visibility
   overrides and main body selection. No CATProduct or CATDrawing support.
-- Compressed display positions, one short face count, two-byte handles
+- Compressed display positions, one short face count, one- or two-byte handles
   and a complete set of triangles, strips or fans. The separate surface
-  stream must agree with the display positions, face boxes and plane,
-  cylinder or cone geometry. Both sides of every boundary must match the
+  stream must agree with the display positions, face boxes and any stored
+  plane, cylinder or cone geometry. Both sides of every boundary must match the
   native edge table and the edge endpoints must match the vertex table.
   The display must be connected, consistently wound and have positive
   signed volume. Spline boundary segments are checked against the saved
   polylines, not reconstructed as curves.
-- Limits: 16 MiB file, 512 KiB per directory, 1,024 stream descriptors,
+- For compact Split graphics, check the selected main body, current
+  feature, memberships and empty sibling. Preserve the saved triangles.
+  Where no analytic parameters are stored, only the bounds and topology
+  can be checked. Smooth shading uses shared handles within each face,
+  not fitted curves.
+- Limits: 16 MiB file, 512 KiB per directory, 1,024 stream descriptors
+  with up to eight extents each,
   2 MiB main display stream, 16,384 part entities, 254 faces, 65,535
   position entries and 100,000 triangles. Python reads the file inside
   the existing offline Bubblewrap sandbox. There is no converter fallback.
@@ -37,7 +45,12 @@ matched the analytic surfaces and bounds to within one millionth of
 the corresponding face-box diagonal. This checks the vertices, **not**
 the curved surface between them. With display refinement, every checked
 circular segment on this example spans less than 2° instead of up to
-45°. The 14 NIST FTC/CTC CATParts tested
+45°.
+
+A second, compact example had 238 handles, 21 faces and 328 triangles.
+An independent reader matched both uses of all 53 edges and all 34
+native vertices. Three planes and a cylinder had analytic parameters;
+the remaining 17 faces did not. The 14 NIST FTC/CTC CATParts tested
 were refused. This isn't general CATIA support.
 
 Format reference: the cadmpeg project's
