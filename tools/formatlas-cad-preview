@@ -84,6 +84,20 @@ SOLIDCRAFT_EXPORT = {
     ("step", "design.parametric-records-omitted", "info"),
 }
 
+ALIBRE_DECODE = {
+    ("alibre", code, "warning") for code in (
+        "source.record-extensions-unprojected", "source.streams-undecoded",
+        "source.kernel-dialect-unverified", "history.dimension-annotation-unmapped",
+        "history.presentation-unmapped", "history.sweep-settings-unmapped",
+        "history.face-selection-unresolved",
+    )
+}
+ALIBRE_EXPORT = {
+    ("step", "design.parametric-records-omitted", "info"),
+    ("step", "attribute.source-record-not-written", "info"),
+    ("export", "native.records-omitted", "warning", "passthrough_record_omitted"),
+}
+
 # A SOLIDWORKS preview displays the one saved Parasolid body, not a rebuild
 # of the feature tree. These diagnostics concern history, annotations or CAM.
 SOLIDWORKS_DECODE = {
@@ -180,6 +194,33 @@ def solidcraft_cache(path):
     return cache["app"]
 
 
+def alibre_part(source, check):
+    # 0.7.11 uses a fallback ACIS grammar. Restrict it to the exact
+    # tested declaration and metadata streams, not other unknown dialects.
+    dialects = source["identity"]["dialects"]
+    model = check["entity_counts"]
+    return (
+        dialects["primary"]["dialect"] == "alibre:cfb-acis-binary"
+        and dialects["extra"] == [{
+            "dialect": "acis:save-format-binary-other",
+            "declared": {"reference_width": "4", "save_format_major": "33", "save_format_minor": "0"},
+            "admission": {"kind": "unverified", "using": "save-format-217"},
+        }]
+        and check["findings"] == []
+        and source["coverage"]["unknown_records"] == source["coverage"]["unknown_surface_faces"] == 0
+        and model["design.configurations"] == model["design.sheet_metal_rules"] == 0
+        and model["native.alibre.body_native_keys"] == 1
+        and model["native.alibre.face_native_keys"] == model["native.alibre.face_sidedness"] == model["faces"]
+        and model["native.alibre.edge_ownerships"] == model["native.alibre.edge_continuities"] == model["edges"]
+        and [loss["message"] for loss in source["losses"]
+             if loss["code"]["value"]["code"] == "source.streams-undecoded"] == [
+            "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, "
+            "CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, "
+            "LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA"
+        ]
+    )
+
+
 def solidworks_part(source, check, losses):
     dialects = source["identity"]["dialects"]
     primary = dialects["primary"]
@@ -210,7 +251,7 @@ def solidworks_part(source, check, losses):
     )
 
 
-def saved_volume(result, report):
+def saved_volume(result, report, source_format="sldprt"):
     """Only use original-body volume as a conversion check, not a UI measurement."""
     measured = result["measure"]
     doc = measured["document"]
@@ -220,7 +261,7 @@ def saved_volume(result, report):
     if (result["status"] == "ok" and result["refusal"] is None
             and result["generator"] == report["generator"]
             and result["decode_report"]["identity"] == report["decode_report"]["identity"]
-            and measured["input"]["format"] == "sldprt" and measured["input"]["origin"] == "decoded"
+            and measured["input"]["format"] == source_format and measured["input"]["origin"] == "decoded"
             and doc["bodies"] == 1 and doc["faces"] == report["check_report"]["entity_counts"]["faces"]
             and body["kind"] == "solid" and body["visible"] is True and body["status"] == "measured"
             and shell["closed"] is True and shell["role"] == "outer"
@@ -241,7 +282,12 @@ def supported(report, extension="f3d", cache_app=None):
     coverage = source["coverage"]
     admission = "admitted"
     export_losses = export["losses"]
-    if extension == "sldprt":
+    if extension == "ad_prt":
+        if not alibre_part(source, check):
+            return False
+        decode_policy, export_policy = ALIBRE_DECODE, ALIBRE_EXPORT
+        bodies, poles = 1, 0
+    elif extension == "sldprt":
         if not solidworks_part(source, check, export_losses):
             return False
         export_losses = [l for l in export_losses
@@ -338,13 +384,14 @@ def preview(extension):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
-    if extension == "sldprt":
+    if extension in ("sldprt", "ad_prt"):
         with report.open("wb") as stream:
-            subprocess.run(["/cadmpeg", "measure", "--json", "/input.sldprt"], check=True,
+            subprocess.run(["/cadmpeg", "measure", "--json", f"/input.{extension}"], check=True,
                            timeout=60, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.DEVNULL)
         if report.stat().st_size > 8 * MIB:
             sys.exit(UNSUPPORTED)
-        args.append(str(saved_volume(json.loads(report.read_bytes()), result)))
+        source_format = "alibre" if extension == "ad_prt" else "sldprt"
+        args.append(str(saved_volume(json.loads(report.read_bytes()), result, source_format)))
     subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL)
 
 
@@ -352,7 +399,7 @@ def sandbox(source):
     extension = source.suffix.lower().removeprefix(".")
     if extension == "solidcraft":
         extension = "sc"
-    if extension not in ("f3d", "ipt", "sc", "sldprt"):
+    if extension not in ("f3d", "ipt", "sc", "sldprt", "ad_prt"):
         sys.exit(UNSUPPORTED)
     if not source.is_file() or source.stat().st_size > 64 * MIB:
         sys.exit("CAD conversions require a regular file up to 64 MiB.")

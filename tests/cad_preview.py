@@ -67,6 +67,49 @@ class ConversionTests(unittest.TestCase):
         primary["declared"]["document_format"] = "solidcraft/89"
         self.assertFalse(supported(self.report, "sc", "0.61.0"))
 
+    def alibre(self):
+        dialects = self.source["identity"]["dialects"]
+        dialects["primary"]["dialect"] = "alibre:cfb-acis-binary"
+        dialects["extra"] = [dict(
+            dialect="acis:save-format-binary-other",
+            declared=dict(reference_width="4", save_format_major="33", save_format_minor="0"),
+            admission=dict(kind="unverified", using="save-format-217"),
+        )]
+        self.source["coverage"] = dict(unknown_records=0, unknown_surface_faces=0)
+        streams = loss("alibre", "source.streams-undecoded")
+        streams["message"] = ("streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, "
+                              "CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, "
+                              "LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA")
+        self.source["losses"] = [streams, loss("alibre", "source.kernel-dialect-unverified")]
+        self.model.update({"design.configurations": 0, "design.sheet_metal_rules": 0,
+                           "native.alibre.body_native_keys": 1, "native.alibre.face_native_keys": 6,
+                           "native.alibre.face_sidedness": 6, "native.alibre.edge_ownerships": 12,
+                           "native.alibre.edge_continuities": 12})
+
+    def test_alibre_only_tested_saved_solid(self):
+        self.alibre()
+        self.assertTrue(supported(self.report, "ad_prt"))
+        self.assertFalse(supported(self.report, "ad_asm"))
+        for key in ["occurrences", "design.sheet_metal_rules", "design.configurations",
+                    "native.alibre.face_native_keys", "native.alibre.edge_ownerships"]:
+            self.model[key] += 1
+            self.assertFalse(supported(self.report, "ad_prt"))
+            self.model[key] -= 1
+        kernel = self.source["identity"]["dialects"]["extra"][0]
+        kernel["declared"]["save_format_major"] = "34"
+        self.assertFalse(supported(self.report, "ad_prt"))
+
+    def test_alibre_rejects_unknown_geometry_and_streams(self):
+        self.alibre()
+        self.source["coverage"]["unknown_records"] = 1
+        self.assertFalse(supported(self.report, "ad_prt"))
+        self.source["coverage"]["unknown_records"] = 0
+        self.source["losses"].append(loss("alibre", "geometry.procedural-surface-untyped"))
+        self.assertFalse(supported(self.report, "ad_prt"))
+        self.source["losses"].pop()
+        self.source["losses"][0]["message"] += ", EXTRA_SHAPE"
+        self.assertFalse(supported(self.report, "ad_prt"))
+
     def solidworks(self):
         dialects = self.source["identity"]["dialects"]
         dialects["primary"].update(dialect="sldprt:sw-version-12000-plus",
@@ -115,6 +158,11 @@ class ConversionTests(unittest.TestCase):
         data = dict(status="ok", refusal=None, generator=self.report["generator"],
                     decode_report=self.source, measure=measure)
         self.assertEqual(helper["saved_volume"](data, self.report), 1200)
+        with self.assertRaises(ValueError):
+            helper["saved_volume"](data, self.report, "alibre")
+        measure["input"]["format"] = "alibre"
+        self.assertEqual(helper["saved_volume"](data, self.report, "alibre"), 1200)
+        measure["input"]["format"] = "sldprt"
         for record, key, value in [(volume, "value", float("nan")), (volume, "unit", "in3"),
                                    (doc, "faces", 5), (body, "visible", False),
                                    (shell, "closed", False), (doc["orientation"], "mixed_faces", [2])]:

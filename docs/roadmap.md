@@ -111,6 +111,11 @@ STEP reader and matches local placements against the original transfer.
 
 ## In review
 
+- **CAD-12** — [Alibre saved solids](alibre.md). Of 24 Alibre Design
+  28.1.1 parts, 23 passed. All 18 accepted parts with separate STEP
+  references matched face counts, tight bounds and volumes. Refused the
+  loft with unknown geometry records. The ACIS grammar is unverified;
+  do not generalize this result to other versions or assemblies.
 - **CAD-02** — FreeCAD saved multipart previews. Compared the rotated
   group and both link placement modes against FreeCAD 1.1.1. The visible
   three solids totalled 2,264 mm³; hiding the parent left two at 2,000 mm³.
