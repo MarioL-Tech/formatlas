@@ -7,11 +7,12 @@ use crate::{cad_renderer::CadMesh, loaders::Job, step::Component};
 #[derive(Default)]
 pub(super) struct Panel {
     pub open: bool,
-    selected: Option<usize>,
+    pub(super) selected: Option<usize>,
+    scroll_to_selection: bool,
     collapsed: HashSet<usize>,
     hidden: HashSet<usize>,
     pub visible: Option<Arc<[Range<usize>]>>,
-    pending: Option<Job<Option<usize>>>,
+    pub(super) pending: Option<Job<Option<usize>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -58,9 +59,10 @@ impl Panel {
         self.pending = None;
     }
 
-    fn reveal(&mut self, rows: &[Component], index: usize) {
+    pub(super) fn reveal(&mut self, rows: &[Component], index: usize) {
         self.open = true;
         self.selected = Some(index);
+        self.scroll_to_selection = true;
         let mut depth = rows[index].depth;
         for i in (0..index).rev() {
             if rows[i].depth < depth {
@@ -103,13 +105,13 @@ impl Panel {
         Some(self.set_hidden(rows, hidden))
     }
 
-    /// The saved mesh lists one leaf per occurrence after the assembly root.
+    /// Saved visibility is in leaf order. Groups own no triangles of their own.
     pub fn apply_saved_visibility(&mut self, rows: &[Component], mask: &[bool]) -> String {
-        debug_assert_eq!(rows.len(), mask.len() + 1);
-        let hidden = mask
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &visible)| (!visible).then_some(i + 1))
+        let leaves = (0..rows.len()).filter(|&i| !is_group(rows, i));
+        debug_assert_eq!(leaves.clone().count(), mask.len());
+        let hidden = leaves
+            .zip(mask)
+            .filter_map(|(i, &visible)| (!visible).then_some(i))
             .collect();
         self.set_hidden(rows, hidden)
     }
@@ -204,13 +206,11 @@ impl Panel {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, rows: &[Component]) -> Option<String> {
-        let mut reveal = None;
         if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
             self.pending = None;
             if let Ok(index) = result {
                 if let Some(i) = index {
                     self.reveal(rows, i);
-                    reveal = Some(i);
                 } else {
                     self.selected = None;
                 }
@@ -242,7 +242,9 @@ impl Panel {
                 let visible = self.visible_rows(rows);
                 let height = ui.spacing().interact_size.y;
                 let mut scroll = egui::ScrollArea::both();
-                if let Some(index) = reveal {
+                if std::mem::take(&mut self.scroll_to_selection)
+                    && let Some(index) = self.selected
+                {
                     let row = visible.partition_point(|&i| i < index);
                     let y = row as f32 * (height + ui.spacing().item_spacing.y);
                     scroll = scroll.scroll_offset(egui::vec2(
@@ -322,6 +324,29 @@ mod tests {
         assert_eq!(panel.visible.as_deref(), Some(&[][..]));
         assert_eq!(panel.apply(&rows, Action::All).as_deref(), Some(""));
         assert!(panel.visible.is_none());
+    }
+
+    #[test]
+    fn saved_visibility_skips_groups_even_when_a_parent_and_leaf_share_a_range() {
+        let rows =
+            [(0, 0..6), (1, 0..3), (2, 0..3), (1, 3..6), (2, 3..6)].map(|(depth, indices)| {
+                Component {
+                    depth,
+                    indices,
+                    name: "Repeated".into(),
+                }
+            });
+        let mut panel = Panel::default();
+        panel.collapsed.extend([0, 1, 3]);
+        assert_eq!(panel.apply_saved_visibility(&rows, &[true, false]), "10");
+        panel.reveal(&rows, 4);
+        assert_eq!(panel.visible_rows(&rows), [0, 1, 3, 4]);
+        assert_eq!(panel.hidden, HashSet::from([4]));
+        assert_eq!(panel.highlight(&rows), Some(3..6));
+        assert_eq!(panel.apply(&rows, Action::Show).as_deref(), Some(""));
+        panel.reveal(&rows, 1);
+        assert_eq!(panel.apply(&rows, Action::Hide).as_deref(), Some("01"));
+        assert_eq!(panel.hidden, HashSet::from([2]));
     }
 
     #[test]

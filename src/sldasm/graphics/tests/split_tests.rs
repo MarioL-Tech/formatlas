@@ -201,7 +201,13 @@ fn joins_nested_graphics_without_a_measurement_source() {
     let (g, states) = decode(&display, &tree, &split).unwrap();
     assert_eq!(states, vec![("Shown".into(), vec![true])]);
     assert_eq!(g.indices.len(), 12);
-    assert_eq!(g.components[1].indices, 0..12);
+    assert_eq!(g.components.len(), 3);
+    assert_eq!(g.components[0].name, "Frame");
+    for (i, row) in tree.rows.iter().enumerate() {
+        assert_eq!(g.components[i + 1].depth, row.depth + 1);
+        assert_eq!(g.components[i + 1].name, row.name);
+    }
+    assert!(g.components.iter().all(|c| c.indices == (0..12)));
     assert!(g.measure_source.is_none());
 }
 

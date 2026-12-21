@@ -31,9 +31,17 @@ When the graphics pass validation and there is only one display state,
 the assembly opens in 3D. With multiple states, choose one under **3D mesh**.
 Formatlas doesn't guess which state was active. Orbit, section or print
 the saved graphics. In assemblies with multiple parts, use **Components**
-to select, hide or isolate individual copies.
-Choosing a state again resets visibility and selection, not the camera.
-**Structure** returns to the searchable inventory and picture.
+to select, hide or isolate individual copies. Expand a subassembly to
+select its part separately. Clicking the model selects the part.
+
+**Structure** returns to the searchable inventory and picture, with
+the same occurrence selected. If the search would hide that occurrence,
+Formatlas clears the search. The 3D root has no inventory row.
+To find an occurrence in 3D, select it in **Structure** and choose
+a saved state under **3D mesh**. A part hidden by that state stays
+hidden: its row is selected, but no triangles are highlighted. Use
+**Show** to reveal it. Choosing a state while already in 3D resets
+visibility and selection, not the camera.
 
 These are saved triangles, not the original solids. They may be stale.
 Colors, transparency, annotations and CAD measurements are unavailable.
