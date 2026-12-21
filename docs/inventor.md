@@ -63,7 +63,7 @@ Formatlas does not rebuild the design or rely on derived solids.
 The mesh comes from the embedded display streams, not a STEP conversion.
 
 Some assemblies have no transferred occurrence tree even though all
-graphics placements are present. For these, Formatlas accepts only a
+graphics placements are present. One supported layout requires a
 connected chain of 2–64 distinct part references with one grounded part
 and a direct insert constraint between each adjacent pair. It matches
 each original AmDc `DCx` occurrence to its state record in both directions,
@@ -71,6 +71,17 @@ rejects suppression flags, and verifies the stored placements
 against opposed, equal-radius, zero-offset circular rims. Both meshes
 must contain the full rim. No mate is solved and no transform is
 inferred. Partial transfers do not qualify for this check.
+
+Another layout has a single direction constraint and an embedded
+texture. Formatlas checks every part's original identity, name, state
+and placement, not just the two constrained parts. It confirms the
+texture pass draws the same mesh at the same transform and shows that
+geometry once, without the texture. Indexed edges take precedence
+over coincident positions at flat end cuts. Only unmatched seams are
+joined by position. Up to 32 isolated narrow triangles per part may
+disagree with their smooth normals if every index has independent
+normal support and together they account for less than 0.05% of the
+part's mesh area. Their original winding and normals are preserved.
 
 The reader also recognizes one family-member layout: a grounded part
 and a circular pattern of two to four copies of another part. The
@@ -96,6 +107,13 @@ saved instance title and both the original and display geometry show
 4,622 and 4,910 triangles. The companion files span different saved
 versions; they are not substituted for the embedded geometry. The
 unnumbered flywheel and full engine do not open.
+
+The carburetor has eight placed parts and 28,390 triangles. All
+oriented triangles matched saved graphics in the corresponding part
+files, including all 2,094 spring triangles. This checks the display,
+not solid accuracy: the spring mesh encloses about 7.2% less volume
+than the part's cached volume property. Its precise boundary could
+not be verified independently.
 
 ## Part verification
 
