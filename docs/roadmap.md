@@ -198,13 +198,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   The unnumbered assembly has an extra occurrence without a placement
   and a duplicate key. It remains blocked, even though its graphics
   resemble the four-pin member.
-- **CAD-03 — Carburetor blocked.** A diagnostic pass over the eight
-  saved meshes found 128 coincident triangles on the body and seven
-  on the spring. Keeping just the first triangle at each position
-  triple left ten repeated directed edges and nine without a reverse
-  on the spring. The body, spring and slide also failed normal checks.
-  Resolve the extra draw records and verify the spring independently
-  before considering this layout. No deduplication in the viewer.
+- **CAD-03 — Inventor indexed seams.** Seven of 17 public assemblies
+  now open. The carburetor body draws one 128-triangle mesh twice for
+  a texture. Its spring has seven pairs of opposite triangles on two
+  flat end cuts. Preserve both sides: the source indices resolve
+  their adjacency, while position-only deduplication breaks closure.
+  Verified all eight occurrence identities and transforms and matched
+  all 28,390 oriented triangles to separate IPT graphics, including
+  the spring's coarser display and 17 small normal disagreements across
+  three parts. The spring's spline trims and volume do not support
+  accurate solid import.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,

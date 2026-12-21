@@ -147,6 +147,11 @@ def pattern_states(rows, payload, member_id, count):
     return result
 
 
+def directional(native):
+    joints = native.get("am_dc_constraints", [])
+    return len(joints) == 1 and joints[0].get("kind") == 3
+
+
 def insert_states(storage, native, member_id=None):
     """Verify the unprojected DCx identities in the original AmDc stream."""
     meta, = (m for m in native["segment_meta"] if m["kind"] == "am_dc")
@@ -175,13 +180,21 @@ def insert_states(storage, native, member_id=None):
 
     grounds = unique(native["assembly_groundings"], "record_ordinal")
     expected = {}
+    named = directional(native)
+    if named or member_id is not None:
+        roster = unique(native["ufrx_occurrences"], "occurrence_id")
     if member_id is not None:
         pattern = pattern_states(rows, payload, member_id, len(grounds)-1)
         base, = grounds.keys()-set(pattern)
         require(grounds[base]["flags"] == 0x2000200
                 and all(grounds[i]["flags"] == 0x4000200 for i in pattern))
         typed = unique(native["assembly_occurrences"], "record_ordinal")
-        roster = unique(native["ufrx_occurrences"], "occurrence_id")
+    elif named:
+        # A direction pair only mentions two parts. Require all the original
+        # DCx, name and state links, cross-checked against the file roster.
+        require(2 <= len(grounds) == len(roster) <= 64)
+        expected = {min(grounds)+x["ordinal"]: key for key, x in roster.items()}
+        require(expected.keys() == grounds.keys())
     else:
         for joint in native["am_dc_constraints"]:
             for side in joint["sides"]:
@@ -192,8 +205,9 @@ def insert_states(storage, native, member_id=None):
     children = set()
     for ordinal, row in rows.items():
         untyped = row["type_id"] == "a9efdc06d2113e2200000f9800000000"
-        if not untyped and (member_id is None or row["type_id"] != "604d8790d011f8d10008cabc0663dc09"):
+        if not untyped and row["type_id"] != "604d8790d011f8d10008cabc0663dc09":
             continue
+        require(untyped or member_id is not None)
         b = payload(row, 84)
         header, hid, nxt, flags, owner, node, s0, s1 = struct.unpack_from("<IHIIIIii", b)
         require((header, nxt, flags, s0, s1) == (0, 0, 0x200, -1, -1)
@@ -208,8 +222,8 @@ def insert_states(storage, native, member_id=None):
                 and rows[gi]["type_id"] == "614d8790d011f8d10008cabc0663dc09")
         children.add(child)
         identities[gi] = key
-        if member_id is not None:
-            require(untyped == (gi == pattern[0]))
+        if named or member_id is not None:
+            require(named or untyped == (gi == pattern[0]))
             label = rows[grounds[gi]["next_reference"]-0x80000001]
             link = roster[key]
             title = tag(f'{display_name(link)}:{link["header_value"]}')
@@ -295,6 +309,32 @@ def checked_matrix(placement):
     return tuple(x for row in matrix for x in row)
 
 
+def check_directions(native, matrices):
+    joint, = native["am_dc_constraints"]
+    holder, = joint["holders"]
+    require(joint["flags"] == 0x1000200 and joint["suppressed"] is False
+            and joint["status"] == joint["bits"] == 0
+            and holder["role"] == 4 and holder["nominal"] == holder["value"] == 0)
+    grounds = unique(native["assembly_groundings"], "record_ordinal")
+    base, = (i for i, g in grounds.items() if g["flags"] == 0x2000200)
+    require(base == min(grounds))
+    ids = {base+x["ordinal"]: x["occurrence_id"] for x in native["ufrx_occurrences"]}
+    require(matrices[ids[base]] == IDENTITY)
+    axes = {}
+    for side in joint["sides"]:
+        ordinal = side["occurrence_ordinal"]
+        key, = side["path"]
+        axis = side["geometry"]["direction"]
+        require(ordinal not in axes and ids[ordinal] == key
+                and side["occurrence_reference"] == 0x80000001+ordinal
+                and grounds[ordinal]["segment_token"] == joint["segment_token"]
+                and side["geometry"]["kind"] == "direction"
+                and len(axis) == 3 and abs(math.hypot(*axis)-1) < 1e-8)
+        axes[ordinal] = placed([0, 0, 0]+axis, matrices[key])[3:]
+    first, second = axes.values()
+    require(base in axes and math.dist(first, second) < 1e-8)
+
+
 def insert_parts(native, references, links, placements, missing):
     # Some copied gears share a document ID. Require distinct reference
     # and database IDs and never resolve them by a name or path.
@@ -302,7 +342,13 @@ def insert_parts(native, references, links, placements, missing):
             and len(unique(references.values(), "database_id")) == len(references)
             and set(missing) == placements.keys())
     matrices = {key: checked_matrix(value) for key, value in placements.items()}
-    rims = insert_chain(native, matrices)
+    if directional(native):
+        require(2 <= len(links) <= 64 and len(unique(references.values(), "document_id")) == len(links)
+                and all(x["header_value"] == 1 and x["title"] is None for x in links.values()))
+        check_directions(native, matrices)
+        rims = {key: () for key in matrices}
+    else:
+        rims = insert_chain(native, matrices)
     # Cross-check the joined IDs against the independently numbered
     # graphics roster. Never assign a transform merely by list position.
     first = min(p["graphics_index"] for p in placements.values())
@@ -493,6 +539,20 @@ def streams(data, names, limit):
     offset = 0
     values = []
     for name in names:
+        if name is None:
+            # Embedded DDS key, never a filesystem path. Keep only the key
+            # for the render-list join; do not decode texture data.
+            size, = struct.unpack_from("<I", raw, offset)
+            require(0 < size <= 512 and size % 2 == 0)
+            texture = raw[offset+4:offset+4+size].decode("utf-16le")
+            require(re.fullmatch(r"[a-zA-Z0-9_~]+_dds", texture))
+            offset += 4+size
+            length, = struct.unpack_from("<Q", raw, offset)
+            offset += 8
+            require(128 <= length <= MIB and raw.startswith(b"DDS |\0\0\0", offset))
+            offset += length
+            values.append(texture)
+            continue
         encoded = name.encode("utf-16le")
         require(raw.startswith(struct.pack("<I", len(encoded)) + encoded, offset))
         offset += 4 + len(encoded)
@@ -542,6 +602,8 @@ def tag(name):
 
 
 SUB = "OGSBridge::SubRenderNode"
+NESTED = "OGSBridge::NestedSubNode"
+NESTED_END = "InvNSNSrlEM"
 EDGES = "InvLODEdgesStart"
 END = "InvLODNodeSrlEM"
 FORMATS = {
@@ -553,11 +615,13 @@ FORMATS = {
 
 
 class Scene:
-    def __init__(self, data, buffer, extended, patterned=False):
+    def __init__(self, data, buffer, extended, patterned=False, texture=None):
         self.data = data
         self.buffer = buffer
         self.extended = extended
         self.effect_padding = 6 if extended or patterned else 5
+        self.texture = texture
+        self.overlay = False
         self.pos = self.used = self.items = 0
         self.formats = {}
         self.meshes = {}
@@ -642,7 +706,9 @@ class Scene:
                     for i in range(start, offset, stride)]
         indices = struct.unpack_from(f"<{length//2}H", self.buffer, offset)
         # A UV seam can leave a redundant copy of a position/normal unused.
-        require(max(indices) < len(vertices) and set(vertices) == {vertices[i] for i in indices})
+        require(max(indices) < len(vertices))
+        if not self.texture or lines:
+            require(set(vertices) == {vertices[i] for i in indices})
         for axis in range(3):
             values = [v[axis] for v in vertices]
             require(all(abs(x) < 1e6 for x in values)
@@ -651,7 +717,16 @@ class Scene:
 
     def group(self, matrix, prototype, lines):
         keys = []
-        while self.data.startswith(tag(SUB), self.pos):
+        nested = None
+        while self.data.startswith((tag(SUB), tag(NESTED)), self.pos):
+            if self.data.startswith(tag(NESTED), self.pos):
+                require(self.texture and not lines and not self.overlay)
+                self.node(NESTED)
+                self.expect(b"\1")
+                self.transform(IDENTITY)
+                self.expect(bytes(5))
+                nested = len(keys)
+                self.overlay = True
             self.items += 1
             require(self.items <= 4096)
             self.node(SUB)
@@ -672,17 +747,34 @@ class Scene:
             effect = "InventorAdvancedEffectInstance" if lines else "AdvancedMaterialEffectInstance"
             self.node(effect, True)
             end = min(len(self.data), self.pos+65536)
-            stop = min(i for t in (SUB, END if lines else EDGES)
+            stop = min(i for t in (SUB, NESTED, NESTED_END, END if lines else EDGES)
                        if (i := self.data.find(tag(t), self.pos, end)) >= 0)
             tail = self.data[self.pos:stop]
-            require(len(tail) >= 64 and tail.endswith(b"\1" + bytes(self.effect_padding)))
             self.pos = stop
+            require(len(tail) >= 64)
+            if self.data.startswith(tag(NESTED_END), stop):
+                # The second draw reuses the exact mesh under the same
+                # transform, adding a texture, not another surface.
+                require(nested is not None and len(keys) == nested+2 and keys[-1] == keys[-2]
+                        and tail.endswith(b"\1\1\2"+bytes(5))
+                        and tail.count(tag("OGS.Devices.ASimpleTexture")) == 2
+                        and tail.count(tag(self.texture)) == 1)
+                keys.pop()
+                self.expect(tag(NESTED_END))
+                nested = None
+                break
+            require(tail.endswith(b"\1" + bytes(self.effect_padding)))
+        require(nested is None and len(set(keys)) == len(keys))
         self.expect(tag(END if lines else EDGES))
         return keys
 
     def finish(self, count):
         self.expect(tag("WorldSerializerEndMark") + b"\1")
         require(self.pos == len(self.data) and self.used == len(self.buffer))
+        require(self.data.count(tag(NESTED)) == self.data.count(tag(NESTED_END))
+                == int(self.overlay) == int(bool(self.texture)))
+        if self.texture:
+            require(self.data.count(tag(self.texture)) == 1)
         for name in ("SimpleMesh", SUB, "RenderItem"):
             require(self.data.count(name.encode("utf-16le")) == self.items)
         for name in ("OGSInventorRenderNode", "InventorOGSLODNode", "InvLODFacesStart",
@@ -733,16 +825,84 @@ def validate(vertices, indices, rims):
         check_rim(edges, centre, radius)
 
 
+def indexed_surface(vertices, indices):
+    """Keep distinct surfaces touching at a flat end of the part separate."""
+    require(0 < len(vertices) <= 65536 and 0 < len(indices) <= 150000)
+    points = [v[:3] for v in vertices]
+    require(set(points) == {points[j] for j in indices}
+            and all(abs(math.hypot(*v[3:])-1) < 1e-4 for v in vertices))
+    edges = {}
+    supported = set()
+    slivers = {}
+    volume = area = small = 0.
+    for i in range(0, len(indices), 3):
+        x, y, z = indices[i:i+3]
+        a, b, c = points[x], points[y], points[z]
+        normal = cross(sub(b, a), sub(c, a))
+        size = math.hypot(*normal)
+        require(size > 0)
+        volume += dot(sub(a, points[0]), normal)
+        area += size
+        if any(dot(normal, vertices[j][3:]) <= 0 for j in (x, y, z)):
+            # Tiny folded display facets can disagree with the smooth normals.
+            # Preserve both, but require independent support at each index.
+            require(len(slivers) < 32 and size < 0.07*max(math.dist(a, b), math.dist(b, c), math.dist(c, a))**2
+                    and all(dot(vertices[u][3:], vertices[v][3:]) > 0.8 for u, v in ((x, y), (y, z), (z, x))))
+            slivers[i] = normal
+            small += size
+        else:
+            supported.update(j for j in (x, y, z) if dot(normal, vertices[j][3:]) > 0.9*size)
+        for edge in ((x, y), (y, z), (z, x)):
+            require(edge not in edges)
+            edges[edge] = i
+    require(volume > 0 and small < 0.0005*area
+            and all(j in supported for i in slivers for j in indices[i:i+3]))
+
+    # Prefer the stored index mate. Only match the remaining open seams by
+    # position. Two interior edges may coincide at a planar end trim, but
+    # neither may compete for a seam or join two disconnected shells.
+    limits = [(min(axis), max(axis)) for axis in zip(*points)]
+    seams = {}
+    interior = set()
+    repeated = set()
+    for (x, y), i in edges.items():
+        edge = points[x], points[y]
+        if (y, x) not in edges:
+            require(edge not in seams)
+            seams[edge] = i
+        elif edge in interior:
+            require(edge not in repeated and any(points[x][j] == points[y][j] in limits[j] for j in range(3)))
+            repeated.add(edge)
+        else:
+            interior.add(edge)
+    require(not interior.intersection(seams))
+    seen, pending = set(), [0]
+    while pending:
+        i = pending.pop()
+        if i in seen:
+            continue
+        seen.add(i)
+        x, y, z = indices[i:i+3]
+        for u, v in ((y, x), (z, y), (x, z)):
+            other = edges[u, v] if (u, v) in edges else seams[points[u], points[v]]
+            require(other != i and not (i in slivers and other in slivers))
+            pending.append(other)
+    require(3*len(seen) == len(indices))
+    return slivers
+
+
 def placed(vertex, matrix):
     p, normal = vertex[:3], vertex[3:]
     rows = (matrix[:4], matrix[4:8], matrix[8:12])
     return tuple(dot(r, p)+r[3] for r in rows) + tuple(dot(r, normal) for r in rows)
 
 
-def mesh(parts, aux, meta, buffer, world, pattern=()):
+def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None):
     ids, extended = metadata(aux, meta, parts, pattern)
-    scene = Scene(world, buffer, extended, bool(pattern))
+    require(not texture or (not pattern and extended and ids == list(parts)))
+    scene = Scene(world, buffer, extended, bool(pattern), texture)
     vertices, indices = [], []
+    slivers = {}
     prototypes = {}
     table = ["formatlas-components-v1", "0\t0\tInventor · Saved scene"]
     for key in ids:
@@ -760,7 +920,12 @@ def mesh(parts, aux, meta, buffer, world, pattern=()):
             cells.extend(len(local)+i for i in order)
             local.extend(points)
         require(all(bounds[i]-1e-5 <= v[i] <= bounds[i+3]+1e-5 for v in local for i in range(3)))
-        validate(local, cells, rims)
+        if texture:
+            require(not rims)
+            for i, normal in indexed_surface(local, cells).items():
+                slivers[len(indices)+i] = placed((0, 0, 0)+tuple(normal), matrix)[3:]
+        else:
+            validate(local, cells, rims)
         indices.extend(len(vertices)+i for i in cells)
         vertices.extend(placed(v, matrix) for v in local)
         table.append(f"1\t{len(cells)//3}\t{name} · {key}")
@@ -780,7 +945,11 @@ def mesh(parts, aux, meta, buffer, world, pattern=()):
     for i in range(0, len(indices), 3):
         a, b, c = (packed[j] for j in indices[i:i+3])
         normal = cross(sub(b[:3], a[:3]), sub(c[:3], a[:3]))
-        require(all(dot(normal, v[3:]) > 0 for v in (a, b, c)))
+        if i in slivers:
+            source = slivers[i]
+            require(dot(normal, source) > 0.999*math.hypot(*normal)*math.hypot(*source))
+        else:
+            require(all(dot(normal, v[3:]) > 0 for v in (a, b, c)))
     output.extend(struct.pack(f"<{len(indices)}I", *indices))
     output.extend(("\n".join(table)+"\n").encode())
     return output
@@ -810,5 +979,11 @@ def preview():
             return storage.openstream("CacheGraphics/"+path+"/streams").read()
 
         aux, meta = streams(read("Meta"), ("AuxData", "Meta"), MIB)
-        buffer, world = streams(read("OGSCache/OGS/DefaultScene"), ("stream_mesh_000", "world"), 24*MIB)
-    return mesh(parts, aux, meta, buffer, world, keys[1:])
+        data = read("OGSCache/OGS/DefaultScene")
+        names = ("stream_mesh_000", "world")
+        texture = None
+        if not count and directional(native):
+            texture, buffer, world = streams(data, (None, *names), 24*MIB)
+        else:
+            buffer, world = streams(data, names, 24*MIB)
+    return mesh(parts, aux, meta, buffer, world, keys[1:], texture)

@@ -307,6 +307,76 @@ class AssemblyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(bad)
 
+    def test_texture_overlay_reuses_one_mesh_without_reading_dds(self):
+        key = "stored_dds"
+        data = b"DDS |\0\0\0"+bytes(120)
+        for name, value in [(key, data), ("../stored_dds", data), (key, b"not DDS")]:
+            stream = bz2.compress(packet(name, value)+packet("world", b"!"))
+            if name == key and value == data:
+                self.assertEqual(iam.streams(stream, (None, "world"), 512), [key, b"!"])
+            else:
+                with self.assertRaises(ValueError):
+                    iam.streams(stream, (None, "world"), 512)
+        parts, aux, meta, buff, world = scene()
+        meta = meta[:4]+b"".join(meta[i:i+164]+bytes(8) for i in range(4, len(meta), 164))
+        world = world.replace(iam.tag("InventorOGSLODNode"), bytes(4)+iam.tag("InventorOGSLODNode"))
+        world = world.replace(iam.tag(iam.EDGES), bytes(1)+iam.tag(iam.EDGES))
+        start, end = world.index(iam.tag(iam.SUB)), world.index(iam.tag(iam.EDGES))
+        draw = node(iam.SUB, 300)+b"\1"+matrix(iam.IDENTITY)+bytes(5)+b"\1"
+        draw += iam.tag("RenderItem")+matrix(iam.IDENTITY)+b"\1"+node("SimpleMesh", 2)+b"\1"
+        draw += node("AdvancedMaterialEffectInstance", 301)+2*iam.tag("OGS.Devices.ASimpleTexture")
+        draw += iam.tag(key)+b"\1\1\2"+bytes(5)+iam.tag(iam.NESTED_END)
+        nested = node(iam.NESTED, 302)+b"\1"+matrix(iam.IDENTITY)+bytes(5)
+        def display(parent, overlay):
+            stream = world[:start]+parent+world[start:end]+overlay+world[end:]
+            return iam.mesh(parts, aux, meta, buff, stream, texture=key)
+
+        self.assertEqual(display(nested, draw), iam.mesh(*scene()))
+        for parent, overlay in [(nested, draw.replace(iam.tag(key), iam.tag("wrong_dds"))),
+                                (nested, draw.replace(node("SimpleMesh", 2), node("SimpleMesh", 9))),
+                                (nested.replace(matrix(iam.IDENTITY), matrix(parts[2][2])), draw),
+                                (nested, b""), (b"", draw)]:
+            with self.assertRaises(ValueError):
+                display(parent, overlay)
+
+    def test_indexed_surface_preserves_seams_but_rejects_bad_winding(self):
+        _, _, _, buff, _ = scene()
+        points = [struct.unpack_from("<6f", buff, 32*i) for i in range(4)]
+        ids = list(struct.unpack_from("<12H", buff, 128))
+        self.assertEqual(iam.indexed_surface(points, ids), {})
+        # Duplicate an index at a seam, not a triangle.
+        seamed = [4, *ids[1:]]
+        self.assertEqual(iam.indexed_surface(points+[points[0]], seamed), {})
+        for vertices, indices in [(points, ids[:-3]), (points, ids+ids[:3]),
+                                   (points, ids[:3][::-1]+ids[3:]), (points, ids[::-1]),
+                                   (points+points, ids+[i+4 for i in ids]),
+                                   (points+[(5., 0., 0., 1., 0., 0.)], ids)]:
+            with self.assertRaises((ValueError, KeyError)):
+                iam.indexed_surface(vertices, indices)
+
+    def test_direction_pair_needs_both_original_paths_and_aligned_frames(self):
+        holder = dict(role=4, nominal=0, value=0)
+        joint = dict(kind=3, flags=0x1000200, holders=[holder], segment_token="A",
+                     status=0, bits=0, suppressed=False, sides=[])
+        native = dict(assembly_groundings=[], ufrx_occurrences=[], am_dc_constraints=[joint])
+        for i in range(2):
+            native["assembly_groundings"].append(dict(record_ordinal=i+1, segment_token="A",
+                                                       flags=512 if i else 0x2000200))
+            native["ufrx_occurrences"].append(dict(ordinal=i, occurrence_id=i+10))
+            joint["sides"].append(dict(occurrence_ordinal=i+1, occurrence_reference=0x80000002+i,
+                path=[i+10], geometry=dict(kind="direction", direction=[1., 0., 0.])))
+        matrices = {10: iam.IDENTITY, 11: iam.IDENTITY}
+        iam.check_directions(native, matrices)
+        side = joint["sides"][1]
+        for obj, key, bad in [(holder, "value", 1), (joint, "suppressed", True),
+                              (side, "occurrence_reference", 1), (side, "path", [10]),
+                              (side["geometry"], "direction", [-1., 0., 0.])]:
+            old = obj[key]
+            obj[key] = bad
+            with self.assertRaises(ValueError):
+                iam.check_directions(native, matrices)
+            obj[key] = old
+
     def test_shared_local_mesh_is_placed_twice(self):
         _, header, data = iam.mesh(*scene()).split(b"\n", 2)
         self.assertEqual(header.split()[:4], [b"8", b"8", b"detail", b"mm"])
