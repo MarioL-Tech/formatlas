@@ -1,7 +1,9 @@
 #include <BRep_Builder.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeWedge.hxx>
 #include <BRepTools.hxx>
 #include <IGESControl_Writer.hxx>
@@ -42,9 +44,12 @@ int main(int argc, char** argv) {
         return writer.AddShape(shape) && writer.Write(argv[1]) ? 0 : 1;
     }
     if (argc == 3 && option != "--preview" && option != "--pair" &&
-        option != "--hole" && option != "--wedge") return 1;
+        option != "--hole" && option != "--wedge" &&
+        option != "--sphere" && option != "--cone") return 1;
     auto shape = option == "--preview" ? cylinders(14000) : BRepPrimAPI_MakeBox(20.0, 10.0, 6.0).Shape();
     if (option == "--pair") shape = cylinders(2);
+    if (option == "--sphere") shape = BRepPrimAPI_MakeSphere(2.0).Shape();
+    if (option == "--cone") shape = BRepPrimAPI_MakeCone(3.0, 0.0, 4.0).Shape();
     if (option == "--wedge") {
         // A 6 mm rise over 6√3 mm gives a 30° slope relative to the base.
         shape = BRepPrimAPI_MakeWedge(20.0, 6.0 * std::sqrt(3.0), 6.0,

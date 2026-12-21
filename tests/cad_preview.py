@@ -254,6 +254,35 @@ class ConversionTests(unittest.TestCase):
         self.source["losses"].append(loss("inventor", "feature.result-body-assumed"))
         self.assertFalse(supported(self.report, "ipt"))
 
+    def test_large_analytic_inventor_parts_only_skip_identified_pmi(self):
+        self.inventor()
+        self.model["faces"] = self.step["ADVANCED_FACE"] = 368
+        self.step["TOROIDAL_SURFACE"] = 27
+        self.report["export"]["losses"] = [loss("step", "geometry.analytic-surface-normalized")]
+        stream = "RSeStorage/Blksample:expanded"
+        note = loss("decode", "record.undecoded")
+        note["code"]["value"]["kind"] = "decode_diagnostic"
+        note["provenance"] = dict(format="inventor", stream=stream, offset=123, tag="rse-record")
+        message = (f'part rse-record stream="{stream}" offset=123 length=81 '
+                   f'record=inventor:source:part#{"a"*64}: malformed container: '
+                   'an annotation record is outside the established grammar: '
+                   'dimension value is outside the established grammar; '
+                   'dropped=[inventor:annotation:pmi#sample-42]')
+        note["message"] = message
+        self.source["losses"].extend([loss("inventor", "pmi.record-malformed"), note])
+        self.assertTrue(supported(self.report, "ipt"))
+        for bad in (message.replace("annotation:pmi", "brep:face"),
+                    message.replace("123", "124"), message.replace("dimension", "surface"),
+                    message + " dropped=[unknown]"):
+            note["message"] = bad
+            self.assertFalse(supported(self.report, "ipt"))
+        note["message"] = message
+        self.model["faces"] = self.step["ADVANCED_FACE"] = 513
+        self.assertFalse(supported(self.report, "ipt"))
+        self.model["faces"] = self.step["ADVANCED_FACE"] = 368
+        self.report["export"]["losses"].clear()
+        self.assertFalse(supported(self.report, "ipt"))
+
     def test_inventor_rejects_non_ring_or_unmeasured_faces(self):
         self.inventor()
         self.model["faces"] = 1
@@ -274,6 +303,22 @@ class ConversionTests(unittest.TestCase):
             return helper["ring_face_checks"](result, self.report, "solid")
 
         self.assertEqual(checks(), "torus 14 -3 -3 -1 3 3 1")
+        self.model["faces"] = 3
+        angle = dict(status="measured", value=0.5, unit="rad")
+        sphere = dict(kind="sphere", analytic=True, parameters={"radius": radius})
+        cone = dict(kind="cone", analytic=True, parameters={"half_angle": angle})
+        result["measure"]["faces"].extend([face | dict(face="B", carrier=sphere),
+                                          face | dict(face="C", carrier=cone)])
+        self.assertTrue(checks().endswith("sphere 2 14 -3 -3 -1 3 3 1 cone 0.5 14 -3 -3 -1 3 3 1"))
+        for info, key, wrong in [(angle, "unit", "deg"), (angle, "value", 1.6),
+                                 (angle, "value", 0), (radius, "status", "estimated"),
+                                 (radius, "value", float("nan"))]:
+            original_value = info[key]
+            info[key] = wrong
+            with self.assertRaises(ValueError):
+                checks()
+            info[key] = original_value
+        del result["measure"]["faces"][1:]
         self.model["faces"] = self.step["TOROIDAL_SURFACE"] = 2
         result["measure"]["faces"].append(face)
         with self.assertRaises(ValueError):
@@ -286,7 +331,7 @@ class ConversionTests(unittest.TestCase):
                 (box, "kind", "conservative"), (area, "unit", "in2"),
                 (area, "value", float("nan")), (face["orientation"], "consistent", False),
                 (face, "body", "other"), (face, "caveats", ["partial"]),
-                (carrier, "kind", "sphere"), (carrier, "kind", "plane"),
+                (carrier, "kind", "spline"), (carrier, "kind", "plane"),
                 (self.model, "faces", 2), (self.step, "TOROIDAL_SURFACE", 2),
                 (result, "generator", "different"), (result["measure"]["input"], "origin", "mesh")]:
             with self.subTest(key=key):
