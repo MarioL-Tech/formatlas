@@ -401,6 +401,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   expand to the declared length with standard Unix compress decoding.
   All 11 NX parts still report unresolved delta selection. Keep the
   existing converter pin and require separate evidence for any solids.
+- **CAD-12 — Creo primitive records:** unlike `DispDataTable`, all 22
+  `SolidPrimdata` and `SolidPersistTable` sections passed their stored
+  checksums and expanded to the declared lengths. Five parts had no
+  explicitly named triangle-strip set. Nine declared a single three-point
+  strip and eight declared ten three-point strips in their one named
+  set. The corresponding XYZ arrays declare nine or 90 scalars. This
+  does not account for a complete part or establish the display owners
+  of any positional records. Do not use these fragments as previews.
 
 ### CATIA saved graphics
 
