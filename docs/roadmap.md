@@ -285,6 +285,19 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### Inventor face verification
 
+- **CAD-12 — procedural Inventor parts remain blocked.** A separate
+  bounds check on the decoded CTC-02 and CTC-05 geometry found matching
+  extrema in the STEP solids. For CTC-05 the conservative minimum Y
+  of −10.842 mm includes untrimmed blend control points. Bounding the
+  active trim regions placed the four blends above 29.946 mm, and a
+  base vertex reaches 0 mm. Two circular edges reach Z = ±279.4 mm
+  between their endpoints. These checks corroborate the placement, not
+  the accuracy of reducing procedural faces to cached splines. CTC-05
+  still lacks tight source bounds for those four faces.
+  CTC-02 and FTC-08 also have unresolved result-body selection; 15 and
+  12 face areas respectively differed by more than 0.001% in a FreeCAD
+  comparison. Keep these cases out of the verified analytic path.
+
 - **CAD-12 — larger analytic parts:** CTC-04 now opens with 49,464
   triangles. All 368 measured face types, areas and tight bounds matched
   an independent FreeCAD import. Verify sphere radii and cone half-angles

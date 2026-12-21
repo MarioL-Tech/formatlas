@@ -48,7 +48,9 @@ matching the decoded tight bounds and volumes within 0.001 mm and
 0.001 mm³. For CTC-05 the decoder reported only conservative bounds,
 not tight ones. A difference of over 10 mm from the converted solid's
 tight bounds therefore cannot establish a geometry error or verify the
-placement. Formatlas refuses this part.
+placement on its own. A separate check of the decoded trim curves and surface
+control points corroborated the overall STEP bounds, but not the tight
+bounds of four individual blend faces. Formatlas refuses this part.
 
 CTC-04 has 368 faces, including 66 cones, 22 spheres and 27 ring tori.
 FreeCAD independently read the converted STEP. All face types, trimmed
