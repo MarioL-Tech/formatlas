@@ -311,6 +311,26 @@ passed 103 Rust, 20 Python and 23 native tests.
   facets breaks edge pairing. The embedded part's strict solid conversion
   still fails; the display preview neither reconstructs nor measures it.
 
+### NX saved graphics and Creo
+
+- **CAD-12 — [NX part display](nx.md):** two of 11 NIST NX 1980 parts
+  have a verified single-shape DisplayJT scene. CTC-01 and CTC-03
+  match 139 display groups each, all 250 and 270 partition vertices,
+  and respectively 2,987 and 3,354 stored triangles. Their Euler
+  characteristics (−18 and −32) match before and after packing. The maximum packed
+  position error was below 0.000016 mm. The three-node scene is checked
+  separately from FastLoad and from cached Parasolid bodies. CTC-05
+  has a seam subdivision only 0.000069 mm long and conflicting solid
+  orientation readings. FTC-11 declares 7,219 polygons but yields only
+  6,841 rendered triangles. Neither qualifies. No NX solid import.
+- **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
+  all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
+  admitted faces out of 651 candidates, not a complete model. All 22
+  DispDataTable sections pass their two stored checksums, but none
+  expand to the declared length with standard Unix compress decoding.
+  All 11 NX parts still report unresolved delta selection. Keep the
+  existing converter pin and require separate evidence for any solids.
+
 ### CATIA saved graphics
 
 - **CAD-12 — CATIA ring and coordinate system:** NIST FTC-11 CT5290

@@ -156,6 +156,7 @@ pub enum Preview {
     Catia,
     Inventor,
     InventorAssembly,
+    Nx,
     Fusion,
     SolidCraft,
     SolidWorks,
@@ -170,6 +171,7 @@ impl Preview {
             (Self::Inventor, false) => "Inventor · Experimental conversion · Geometry only",
             (Self::Inventor, true) => "Inventor · Experimental conversion (coarse) · Geometry only",
             (Self::InventorAssembly, _) => "Inventor · Saved assembly mesh · Not live parts",
+            (Self::Nx, _) => "NX · Saved display mesh · Not a solid",
             (Self::Fusion, false) => "Fusion · Experimental conversion · Hidden bodies may appear",
             (Self::Fusion, true) => {
                 "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"
