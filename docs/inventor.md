@@ -58,16 +58,30 @@ assemblies, incomplete caches and uncertain placements are refused.
 
 The reader uses cadmpeg 0.7.11 only for assembly metadata. Its CADIR
 design checks report unresolved work planes and feature properties,
-and a constraint arena or design-scope mismatch on the two examples.
-Formatlas does not evaluate those records or rely on derived solids.
+and a constraint arena or design-scope mismatch on the examples below.
+Formatlas does not rebuild the design or rely on derived solids.
 The mesh comes from the embedded display streams, not a STEP conversion.
+
+Some assemblies have no transferred occurrence tree even though all
+graphics placements are present. For these, Formatlas accepts only a
+connected chain of 2–64 distinct part references with one grounded part
+and a direct insert constraint between each adjacent pair. It matches
+each original AmDc `DCx` occurrence to its state record in both directions,
+rejects suppression flags, and verifies the stored placements
+against opposed, equal-radius, zero-offset circular rims. Both meshes
+must contain the full rim. No mate is solved and no transform is
+inferred. A partially transferred assembly still fails.
 
 The [box assembly](https://github.com/Developer-Autodesk/design.automation.inventor-csharp-basics/tree/627367284246842012d366b5528ec8dbe737e5ad/Solution/clientApp/inputFiles)
 has three placements and 904 triangles. The repeated handle has 438
 triangles per copy. The mesh encloses about 4.5% less volume than the
 part's measured solid. The [engine example](https://github.com/autodesk-platform-services/aps-model-simplification/tree/f860ad5ca34a0dc03b73738c043a6a582376aab0/forgesample/wwwroot/files)
 contains a separate rear exhaust manifold assembly with two placements
-and 14,272 triangles. The full engine does not open.
+and 14,272 triangles. Its clutch bell assembly displays three parts
+(6,026 triangles). The two gear files share a document ID but have
+distinct database and reference IDs. One file name says 25 teeth; the
+saved instance title and both the original and display geometry show
+24. The full engine does not open.
 
 ## Part verification
 

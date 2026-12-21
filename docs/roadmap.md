@@ -180,6 +180,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   graphics, unresolved occurrence joins and more complex engine layouts
   remain blocked. The display is not a live visibility or suppression
   evaluation. No external reference traversal, assembly solids or export.
+- **CAD-03 — Inventor insert assemblies.** The clutch bell now opens,
+  bringing the public set to three of 17. Both converter versions omitted
+  the neutral occurrence tree. All three original AmDc identities
+  match their state records, direct insert paths and separate saved
+  placements. Verified all four circular
+  mounting rims, 790 decoded part points and both gear tooth counts
+  against the saved meshes. The flywheel variants have incomplete
+  occurrence records; the carburetor's single constraint cannot establish
+  eight component identities. Neither is admitted by this check.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,
