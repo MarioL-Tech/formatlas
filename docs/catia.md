@@ -31,11 +31,13 @@ or for original-geometry measurements, export a self-contained STEP file.
   Where no analytic parameters are stored, only the bounds and topology
   can be checked. Smooth shading uses shared handles within each face,
   not fitted curves.
-- For the ring layout, verify the main body's single Solid and the
-  separate coordinate system, including its origin, labelled axes and
-  three planes. Only the part is drawn. Check the major and minor
-  radii of the toroidal faces and use their analytic shading normals
-  without moving or subdividing the saved triangles.
+- For the ring layouts, verify the main body's single Solid or its
+  current fillet after a pocket, plus a separate coordinate system
+  with origin, labelled axes and three planes. Only the part is drawn.
+  Decode the packed normals and match them against the curved faces.
+  Handles beyond the normal table must occur only on flat faces.
+  Use the analytic shading normals without moving or subdividing
+  the saved triangles.
 - Limits: 16 MiB file, 512 KiB per directory, 1,024 stream descriptors
   with up to eight extents each,
   2 MiB main display stream, 16,384 part entities, 254 faces, 65,535
@@ -58,12 +60,18 @@ An independent reader matched both uses of all 53 edges and all 34
 native vertices. Three planes and a cylinder had analytic parameters;
 the remaining 17 faces did not.
 
-One of 14 NIST FTC/CTC CATParts passed: FTC-11 CT5290. The independent
+Two of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
 reader matched all 7,580 triangles, 24 edges and 16 vertices. Four
 half-torus faces, four cylindrical faces and two planes form a single
 closed surface. Its display volume is about 0.14% below the analytic
-profile. The CT5315 revision has a different position table and remains
-unsupported. This isn't general CATIA support.
+profile.
+
+FTC-11 CT5315 has 526 position handles but only 502 curved-face
+normals. The other 24 handles belong exclusively to flat faces.
+All 940 saved triangles, 128 native edges and 84 native vertices
+matched independently. The display is coarse: sampled points between
+vertices on the toroidal faces were up to 0.333 mm off the surface.
+This is a view of the saved graphics, not a precision model.
 
 Format reference: the cadmpeg project's
 [CATIA specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/catia.md),

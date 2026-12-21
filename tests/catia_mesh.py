@@ -141,6 +141,38 @@ def fixture(compact=False):
 
 
 class SavedDisplay(unittest.TestCase):
+    def test_packed_normal_axes_and_signed_components(self):
+        # -X with two components, exact +Y and -Z, then +Z with two.
+        def table(tags=b"\x81\x4b", words=4, a=8192, detail=.2):
+            return (bytes(11) + pack("<I", 4) + b"\xff" + pack("<I4h", words, a, -4096, 0, 0)
+                    + tags + pack("<f", detail) + b"\0\x04\x02\x0a")
+
+        first, *rest = reader.packed_normals(table(), 15)
+        self.assertAlmostEqual(math.hypot(*first), 1)
+        self.assertLess(first[0], 0)
+        self.assertEqual(first[1:], (8192/32767, -4096/32767))
+        self.assertEqual(rest, [(0., 1., 0.), (0., 0., -1.), (0., 0., 1.)])
+        for bad in (table(words=3), table(words=6), table(tags=b"\x81\xcb"),
+                    table(tags=b"\x81\xbb"), table(tags=b"\x01\x4b"),
+                    table(a=30000), table(detail=math.nan), table()[:-1]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                reader.packed_normals(bad, 15)
+
+    def test_mixed_normals_only_on_verified_datum_layout(self):
+        rep, surf = tetrahedron()
+        shorter = rep[:11] + pack("<I", 3) + rep[15:]
+        self.assertEqual(reader.positions(shorter, True), reader.positions(rep))
+        with self.assertRaises(ValueError):
+            reader.positions(shorter)
+        with self.assertRaises(ValueError):
+            reader.positions(rep, True)
+        with self.assertRaises(ValueError):
+            reader.mesh(shorter, surf, mixed=True)
+
+    def test_center_roundoff_is_bounded(self):
+        self.assertEqual(reader.coordinate_roundoff((0., -22., 3.)), 2**-19)
+        self.assertEqual(reader.coordinate_roundoff((1.e6, 0., 0.)), 2e-6)
+
     def test_ring_torus_checks_minor_radius_axis_sense_and_samples(self):
         points = [(5., 0., 0.), (4., 0., 1.), (0., 3., 0.)]
 

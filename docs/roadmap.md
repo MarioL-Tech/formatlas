@@ -357,8 +357,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   7,580 triangles, 1,436 directed boundary segments, 24 edges and 16
   vertices. The saved mesh encloses 5,122.176 mm³ versus 5,129.386 mm³
   from this revision's analytic profile. Keep the saved triangles;
-  no measurements. The other 13 NIST cases declare unequal position
-  counts, including the other FTC-11 revision (526 versus 502).
+  no measurements.
+
+- **CAD-12 — CATIA mixed normals:** in all eight NIST files with
+  readable short face tables, the second count is the number of
+  position handles used by curved faces, not a second vertex count.
+  FTC-11 CT5315 uses 502 such handles and 24 planar-only ones.
+  Independently matched 940 triangles, 48 faces, 752 directed
+  boundary segments, 128 edges and 84 vertices. All 470 distinct
+  positions have a single connected fan. Check the current fillet
+  separately from the earlier solid and pocket. Twelve other NIST
+  layouts still lack verified scenes or geometry.
 
 - **CAD-12 — compact Split display:** one case with fragmented streams
   and one-byte handles now shows the selected saved representation.
@@ -406,7 +415,11 @@ passed 103 Rust, 20 Python and 23 native tests.
   saved bodies. Compared the displayed positions, normals and indices
   with an independent reader. Area and volume differed by less than
   0.07% for both. Nine other examples remain unsupported. CTC-01 showed
-  approximate boundary curves, and CTC-04 had 26 unmatched triangle
+  approximate boundary curves. All 250 CTC-01 original vertices have
+  display witnesses within 0.000014 mm, but some saved samples depart
+  from their cylinders by 0.395 mm. The four intersection edges each
+  have 17 shared display positions; those do not establish exact trims.
+  CTC-04 had 26 unmatched triangle
   edges even after accounting for roundoff near zero. Do not treat
   these meshes as solids or use them for CAD measurements.
 
