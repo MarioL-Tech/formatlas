@@ -3,7 +3,10 @@
 use glam::{DVec3, Vec3};
 
 use super::{Marks, Ray, Reading, Reference, Tool, number};
-use crate::{loaders::LoadResult, mesh_files::TriangleMesh};
+use crate::{
+    loaders::LoadResult,
+    mesh_files::{TriangleMesh, ray_triangle},
+};
 
 pub(super) fn bounds(mesh: &TriangleMesh) -> Reading {
     let [x, y, z] = (mesh.max - mesh.min).to_array().map(number);
@@ -90,30 +93,12 @@ fn front_triangle(mesh: &TriangleMesh, Ray(origin, direction): Ray) -> Option<([
     let ray = direction.as_dvec3() * mesh.scale();
     let mut closest = 1.0;
     let mut hit = None;
-    // Two-sided Möller–Trumbore. This scan runs in a worker only on clicks.
+    // This scan runs in a worker only on clicks.
     for &triangle in &mesh.triangles {
-        let [a, b, c] = triangle.map(|p| p.as_dvec3());
-        let ab = b - a;
-        let ac = c - a;
-        let p = ray.cross(ac);
-        let determinant = ab.dot(p);
-        if determinant == 0.0 {
-            continue;
-        }
-        let from_a = origin - a;
-        let u = from_a.dot(p) / determinant;
-        if !(0.0..=1.0).contains(&u) {
-            continue;
-        }
-        let q = from_a.cross(ab);
-        let v = ray.dot(q) / determinant;
-        if v < 0.0 || u + v > 1.0 {
-            continue;
-        }
-        let t = ac.dot(q) / determinant;
-        if (0.0..closest).contains(&t) {
+        if let Some((t, point)) = ray_triangle(origin, ray, triangle.map(|p| p.as_dvec3()), closest)
+        {
             closest = t;
-            hit = Some((triangle, a + ab * u + ac * v));
+            hit = Some((triangle, point));
         }
     }
     hit

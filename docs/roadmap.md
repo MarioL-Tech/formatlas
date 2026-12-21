@@ -158,6 +158,13 @@ STEP reader and matches local placements against the original transfer.
   were refused. File tracing found no access to the linked block.
   Four Alibre exports produced trees. Three IronCAD exports had STEP
   solid-angle unit errors and opened as surfaces without component controls.
+- **CAD viewer** — movable X/Y/Z cutaways and direct STEP part selection.
+  Checked a drilled block, plane motion, flipping, restoring the midpoint,
+  tab switching and a mock print. This is display clipping, not a capped
+  solid section. Measurements pause to avoid selecting cut-away faces.
+  Picking repeated occurrences in the model revealed the matching tree
+  row, expanded its parents and skipped hidden and clipped geometry.
+  Measurement clicks continued to use the original CAD helper.
 
 ## Linux prototype
 

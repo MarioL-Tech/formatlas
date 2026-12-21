@@ -2,7 +2,7 @@ use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use eframe::egui;
 
-use crate::step::Component;
+use crate::{cad_renderer::CadMesh, loaders::Job, step::Component};
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -11,6 +11,7 @@ pub(super) struct Panel {
     collapsed: HashSet<usize>,
     hidden: HashSet<usize>,
     pub visible: Option<Arc<[Range<usize>]>>,
+    pending: Option<Job<Option<usize>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -27,6 +28,48 @@ fn is_group(rows: &[Component], i: usize) -> bool {
 }
 
 impl Panel {
+    pub fn pick(
+        &mut self,
+        ctx: &egui::Context,
+        mesh: &Arc<CadMesh>,
+        (origin, direction): (glam::Vec3, glam::Vec3),
+        plane: glam::Vec4,
+    ) {
+        if self.pending.is_some() {
+            return;
+        }
+        let mesh = mesh.clone();
+        let visible = self.visible.clone();
+        self.pending = Some(Job::spawn(ctx, move || {
+            let CadMesh::Step(model) = mesh.as_ref() else {
+                return Ok(None);
+            };
+            Ok(super::pick::occurrence(
+                model,
+                visible.as_deref(),
+                origin,
+                direction,
+                plane,
+            ))
+        }));
+    }
+
+    pub fn cancel_pick(&mut self) {
+        self.pending = None;
+    }
+
+    fn reveal(&mut self, rows: &[Component], index: usize) {
+        self.open = true;
+        self.selected = Some(index);
+        let mut depth = rows[index].depth;
+        for i in (0..index).rev() {
+            if rows[i].depth < depth {
+                self.collapsed.remove(&i);
+                depth = rows[i].depth;
+            }
+        }
+    }
+
     pub fn highlight(&self, rows: &[Component]) -> Option<Range<usize>> {
         self.selected
             .filter(|_| self.open)
@@ -68,6 +111,7 @@ impl Panel {
         }
         self.hidden = hidden;
         self.visible = (!self.hidden.is_empty()).then(|| visible.into());
+        self.cancel_pick();
         self.selected = None;
         Some(if self.hidden.is_empty() {
             String::new()
@@ -135,6 +179,19 @@ impl Panel {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, rows: &[Component]) -> Option<String> {
+        let mut reveal = None;
+        if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
+            self.pending = None;
+            if let Ok(index) = result {
+                if let Some(i) = index {
+                    self.reveal(rows, i);
+                    reveal = Some(i);
+                } else {
+                    self.selected = None;
+                }
+                ui.ctx().request_repaint();
+            }
+        }
         if !self.open || rows.is_empty() {
             return None;
         }
@@ -146,7 +203,11 @@ impl Panel {
                 ui.horizontal(|ui| {
                     ui.strong("Components");
                     if self.selected.is_some() && ui.small_button("Clear").clicked() {
+                        self.cancel_pick();
                         self.selected = None;
+                    }
+                    if self.pending.is_some() {
+                        ui.spinner();
                     }
                 });
                 if let Some(action) = self.controls(ui, rows) {
@@ -155,7 +216,16 @@ impl Panel {
                 ui.separator();
                 let visible = self.visible_rows(rows);
                 let height = ui.spacing().interact_size.y;
-                egui::ScrollArea::both().show_rows(ui, height, visible.len(), |ui, range| {
+                let mut scroll = egui::ScrollArea::both();
+                if let Some(index) = reveal {
+                    let row = visible.partition_point(|&i| i < index);
+                    let y = row as f32 * (height + ui.spacing().item_spacing.y);
+                    scroll = scroll.scroll_offset(egui::vec2(
+                        (rows[index].depth as f32 * 14.0 - 20.0).max(0.0),
+                        (y - ui.available_height() * 0.5).max(0.0),
+                    ));
+                }
+                scroll.show_rows(ui, height, visible.len(), |ui, range| {
                     for &index in &visible[range] {
                         let row = &rows[index];
                         ui.push_id(index, |ui| {
@@ -185,6 +255,7 @@ impl Panel {
                                     name = name.weak().strikethrough();
                                 }
                                 if ui.selectable_label(selected, name).clicked() {
+                                    self.cancel_pick();
                                     self.selected = (!selected).then_some(index);
                                 }
                             });
@@ -230,5 +301,9 @@ mod tests {
         assert_eq!(panel.apply(&rows, Action::Show).as_deref(), Some("1110"));
         assert_eq!(panel.apply(&rows, Action::All).as_deref(), Some(""));
         assert!(panel.visible.is_none());
+        panel.collapsed.extend([0, 4]);
+        panel.reveal(&rows, 3);
+        assert_eq!(panel.visible_rows(&rows), [0, 1, 2, 3, 4]);
+        assert_eq!(panel.highlight(&rows), Some(3..6));
     }
 }

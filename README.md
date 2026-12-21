@@ -46,8 +46,17 @@ angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
 
-For a supported STEP assembly, open **Components** and select a part or
-group to highlight it. **Hide**, **Show** and **Isolate** affect that
+Use **Section** to look inside a 3D model. Choose X, Y or Z and drag the
+slider along that axis. **Flip** keeps the opposite side and **Center**
+returns to 50%. The cut stays fixed to the model as you orbit and is
+included in print snapshots. It clips the displayed surfaces, with no
+filled caps or new CAD faces. The percentage is a display position, not
+a dimension. Turn off **Section** to restore measurements and pins.
+
+For a supported STEP assembly, click a visible part in the model to
+reveal it in **Components**, or select a part or group in the tree.
+Click empty space to clear the highlight. While measuring, clicks go
+to the measurement tool. **Hide**, **Show** and **Isolate** affect that
 occurrence, not other copies of the part. **Show all** restores the whole
 model. Closing the panel keeps the filter. Measurements and printed views
 use only visible parts; the amber selection is not printed. Changing the

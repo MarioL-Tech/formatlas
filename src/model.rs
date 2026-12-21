@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod components;
+mod pick;
 mod section;
 
 pub struct Model {
@@ -129,11 +130,21 @@ impl Model {
             } else {
                 "Components"
             };
-            ui.toggle_value(&mut self.components.open, label);
+            if ui
+                .toggle_value(&mut self.components.open, label)
+                .on_hover_text("Select a component here or click a part in the model.")
+                .changed()
+            {
+                self.components.cancel_pick();
+            }
         }
+        let plane = self.section.plane();
         self.section.toolbar(ui);
         if !self.section.enabled {
             self.dimensions.toolbar(ui, &self.mesh);
+        }
+        if self.section.plane() != plane || (!self.section.enabled && self.dimensions.active()) {
+            self.components.cancel_pick();
         }
     }
 
@@ -192,7 +203,9 @@ impl Model {
             CadMesh::Triangles(_) => None,
         };
         let measuring = !self.section.enabled && self.dimensions.picking();
-        let sense = if measuring {
+        let selecting = (self.section.enabled || !self.dimensions.active())
+            && matches!(self.mesh.as_ref(), CadMesh::Step(model) if !model.components.is_empty());
+        let sense = if measuring || selecting {
             Sense::click_and_drag()
         } else {
             Sense::drag()
@@ -242,12 +255,14 @@ impl Model {
             self.components.visible.clone(),
         );
         let can_pick = |point| {
-            measuring
+            (measuring || selecting)
                 && rect.is_positive()
                 && !pointer.dragged()
                 && (!overlays_visible || !overlay.contains(point))
         };
-        let cursor = pointer.hover_pos().filter(|&point| can_pick(point));
+        let cursor = pointer
+            .hover_pos()
+            .filter(|&point| measuring && can_pick(point));
         let click = pointer
             .interact_pointer_pos()
             .filter(|&point| pointer.clicked_by(egui::PointerButton::Primary) && can_pick(point));
@@ -256,7 +271,16 @@ impl Model {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         }
         if let Some(cursor) = click {
-            self.dimensions.pick(ui, &self.mesh, view, cursor);
+            if selecting {
+                self.components.pick(
+                    ui.ctx(),
+                    &self.mesh,
+                    view.pick_ray(cursor),
+                    self.section.plane(),
+                );
+            } else {
+                self.dimensions.pick(ui, &self.mesh, view, cursor);
+            }
         }
         if !self.section.enabled {
             self.dimensions.paint(ui, &painter, view);

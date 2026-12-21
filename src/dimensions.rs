@@ -532,6 +532,10 @@ impl Dimensions {
         self.session.visible = mask.into();
     }
 
+    pub fn active(&self) -> bool {
+        self.tool.is_some()
+    }
+
     pub fn picking(&self) -> bool {
         self.tool
             .is_some_and(|tool| !matches!(tool, Tool::Bounds | Tool::Properties))

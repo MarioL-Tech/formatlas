@@ -15,6 +15,35 @@ const STL_INPUT_LIMIT: u64 = 192 * 1024 * 1024;
 const OBJ_INPUT_LIMIT: u64 = 64 * 1024 * 1024;
 const FACE_LIMIT: usize = 3_000_000;
 
+/// Two-sided Möller–Trumbore. Returns the ray parameter in `[0, max_t)` and
+/// the corresponding position on the triangle, all in the supplied space.
+pub(crate) fn ray_triangle(
+    origin: DVec3,
+    direction: DVec3,
+    [a, b, c]: [DVec3; 3],
+    max_t: f64,
+) -> Option<(f64, DVec3)> {
+    let ab = b - a;
+    let ac = c - a;
+    let p = direction.cross(ac);
+    let determinant = ab.dot(p);
+    if determinant == 0.0 {
+        return None;
+    }
+    let from_a = origin - a;
+    let u = from_a.dot(p) / determinant;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = from_a.cross(ab);
+    let v = direction.dot(q) / determinant;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = ac.dot(q) / determinant;
+    (0.0..max_t).contains(&t).then(|| (t, a + ab * u + ac * v))
+}
+
 #[derive(Debug, PartialEq)]
 pub struct TriangleMesh {
     /// Source coordinates, with any instance transforms already applied.
