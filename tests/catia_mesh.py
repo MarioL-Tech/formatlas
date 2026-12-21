@@ -22,9 +22,14 @@ def package(entries):
     for name, stream in entries:
         name = (name + "\0").encode("utf-16le")
         directory.extend(bytes(20) + pack("<H", len(name)) + name + b"\0")
-        size = len(stream)
-        directory.extend(pack(">H10xI64x6I", 106, size, 1, len(data), size, size, 0, 0))
-        data.extend(stream)
+        parts = stream if isinstance(stream, tuple) else (stream,)
+        size = sum(map(len, parts))
+        directory.extend(pack(">H10xI64xI", 86+20*len(parts), size, len(parts)))
+        for part in parts:
+            size -= len(part)
+            directory.extend(pack(">5I", len(data)+size, len(part), len(part),
+                                  sum(map(len, parts))-size-len(part), 0))
+        data.extend(b"".join(reversed(parts)))
     directory.extend(pack(">I", len(directory) + 12) + b"CB__END\0")
     struct.pack_into(">II", data, 8, len(data), len(directory))
     return bytes(data + directory)
@@ -63,27 +68,35 @@ def scene(rep):
     return b"\xa3\xff" + pack("<I", len(data) + 4) + data
 
 
-def tetrahedron():
+def tetrahedron(compact=False):
     points = [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 1.)]
     cells = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
     rep = b"\xff\xff\x02\0\x01\xff" + pack("<IBI", 4, 255, 4) + bytes(5)
+    if compact:
+        rep = b"\xff\xff\x02\0\x01\x04" + pack("<I", 4) + bytes(2)
     rep += b"\xff" + pack("<I", 12) + b"".join(pack("<3f", *p) for p in points)
+    if compact:
+        rep += b"\xff" + pack("<I", 8)
     rep += b"\0\x04\x02\x0a\x04"
     surf = b"\xff" + bytes(11) + b"\x53\0"
     for i, ids in enumerate(cells, 1):
         a, b, c = samples = [points[index] for index in ids]
         u = reader.cross_product(reader.subtract(b, a), reader.subtract(c, a))
         normal = tuple(x / math.hypot(*u) for x in u)
-        rep += b"\x01\x49\x01\xff" + pack("<I3f", 3, *normal) + pack(">3H", *ids)
+        if compact:
+            rep += b"\x01\x41\x01\xff" + pack("<I", 3) + bytes(ids)
+        else:
+            rep += b"\x01\x49\x01\xff" + pack("<I3f", 3, *normal) + pack(">3H", *ids)
         center = [max(col)/2 for col in zip(*samples)]
         centroid = [sum(col)/3 for col in zip(*samples)]
-        surf += pack("<I4B10fB", i, 2, 0, 0x33, 0x32, *center, *center, *centroid, 2., 1)
+        surf += pack("<I", i) + (bytes(2) if compact else b"\x02\0\x33\x32")
+        surf += pack("<10fB", *center, *center, *centroid, 2., 1)
     rep += b"\x30\x04\x04\xff\0\0\0\0"*4
     edges = list(combinations(range(4), 2))
     for k in (1, 2):
         rep += bytes([1, k, 3])
         for a, b in edges[3*k-3:3*k]:
-            rep += b"\x02\x02" + pack(">2H", a, b)
+            rep += b"\x02\x02" + pack(">2B" if compact else ">2H", a, b)
             incident = [i for i, row in enumerate(cells) if a in row and b in row]
             surf += pack("<BIH4B", 0x60, 10 + a*4 + b, 2, 0x33, 0x36, *incident)
         rep += reader.DELIMITER
@@ -95,20 +108,62 @@ def tetrahedron():
     return rep + reader.DELIMITER + b"\0", surf
 
 
-def fixture():
-    rep, surf = tetrahedron()
-    inner = package([("MainDataStream", scene(rep)), ("SurfacicReps", surf)])
+def split_scene(rep):
+    root, body, result = visibility["PATH"]
+    unit = pack("<f", 1.)
+    def group(identity, n, sphere=1):
+        return (reader.FRAME[:-1] + bytes([sphere]) + bytes(21) + pack("<I", identity)
+                + b"\xff\x03\x01\0\0\xff" + pack("<I", n))
+    data = b"\0\0\x04" + reader.FRAME + bytes(21) + pack("<I", root)
+    data += b"\xff\x03\x01\x01\x01\0\x01" + bytes(69) + unit*3 + (unit + bytes(12))*4
+    data += b"\0\0\xff" + pack("<I", 1) + b"\0\x62\0\x30\x04" + group(body, 2)
+    data += b"\0\x62\0\0\x04" + group(28, 0, 0)
+    data += b"\0\x62\0\x30\x04" + group(result, 1)
+    data += b"\0\x95\xff" + pack("<I", 39 + len(rep))
+    data += b"\0\x30\x04" + reader.FRAME + bytes(21) + pack("<I", 4) + rep + unit
+    return b"\xa3\xff" + pack("<I", len(data) + 4) + data
+
+
+def fixture(compact=False):
+    rep, surf = tetrahedron(compact)
+    display = split_scene(rep) if compact else scene(rep)
+    inner = package([("MainDataStream", display), ("SurfacicReps", surf)])
+    prt = visibility["split_fixture" if compact else "fixture"]()
+    seen = pack("<2I16x", 1, 4) if compact else pack("<5I16x", 4, 1, 2, 3, 4)
     return package([
         ("Data", declaration(b"CATPrtCont", 1) + declaration(b"CATSeeBodyCont", 2)),
         ("1_2_00000003_4", properties("Cont_Part")),
         ("2_2_00000003_4", properties("Cont_Visible")),
-        ("Cont_Part", visibility["fixture"]()),
-        ("Cont_Visible", pack("<5I16x", 4, 1, 2, 3, 4)),
-        ("Cont_Graphics", inner),
+        ("Cont_Part", prt),
+        ("Cont_Visible", seen),
+        ("Cont_Graphics", (inner[:57], inner[57:]) if compact else inner),
     ])
 
 
 class SavedDisplay(unittest.TestCase):
+    def test_fragmented_stream_and_internal_length_lookalike(self):
+        name = "abc8" + "x"*27
+        data = package([(name, (b"abc", b"d", b"ef"))])
+        self.assertEqual(reader.streams(data), [(name, b"abcdef")])
+        at = data.index(pack(">H", 146))
+        for offset in (12, 83, 87, 91, 95, 99, 103, 119):
+            damaged = bytearray(data)
+            damaged[at+offset] ^= 1
+            with self.assertRaises(ValueError):
+                reader.streams(damaged)
+
+    def test_compact_split_display(self):
+        data = fixture(True)
+        self.assertEqual(reader.preview(data), reader.preview(fixture()))
+        rep, _ = tetrahedron(True)
+        scene_start = data.index(split_scene(rep))
+        for i in (43, 117, 196, 205+34, 252+38, 299+34, 351+28, 383+5, 383+10,
+                  383+rep.index(b"\x01\x41\x01\xff")+8):
+            damaged = bytearray(data)
+            damaged[scene_start+i] ^= 1
+            with self.subTest(i=i), self.assertRaises((ValueError, KeyError, IndexError)):
+                reader.preview(damaged)
+
     def test_decodes_all_faces_in_stored_units(self):
         magic, header, payload = reader.preview(fixture()).split(b"\n", 2)
         self.assertEqual(magic, b"formatlas-mesh-v4")

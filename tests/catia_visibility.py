@@ -24,13 +24,13 @@ def frame(kind, data):
     return bytes((0x7c, kind)) + word(len(data) + 6) + data
 
 
-def sel(name, *, wide=False, one_based=False):
-    idx = NAMES.index(name)
+def sel(name, *, wide=False, one_based=False, names=NAMES):
+    idx = names.index(name)
     return b'\x32' + word(idx + one_based) if wide else bytes((0x34 + idx,))
 
 
-def entity(identity, name, suffix=b'', wide=False):
-    tag = sel(name, wide=wide, one_based=True)
+def entity(identity, name, suffix=b'', wide=False, names=NAMES):
+    tag = sel(name, wide=wide, one_based=True, names=names)
     definition = b'\0\x04' + tag + tag + b'\xea' + word(identity) + suffix
     return frame(5, b'\0' + frame(6, definition) + frame(7, b'\xfe'))
 
@@ -43,7 +43,8 @@ def catalog(names):
     def entry(text):
         data = text.encode('utf-8')
         return (bytes((len(data) + 1,)) if len(data) < 255 else b'\0' + word(len(data))) + data
-    return frame(2, bytes((0x81 + len(names),)) + b''.join(map(entry, names)))
+    count = bytes((0x81 + len(names),)) if len(names) < 80 else bytes((0xd1, len(names)))
+    return frame(2, count + b''.join(map(entry, names)))
 
 
 def fixture(*, body='MechanicalTool', result='Solid', groups=None, names=NAMES,
@@ -121,6 +122,63 @@ class Visibility(unittest.TestCase):
                        fixture(terminator=b'\xff'), good + good):
             with self.assertRaises(ValueError):
                 check_visibility(broken, PATH)
+
+
+SPLIT_NAMES = NAMES + ('Split', 'CurrentFeature') + tuple(f'Synthetic{i}' for i in range(90)) + ('VPEdge',)
+
+
+def split_fixture(*, main=PATH[1], current=PATH[2], root_list=(PATH[1], 28),
+                  body_list=(PATH[2], 64), hide_at=None, duplicate=False,
+                  bad_selector=False, root_class='MechanicalPart', body_class='MechanicalTool'):
+    def scalar(key, n):
+        return sel(key, names=SPLIT_NAMES) + bytes((0x81 + n,))
+
+    def refs(items):
+        # The second value is not a feature reference. Use one matching the
+        # target to make it observable if a parser confuses the two fields.
+        return (sel('_FtrList') + bytes((0x81 + len(items), 0x81))
+                + b''.join(bytes((0x81 + n, 0x81 + PATH[-1])) for n in items))
+
+    def graph(fields):
+        return frame(9, b'\x12' + frame(10, fields + b'\xfe'))
+
+    root = scalar('MainTool', main) + scalar('CurrentFeature', current) + refs(root_list)
+    if duplicate:
+        root += scalar('CurrentFeature', current)
+    table = b''.join(entity(i, n, names=SPLIT_NAMES) for i, n in zip(
+        (PATH[0], 28, PATH[1], PATH[2]), (root_class, 'MechanicalTool', body_class, 'Split')))
+    edge_key = sel('VPEdge', names=SPLIT_NAMES) if not bad_selector else b'\xfd'
+    visual = [b'\x81', b'\x83' + edge_key + b'\x8e\xe9\x84\x09\x00' + property_packet(1),
+              b'\x81', b'\x81']
+    if hide_at is not None:
+        visual[hide_at] = b'\x82' + property_packet(9)
+    return (table + b'\xde' + frame(8, graph(root) + frame(9, b'\x03')
+            + graph(refs(body_list)) + frame(9, b'\x03'))
+            + frame(11, b''.join(visual)) + b'\xfe' + catalog(SPLIT_NAMES))
+
+
+class SplitVisibility(unittest.TestCase):
+    def test_selected_split_ignores_sibling_vpedge(self):
+        self.assertIsNone(check_visibility(split_fixture(), PATH, sibling=28))
+        self.assertIsNone(check_visibility(split_fixture(hide_at=1), PATH, sibling=28))
+        for sibling in (None, PATH[1], 127):
+            with self.assertRaises(ValueError):
+                check_visibility(split_fixture(), PATH, sibling=sibling)
+
+    def test_all_split_ancestors_respect_noshow(self):
+        for ordinal in (0, 2, 3):
+            with self.subTest(ordinal=ordinal), self.assertRaisesRegex(ValueError, 'hidden'):
+                check_visibility(split_fixture(hide_at=ordinal), PATH, sibling=28)
+
+    def test_split_requires_both_links_and_current_feature(self):
+        for invalid in ({'main': 28}, {'current': PATH[1]}, {'root_list': (28,)},
+                        {'body_list': (64,)}, {'body_list': (PATH[2], PATH[2])},
+                        {'root_list': (PATH[1],)}, {'body_list': (PATH[2], 28)},
+                        {'root_list': (PATH[1], PATH[1])}, {'duplicate': True},
+                        {'bad_selector': True}, {'body_class': 'HybridBody'},
+                        {'root_class': 'MechanicalTool'}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                check_visibility(split_fixture(**invalid), PATH, sibling=28)
 
 
 if __name__ == '__main__':

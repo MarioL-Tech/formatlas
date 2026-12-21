@@ -249,6 +249,13 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### CATIA saved graphics
 
+- **CAD-12 — compact Split display:** one case with fragmented streams
+  and one-byte handles now shows the selected saved representation.
+  Verified all 328 triangles across 21 faces, 53 edges and 34 native
+  vertices. Another body in the part graph has no saved representation.
+  No invented geometry or general multi-body support. Seventeen faces
+  have bounds but no inline analytic surface; keep their original mesh.
+
 - **CAD-12 — round surfaces:** the saved shaft display had only 12
   segments around some full circles. Subdivide shared circular rims and
   interiors using the saved cylinder and cone parameters. The 546 input
