@@ -223,10 +223,18 @@ passed 103 Rust, 20 Python and 23 native tests.
   clutch and carburetor contain two and five more placed children than
   the separate assemblies with matching document IDs. Substituting
   those files would omit parts. Of 55 leaves, 34 match separate part
-  graphics triangle for triangle; 21 fail the current mesh checks,
-  including fasteners and bearings with unsupported smooth normals.
-  Keep this layout disabled pending independent verification of those
-  surfaces and the saved assembly state.
+  graphics triangle for triangle. Independent rim and seat checks
+  corroborated the library bearings and fasteners. A local prototype
+  retained the original winding of isolated coarse folds and reproduced
+  139,252 triangles across four subassemblies, with all 417,756 indices
+  checked within their occurrences and position error below 0.000005 mm.
+  This resolves the prototype's 21 mesh refusals, **not** visibility.
+  Both raw selectors say Default, but that view also owns three flags
+  on paths 24, 25 and 75, distinct from the typed visibility records.
+  The legacy Internals and Externals lists contain 23 and 12 paths.
+  Neither the active list nor the effect of those flags is established.
+  Keep the prototype out of the reader until controlled saves with
+  known visibility and level-of-detail changes resolve both questions.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,
