@@ -34,6 +34,7 @@ passed: CTC-01, CTC-03 and FTC-09. The latter two contain sheet-metal
 history or annotations that do not need to be rebuilt to show the solid.
 FreeCAD read the converted solids with 131 and 91 faces respectively,
 matching the decoded tight bounds and volumes within 0.001 mm and
-0.001 mm³. In contrast, one rejected conversion differed by more than
-10 mm on a bound despite matching face counts. These checks do not
-establish fidelity for other versions or files.
+0.001 mm³. For CTC-05 the decoder reported only conservative bounds,
+not tight ones. A difference of over 10 mm from the converted solid's
+tight bounds therefore cannot establish a geometry error or verify the
+placement. Formatlas refuses this part.

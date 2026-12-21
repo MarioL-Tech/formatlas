@@ -37,3 +37,8 @@ ending at 10 or 22 mm. Both matched the original geometry and separate
 STEP exports. Two older NIST parts were refused. Separately exported STEP files can
 split periodic surfaces differently; compare the source solid rather
 than assuming identical face partitioning in another export.
+
+The broader NIST FTC/CTC collection has 11 parts at storage version
+11000 (including the two above). All reported an unread rollback state,
+ten reported unread configuration suppression and six reported unpaired
+shell edges. Formatlas does not enable this older dialect.
