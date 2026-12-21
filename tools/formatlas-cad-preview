@@ -360,6 +360,24 @@ def display_quantity(quantity, unit):
     return value
 
 
+def display_losses(losses, version):
+    if version == "11000":
+        return allowed(losses, DISPLAY_DECODE, match_kind=True)
+    # Version 9000 also retains an opaque configuration manager. Only
+    # accept loss of editable metadata, not unresolved body selection.
+    manager = ("sldprt", "metadata.configuration-manager-opaque", "warning", "attributes_not_transferred")
+    policy = DISPLAY_DECODE | {
+        manager,
+        ("sldprt", "history.xml-normalised", "info", "metadata_not_transferred"),
+        ("sldprt", "sketch.dimension-class-unknown", "warning", "feature_history_retained"),
+    }
+    message = ("Configuration-manager fields and serializer bounds are unresolved; "
+               "retained bytes are preserved without editable scalar metadata.")
+    return (version == "9000" and allowed(losses, policy, match_kind=True)
+            and all(x.get("message") == message for x in losses
+                    if x["code"]["value"]["code"] == manager[1]))
+
+
 def display_properties(result):
     """Verify the original B-rep independently of the untrusted display mesh."""
     source = result["decode_report"]
@@ -369,13 +387,14 @@ def display_properties(result):
     coverage = source["coverage"]
     measured = result["measure"]
     doc = measured["document"]
+    version = primary["declared"]["sw_version"]
     if not (result["status"] == "ok" and result["refusal"] is None
             and result["command"] == "measure" and result["ir_version"] == "11"
             and result["generator"].split("+")[0] == "cadmpeg 0.7.11"
             and measured["input"] == {"format": "sldprt", "origin": "decoded", "decode_depth": "geometry"}
             and identity["kind"] == "classified"
             and primary["dialect"] == "sldprt:sw-version-pre-12000"
-            and primary["declared"] == {"storage_version": "11000", "sw_version": "11000"}
+            and primary["declared"] == {"storage_version": version, "sw_version": version}
             and primary["admission"]["kind"] == "admitted"
             and isinstance(extra, list) and extra
             and all(d["dialect"] == "parasolid:format-13006" and d["admission"]["kind"] == "admitted"
@@ -383,7 +402,7 @@ def display_properties(result):
             and coverage["object_stream_class_map_configuration_count"] == 1
             and coverage["object_stream_class_map_reconciled_configuration_count"] == 1
             and source["transfer"]["kind"] == "geometry" and source["transfer"]["geometry_transferred"] is True
-            and allowed(source["losses"], DISPLAY_DECODE, match_kind=True)
+            and display_losses(source["losses"], version)
             and measured["caveats"] == [] and doc["unavailable"] == {} and doc["work"]["exhausted"] is False
             and doc["surfaces"] == 0 and doc["bodies"] == len(measured["bodies"]) == 1):
         raise ValueError(UNSUPPORTED)
@@ -418,7 +437,7 @@ def display_properties(result):
             and all(lo < hi for lo, hi in zip(bounds[:3], bounds[3:]))
             and bounds == body_bounds):
         raise ValueError(UNSUPPORTED)
-    return " ".join(map(str, ("formatlas-display-check-v1", faces, volume, area, *bounds)))
+    return " ".join(map(str, ("formatlas-display-check-v2", version, faces, volume, area, *bounds)))
 
 
 def body_checks(bodies):

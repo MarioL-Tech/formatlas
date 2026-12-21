@@ -11,7 +11,17 @@ pub(super) struct Members {
     pub png: Option<Vec<u8>>,
     pub display: Option<Vec<u8>>,
     pub split: Option<Split>,
+    part_version: Option<u32>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PartStamp {
+    pub version: u32,
+    pub created: u32,
+    pub modified: u32,
+}
+
+type PartCheck = fn(&[u8]) -> Option<PartStamp>;
 
 pub(super) struct Split {
     pub directory: Vec<u8>,
@@ -54,18 +64,19 @@ fn inflate(payload: &[u8], header: &[u8], limit: usize) -> Option<Vec<u8>> {
 }
 
 pub(super) fn read(bytes: &[u8]) -> Option<Members> {
-    members(bytes, b"swXmlContents/COMPINSTANCETREE", true, |_| true)
+    members(bytes, b"swXmlContents/COMPINSTANCETREE", true, None)
 }
 
-pub(super) fn part_display(bytes: &[u8], eligible: fn(&[u8]) -> bool) -> Option<Vec<u8>> {
-    members(bytes, b"swXmlContents/FEATURES", false, eligible)?.display
+pub(super) fn part_display(bytes: &[u8], check: PartCheck) -> Option<(u32, Vec<u8>)> {
+    let m = members(bytes, b"swXmlContents/FEATURES", false, Some(check))?;
+    Some((m.part_version?, m.display?))
 }
 
 fn members(
     bytes: &[u8],
     xml_name: &[u8],
     with_image: bool,
-    eligible: fn(&[u8]) -> bool,
+    check_part: Option<PartCheck>,
 ) -> Option<Members> {
     if bytes.get(4..8)? != [0, 0, 0, 4] {
         return None;
@@ -98,6 +109,8 @@ fn members(
     let mut png = None;
     let mut display = None;
     let mut seen_display = false;
+    let mut model_stamp = None;
+    let mut display_stamp = None;
     let mut face_members = Vec::new();
     let mut imports = Vec::new();
     for _ in 0..count {
@@ -124,18 +137,39 @@ fn members(
         }
         let payload = member.get(30 + len..)?.get(..long(h, 20))?;
         ranges.push((offset, offset + 30 + len + payload.len()));
-        let matches = |s: &[u8]| {
-            name.len() == s.len()
+        let starts = |s: &[u8]| {
+            name.len() >= s.len()
                 && name
                     .iter()
                     .zip(s)
                     .all(|(a, b)| a.rotate_left(4).eq_ignore_ascii_case(b))
         };
+        let matches = |s: &[u8]| name.len() == s.len() && starts(s);
         if matches(xml_name) {
             if xml.is_some() {
                 return None;
             }
             xml = Some(inflate(payload, h, 4 * MIB)?);
+        } else if check_part.is_some() && matches(b"ModelStamps") {
+            let data = inflate(payload, h, 64)?;
+            if model_stamp.is_some() || data.len() != 12 {
+                return None;
+            }
+            model_stamp = Some((long(&data, 0), long(&data, 4)));
+        } else if check_part.is_some() && starts(b"_DL_VERSION_") {
+            // A second versioned cache makes the display selection ambiguous.
+            let version = if matches(b"_DL_VERSION_9000/DLUpdateStamp") {
+                9000
+            } else if matches(b"_DL_VERSION_11000/DLUpdateStamp") {
+                11000
+            } else {
+                return None;
+            };
+            let data = inflate(payload, h, 64)?;
+            if display_stamp.is_some() || data.len() != 6 || word(&data, 4) != 0 {
+                return None;
+            }
+            display_stamp = Some((version, long(&data, 0)));
         } else if with_image && matches(b"PreviewPNG") {
             if png.is_some() {
                 return None;
@@ -171,9 +205,17 @@ fn members(
         return None;
     }
     let xml = xml?;
-    if !eligible(&xml) {
-        return None;
-    }
+    let part_version = if let Some(check) = check_part {
+        let stamp = check(&xml)?;
+        if model_stamp? != (stamp.created as usize, stamp.modified as usize)
+            || display_stamp? != (stamp.version, stamp.modified as usize)
+        {
+            return None;
+        }
+        Some(stamp.version)
+    } else {
+        None
+    };
     let split = (|| {
         if face_members.len() != 2 || imports.len() != 2 {
             return None;
@@ -190,7 +232,7 @@ fn members(
                 .ok()?
                 .strip_prefix("ImportedComp/")?;
             let embedded = inflate(data, header, 16 * MIB)?;
-            let child = members(&embedded, section, false, |_| true)?;
+            let child = members(&embedded, section, false, None)?;
             Some((file.to_owned(), child.xml))
         };
         let (assembly, child_xml) = imported(".sldasm", b"swXmlContents/COMPINSTANCETREE")?;
@@ -205,6 +247,7 @@ fn members(
         })
     })();
     Some(Members {
+        part_version,
         split,
         xml,
         png,
@@ -258,6 +301,43 @@ mod tests {
         bytes.extend(start.to_le_bytes());
         bytes.extend([0; 2]);
         bytes
+    }
+
+    #[test]
+    fn part_stamps_must_be_unique_and_agree_with_the_xml() {
+        let xml: PartCheck = |_| {
+            Some(PartStamp {
+                version: 9000,
+                created: 11,
+                modified: 42,
+            })
+        };
+        let model = ("ModelStamps", &b"\x0b\0\0\0\x2a\0\0\0\x05\0\0\0"[..]);
+        let update = ("_DL_VERSION_9000/DLUpdateStamp", &b"\x2a\0\0\0\0\0"[..]);
+        let mut entries = vec![
+            ("swXmlContents/FEATURES", &b"xml"[..]),
+            ("Contents/DisplayLists", b"mesh"),
+            model,
+            update,
+        ];
+        assert_eq!(
+            part_display(&package(&entries), xml),
+            Some((9000, b"mesh".to_vec()))
+        );
+        for extra in [
+            model,
+            update,
+            ("_DL_VERSION_11000/DLUpdateStamp", update.1),
+            ("_DL_VERSION_17000/DLUpdateStamp", update.1),
+        ] {
+            entries.push(extra);
+            assert!(part_display(&package(&entries), xml).is_none());
+            entries.pop();
+        }
+        entries.pop();
+        assert!(part_display(&package(&entries), xml).is_none());
+        entries.push((update.0, b"\x29\0\0\0\0\0"));
+        assert!(part_display(&package(&entries), xml).is_none());
     }
 
     #[test]

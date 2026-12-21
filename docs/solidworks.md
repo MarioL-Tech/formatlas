@@ -101,14 +101,18 @@ not enough:
 
 ## Older part meshes
 
-For selected version-11000 parts the toolbar says **Experimental saved
+For selected version-9000 and version-11000 parts the toolbar says **Experimental saved
 mesh · Not a solid**. This view uses the triangles saved by SOLIDWORKS,
 which can differ from a newly generated model. It doesn't convert the
 part to STEP, infer rollback or suppression, rebuild features or enable
 measurements.
 
-The file must have a single current Default configuration. The offline
-helper checks for one visible closed solid with plane, cylinder or cone
+The file must have a single current Default configuration. Its XML
+creation and modification stamps must match the model record. The
+versioned display update stamp must match the modification stamp, and
+the storage version must agree with the XML and face layout. These
+checks can detect conflicting caches, not prove a rebuild would match.
+The offline helper checks for one visible closed solid with plane, cylinder or cone
 faces and no unresolved geometry diagnostics. It measures the saved
 body independently of the display stream and the mass-property cache.
 The mesh must match the face count and bounds (within 0.001 mm), form
@@ -147,3 +151,12 @@ ten reported unread configuration suppression and six reported unpaired
 shell edges. None qualify for solid conversion. The separate mesh path
 accepted CTC-03 (139 faces, 3,368 triangles) and FTC-09 (125 faces,
 6,454 triangles). The other nine were refused.
+
+Of the eight standalone MTC version-9000 parts, only the polycarbonate
+window passed. Its 1,164 triangles match the assembly's stored window
+mesh. The six plane and ten cylinder face bounds matched the saved
+solid; the display area and volume differed by less than 0.04%. The
+configuration manager's editable fields remain opaque. The other
+parts have unresolved geometry, topology or procedural surfaces. A
+part appearing in a saved assembly does not qualify its standalone
+file for this preview.
