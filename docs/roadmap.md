@@ -172,6 +172,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   bodies, including 139 faces in the NIST CTC-01 sample. The earlier
   InventorLoader 1.5.1 probe could not read two major-version 30 files.
   Do not infer general version coverage or `.iam` support.
+- **CAD-03 — [Inventor assembly graphics](inventor.md#saved-assembly-mesh).**
+  Two of 17 public assemblies opened as interactive saved meshes.
+  The box assembly has three placed components; both handle rotations
+  and mounting positions agree with the separate parts and assembly
+  records. The rear exhaust manifold and its seal also passed. Empty
+  graphics, unresolved occurrence joins and more complex engine layouts
+  remain blocked. The display is not a live visibility or suppression
+  evaluation. No external reference traversal, assembly solids or export.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,

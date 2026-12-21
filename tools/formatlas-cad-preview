@@ -670,7 +670,7 @@ def sandbox(source, flags):
     extension = source.suffix.lower().removeprefix(".")
     if extension == "solidcraft":
         extension = "sc"
-    if (extension not in ("f3d", "ipt", "sc", "sldprt", "ad_prt", "catpart")
+    if (extension not in ("f3d", "ipt", "iam", "sc", "sldprt", "ad_prt", "catpart")
             or (check_display and extension != "sldprt")):
         sys.exit(UNSUPPORTED)
     if not source.is_file() or source.stat().st_size > 64 * MIB:
@@ -690,7 +690,10 @@ def sandbox(source, flags):
         programs = []
     else:
         programs = [("cadmpeg", "/cadmpeg")]
-        if not check_display:
+        if extension == "iam":
+            module = "inventor_assembly.py"
+            args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
+        elif not check_display:
             programs.append(("formatlas-step-mesh", "/mesh"))
     for name, dest in programs:
         program = shutil.which(name)
@@ -717,7 +720,8 @@ def main(args):
         if check_display and source.suffix.lower() != ".sldprt":
             sys.exit(UNSUPPORTED)
         resolved = source.resolve(strict=True)
-        if (source.suffix.lower() == ".catpart") != (resolved.suffix.lower() == ".catpart"):
+        if (source.suffix.lower() != resolved.suffix.lower()
+                and {source.suffix.lower(), resolved.suffix.lower()} & {".catpart", ".iam"}):
             sys.exit(UNSUPPORTED)
         sandbox(resolved, flags)
     else:
@@ -735,6 +739,17 @@ def main(args):
             if len(data) > 16 * MIB:
                 sys.exit(UNSUPPORTED)
             sys.stdout.buffer.write(catia_mesh.preview(data))
+        elif operand == "iam":
+            sys.path.insert(0, "/reader")
+            import inventor_assembly
+            try:
+                output = inventor_assembly.preview()
+            except ImportError:
+                sys.exit("Install Python olefile to read saved Inventor assemblies.")
+            except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, IndexError,
+                    OverflowError, RuntimeError, struct.error, subprocess.CalledProcessError):
+                sys.exit(inventor_assembly.ERROR)
+            sys.stdout.buffer.write(output)
         elif check_display:
             print(display_properties(measure(Path("/tmp/report.json"), operand)))
         else:
