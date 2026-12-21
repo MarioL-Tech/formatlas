@@ -401,6 +401,13 @@ passed 103 Rust, 20 Python and 23 native tests.
   packets can be walked, but carrier and normal checks still fail.
   Keep those layouts disabled.
 
+- **CAD-12 — CATIA FTC-09 remains blocked:** only two of the eight
+  visible allocation ends match the saved scene. Walking both declared
+  CGM runs (10,737 part records and 264 drawing records) confirms those
+  two part allocations but finds neither a part nor a drawing target
+  for the other six. Do not silently drop them or assume they are stale,
+  even though the 7,528 saved triangles have paired edges.
+
 - **CAD-12 — CATIA ring roundness:** on FTC-11 CT5315, splitting one
   edge at a time left coarse chords on narrow blends. Simultaneous
   subdivision produced 39,384 triangles. Verified both uses of all
