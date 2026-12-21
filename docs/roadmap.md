@@ -386,8 +386,20 @@ passed 103 Rust, 20 Python and 23 native tests.
   and their origins. Preserved all 5,932 triangles and independently
   matched 120 faces, 6,104 directed trim segments, 354 edges and 236
   vertices. The largest position discrepancy after packing was under
-  0.000012 mm. Three of 14 public parts now open; both supplied displays
-  are unchanged. No general history replay or solid measurements.
+  0.000012 mm. No general history replay or solid measurements.
+
+- **CAD-12 — CATIA drilled parts:** NIST CTC-01 CT5290 had four
+  apparently tilted cylinders. Reconstructing the stored axis with
+  the documented binary32 rule resolved the 0.0118 mm discrepancy.
+  Four singular tip handles repeat the last rim normal of their own
+  half-cone fan. Checked both halves of each bore without changing
+  any triangles. Reconciled the part's two visible CGM allocations,
+  12 linked solid results and 1,265 visualization groups. Independently
+  verified 6,932 triangles, 117 faces and all 7,120 directed trim uses.
+  Four of 14 public parts now open; both supplied displays are unchanged.
+  Six other files have extended face counts (264–635): their triangle
+  packets can be walked, but carrier and normal checks still fail.
+  Keep those layouts disabled.
 
 - **CAD-12 — CATIA ring roundness:** on FTC-11 CT5315, splitting one
   edge at a time left coarse chords on narrow blends. Simultaneous

@@ -371,11 +371,17 @@ _PLACED_HEADER = (b'OSMX\xa7\x82\x00G\x00\x00\x00NOTHING-CNEXTINFOS-UpdateVersio
                   b'SafeEarlyBlock-StrongEarly\x0cV5R29SP3HF0\xe7\x04LS=0')
 
 
-def _placed_visibility(reader, catalog, entities, inline_class, required):
+def _placed_visibility(reader, catalog, entities, inline_class, required, *, drilled):
     """The annotation capture is not a show/hide directive on the main body."""
     tolerances = {'CATTPSToleranceWithDRF', 'CATTPSToleranceWithoutDRF'}
-    widths = {'FromArtToShape': (2, 3), 'VPPoint': (2, 4, 6, 7, 8),
-              'vertical_callout_offset': (5, 8)}
+    widths = {'FromArtToShape': (2, 3)}
+    scalars = {'center_offset', 'vertical_offset'}
+    if drilled:
+        widths['vertical_callout_offset'] = (2, 4, 6, 7, 8)
+        scalars.update(('VPPoint', 'TPSManageViewMode'))
+    else:
+        widths.update(VPPoint=(2, 4, 6, 7, 8), vertical_callout_offset=(5, 8))
+        scalars.update(('TPSExtLineLength', 'NumericalFormatProperty'))
 
     def take(packet):
         start = reader.skip(len(packet))
@@ -404,16 +410,32 @@ def _placed_visibility(reader, catalog, entities, inline_class, required):
                     _require(size in widths[key])
             elif key == 'VPLine':
                 take(b'\x83\x82')
-            elif key in ('center_offset', 'vertical_offset', 'TPSExtLineLength', 'NumericalFormatProperty'):
+            elif key in scalars:
+                if key == 'TPSManageViewMode':
+                    _require(inline_class(ident) in tolerances | {'CATTPSDatum', 'CATTPSText'})
                 take(b'\x87')
                 tag = reader.byte()
-                _require(tag in (0xe6, 0xe8))
+                _require(tag == 0xe6 or (tag == 0xe8 and key != 'VPPoint'))
                 if tag == 0xe6:
                     _require(math.isfinite(unpack_from('<d', reader.data, reader.skip(8))[0]))
-            elif key == 'NUM.DINC':
+            elif drilled and key == 'TPSManufacturingConsumable':
+                _require(_class_name(reader.data, entities[ident], catalog) == '2DPoint')
+                take(b'\x8e\xec\x84\x05')
+                _require(reader.data[reader.skip(4):reader.at] in (b'\x8c\x8c\x8c\x08', b'\xff\xff\xff\x07'))
+            elif drilled and key == 'TPSDisplayParallelOnScreen':
+                _require(inline_class(ident) == 'CATTPSDimension')
+                take(b'\x83\x82')
+            elif drilled and key == 'TPSTolNumDisplay':
+                _require(inline_class(ident) == 'CATTPSToleranceWithoutDRF')
+                take(b'\x83\x81')
+            elif drilled and key == 'TPSExtLineLength':
+                _require(inline_class(ident) in tolerances)
+                take(b'\x86\x80')
+                _require(reader.word() == 21011)
+            elif not drilled and key == 'NUM.DINC':
                 _require(inline_class(ident) in tolerances)
                 _dimension_style(reader, catalog, 'TPSTolNumDisplay')
-            elif key == 'TPSManageViewMode':
+            elif not drilled and key == 'TPSManageViewMode':
                 _require(inline_class(ident) in tolerances | {'CATTPSReferenceFrame'})
                 take(b'\x86\x80')
                 _require(reader.word() in (20111, 21011, 30111))
@@ -458,21 +480,24 @@ def _check_placed(prt, rows, sources, graph, visual, catalog, ancestors, datums)
         _require(len(set(children)) == len(children) and all(j in entities for j in children))
         return values
 
-    _require(tuple(map(cls, ancestors)) == ('MechanicalPart', 'HybridBody', 'EdgeFillet'))
+    drilled = len(datums) == 1
+    terminal = 'Chamfer' if drilled else 'EdgeFillet'
+    _require(tuple(map(cls, ancestors)) == ('MechanicalPart', 'HybridBody', terminal))
     root = fields(part, None, dict(roster, MainTool=int, CurrentFeature=int, _PartProperties=int,
                                    _DefaultValuesObject=int, _ReferencePlanes=tuple), exact=True)
     top = root.get('_FtrList', ())
-    _require(len(top) == 10 and top[3] == root.get('MainTool') == body and top[6:9] == datums
+    _require(len(top) == 7+len(datums) and top[3] == root.get('MainTool') == body and top[6:-1] == datums
              and root.get('_ReferencePlanes') == top[:3] and root.get('_PartProperties') == top[4]
              and cls(root.get('_DefaultValuesObject')) == 'DefaultValuesBag'
-             and tuple(map(cls, top[:9])) == ('GSMPlane',)*3 + ('HybridBody', 'MechanicalPartProperties',
-                 'TTRSSet', 'AxisSystem', 'AxisSystem', 'AxisSystem') and inline_class(top[9]) == 'CATTPSSet')
+             and tuple(map(cls, top[:-1])) == ('GSMPlane',)*3 + ('HybridBody', 'MechanicalPartProperties',
+                 'TTRSSet') + ('AxisSystem',)*len(datums) and inline_class(top[-1]) == 'CATTPSSet')
     _require(fields(top[4], part, {'ResultIN': int}).get('ResultIN') == body)
     members = fields(body, part, roster, exact=True).get('_FtrList', ())
-    _require(6 <= len(members) <= 512 and members[-5] == result
+    point_count = 1 if drilled else 4
+    _require(point_count+2 <= len(members) <= 512 and members[-point_count-1] == result
              and members[-1] == root.get('CurrentFeature') and not set(top).intersection(members))
     previous = output = None
-    for ident in members[:-4]:
+    for ident in members[:-point_count]:
         kind = cls(ident)
         if kind == 'GSMPlane':
             plane = fields(ident, body, dict(roster, TypeObject=int), exact=True)
@@ -481,7 +506,7 @@ def _check_placed(prt, rows, sources, graph, visual, catalog, ancestors, datums)
             continue
         _require(kind in ('Pad', 'Pocket', 'Hole', 'RectPattern', 'EdgeFillet', 'Chamfer'))
         item = fields(ident, body, dict(roster, ResultIN=_FieldOf, ResultOUT=int, ConicRatio=int,
-                                       RibbonList=tuple), exact=kind == 'EdgeFillet')
+                                       RibbonList=tuple), exact=kind == 'EdgeFillet' or ident == result)
         children = item.get('_FtrList', ())
         output = item.get('ResultOUT')
         _require(children and children[0] == output and cls(output) == 'Solid')
@@ -496,29 +521,35 @@ def _check_placed(prt, rows, sources, graph, visual, catalog, ancestors, datums)
             _require(ratio in children and cls(ratio) == 'Real' and ribbons
                      and len(set(ribbons)) == len(ribbons) and set(ribbons) <= set(children)
                      and all(cls(j) == 'CstEdgeRibbon' for j in ribbons))
+        if drilled and ident == result:
+            ribbons = item.get('RibbonList', ())
+            _require(cls(previous) == 'EdgeFillet' and 'ConicRatio' not in item and len(ribbons) == 1
+                     and ribbons[0] in children and cls(ribbons[0]) == 'ChamferRibbon')
+            fields(ribbons[0], ident, roster)
         previous = ident
     _require(previous == result)
 
-    # The final four body members are points, not later material operations.
-    # The last three are the origins of the separate saved axis groups.
-    for point in members[-4:]:
+    # Only construction points may follow the saved material result.
+    for point in members[-point_count:]:
         _require(cls(point) == 'GSMPoint')
         datum = fields(point, body, dict(roster, TypeObject=int), exact=True)
-        _require(cls(datum.get('TypeObject')) in ('GSMPointCenter', 'GSMPointCoord'))
+        point_class = cls(datum.get('TypeObject'))
+        _require(point_class == 'GSMPointCenter' or (not drilled and point_class == 'GSMPointCoord'))
         fields(datum['TypeObject'], point, {})
-    for axis, point in zip(datums, members[-3:]):
+    for axis, point in zip(datums, members[-len(datums):]):
         data = fields(axis, part, dict(roster, _Coord=tuple, _Origin=int, _XAxis=int, _YAxis=int), exact=True)
         refs = data.get('_FtrList', ())
         _require(len(refs) in (12, 14) and data.get('_Origin') == point and data.get('_Coord') == refs[:12]
                  and tuple(map(cls, refs[:12])) == ('LENGTH',)*3 + ('Real',)*9)
         if len(refs) == 14:
+            _require(not drilled)
             _require((data.get('_XAxis'), data.get('_YAxis')) == refs[12:]
                      and all(cls(i) == 'FeatureREDGE' for i in refs[12:]))
         else:
             _require('_XAxis' not in data and '_YAxis' not in data)
         for ref in refs:
             fields(ref, axis, {})
-    _placed_visibility(visual, catalog, entities, inline_class, {*ancestors, *datums, output})
+    _placed_visibility(visual, catalog, entities, inline_class, {*ancestors, *datums, output}, drilled=drilled)
 
 
 def _check_mixed(prt, rows, sources, graph, visual, catalog, ancestors, datums):
@@ -638,13 +669,14 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     _require(isinstance(ancestors, list) and len(ancestors) == 3
              and all(type(i) is int and 0 < i < 1 << 32 for i in ancestors)
              and len(set(ancestors)) == 3, 'expected three distinct CATPrtCont ancestors')
-    placed = mixed and isinstance(datums, tuple) and len(datums) == 3
+    placed = mixed and isinstance(datums, tuple) and len(datums) in (1, 3)
     if placed:
         _require(prt.startswith(_PLACED_HEADER))
         stream = _Reader(prt, len(_PLACED_HEADER))
         catalog_at = stream.word()
         stream.frame(12)
-        _require(stream.byte() == 0xe3 and stream.byte() == 0x1a)
+        marker = b'\xe2\x2e' if len(datums) == 1 else b'\xe3\x1a'
+        _require(prt[stream.skip(2):stream.at] == marker)
         table = stream.frame(4)
     else:
         pos = prt.find(b'\x7c\x05')
@@ -665,7 +697,7 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
     if mixed:
-        _require(sibling is None and isinstance(datums, tuple) and len(datums) in (2, 3)
+        _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3)
                  and all(type(i) is int and 0 < i < 1 << 32 for i in datums)
                  and len(set((*ancestors, *datums))) == 3+len(datums), 'expected mixed CATPrtCont datums')
         check = _check_placed if placed else _check_mixed

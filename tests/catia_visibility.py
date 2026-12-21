@@ -337,6 +337,55 @@ def placed_fixture(*, current=22, prior=12, output=15, owner=14, origin=20,
     return _PLACED_HEADER + word(len(_PLACED_HEADER)+4+len(body)+offset) + body + catalog(names)
 
 
+def drilled_fixture(*, prior=12, origin=19, owner=16, marker=b'\xe2\x2e', hidden=0):
+    """Pad, fillet, chamfer, in-work point and its axis system."""
+    names = NAMES + ('GSMPlane', 'MechanicalPartProperties', 'TTRSSet', 'CATTPSSet',
+                     'DefaultValuesBag', 'AxisSystem', 'GSMPoint', 'GSMPointCenter',
+                     'EdgeFillet', 'CstEdgeRibbon', 'Chamfer', 'ChamferRibbon',
+                     'CurrentFeature', '_ReferencePlanes', '_PartProperties',
+                     '_DefaultValuesObject', 'ResultIN', 'ResultOUT', 'ConicRatio',
+                     'RibbonList', 'TypeObject', '_Coord', '_Origin', 'LENGTH', 'Real',
+                     '2DPoint', 'TPSManufacturingConsumable', 'VPPoint')
+    entities, objects, key, ref, members, node = history_builder(names)
+    node('MechanicalPart', None, key('MainTool') + ref(5) + key('CurrentFeature') + ref(19)
+         + key('_PartProperties') + ref(6) + key('_DefaultValuesObject') + ref(21)
+         + members(*range(2, 10)) + members(2, 3, 4, role='_ReferencePlanes'))
+    for _ in range(3):
+        node('GSMPlane', 1)
+    node('HybridBody', 1, members(10, 12, 16, 19))
+    node('MechanicalPartProperties', 1, key('ResultIN') + ref(5))
+    node('TTRSSet', 1)
+    values = range(22, 34)
+    node('AxisSystem', 1, members(*values) + members(*values, role='_Coord') + key('_Origin') + ref(origin))
+    entities.append(frame(5, b'\x03' + key('CATTPSSet')*2 + b'\xea' + word(9)))
+    objects.append(frame(9, b'\x10'))
+    node('Pad', 5, members(11) + key('ResultOUT') + ref(11))
+    node('Solid', 10)
+    node('EdgeFillet', 5, members(13, 14, 15) + key('ResultIN') + b'\xfd' + ref(10)
+         + key('ResultOUT')*2 + ref(13) + key('ConicRatio') + ref(14) + members(15, role='RibbonList'))
+    node('Solid', 12)
+    node('Real', 12)
+    node('CstEdgeRibbon', 12)
+    node('Chamfer', 5, members(17, 18) + key('ResultIN') + b'\xfd' + ref(prior)
+         + key('ResultOUT')*2 + ref(17) + members(18, role='RibbonList'))
+    node('Solid', 16)
+    node('ChamferRibbon', owner)
+    node('GSMPoint', 5, key('TypeObject') + ref(20))
+    node('GSMPointCenter', 19)
+    node('DefaultValuesBag', None)
+    for kind in ['LENGTH']*3 + ['Real']*9:
+        node(kind, 8)
+    node('2DPoint', 1)
+    groups = [b'\x81']*len(objects)
+    groups[-1] = b'\x82' + key('TPSManufacturingConsumable') + b'\x8e\xec\x84\x05\xff\xff\xff\x07'
+    groups[18] = b'\x82' + key('VPPoint') + b'\x87\xe6' + bytes(8)
+    if hidden:
+        groups[hidden-1] = b'\x82' + property_packet(9)
+    body = (frame(12, b'') + marker + frame(4, b''.join(entities) + b'\xde')
+            + frame(8, b''.join(objects)) + frame(11, b''.join(groups)) + b'\xfe')
+    return _PLACED_HEADER + word(len(_PLACED_HEADER)+4+len(body)) + body + catalog(names)
+
+
 class PlacedVisibility(unittest.TestCase):
     def check(self, **kw):
         check_visibility(placed_fixture(**kw), [1, 5, 14], datums=(8, 9, 10), mixed=True)
@@ -347,6 +396,18 @@ class PlacedVisibility(unittest.TestCase):
                        dict(origin=19), dict(later='Pad'), dict(coord=25), dict(offset=1)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.check(**change)
+
+    def test_chamfer_requires_the_single_axis_dialect_and_visible_output(self):
+        def verify(**change):
+            check_visibility(drilled_fixture(**change), [1, 5, 16], datums=(8,), mixed=True)
+
+        verify()
+        for change in (dict(prior=10), dict(origin=20), dict(owner=12), dict(marker=b'\xe3\x1a')):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify(**change)
+        for ident in (1, 5, 8, 16, 17):
+            with self.subTest(hidden=ident), self.assertRaisesRegex(ValueError, 'hidden'):
+                verify(hidden=ident)
 
     def test_result_and_datum_visibility_is_scoped(self):
         hidden = b'\x82' + property_packet(9)
