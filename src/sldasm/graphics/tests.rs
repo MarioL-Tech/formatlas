@@ -1,6 +1,8 @@
 use super::*;
 use crate::sldasm::tree::parse;
 
+mod split_tests;
+
 // Original synthetic display records: one quad strip reused at three
 // different positions. The saved visibility columns are not in row order.
 fn xml() -> String {

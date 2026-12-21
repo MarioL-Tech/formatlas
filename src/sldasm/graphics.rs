@@ -1,6 +1,6 @@
 //! Optional saved graphics, not BREP. Format reference: cadmpeg's
 //! SOLIDWORKS specification §§8, 11 (CC BY 4.0; see docs/solidworks.md).
-//! Only the flat, single-body-per-model compact layout is recognized.
+//! Compact inline tables and selected separate FaceTessellations streams.
 use std::collections::{HashMap, HashSet};
 
 use glam::{DMat3, DMat4, DVec3, Vec3};
@@ -17,6 +17,7 @@ const MAX_INDICES: usize = 3_000_000;
 const MAX_PARTS: usize = 1024;
 
 pub(crate) mod part;
+pub(super) mod split;
 #[cfg(test)]
 mod tests;
 
@@ -313,18 +314,54 @@ fn point(bytes: &[u8]) -> Vec3 {
     }))
 }
 
-// A compact face has six descriptors. Reconcile all redundant counts,
+// Check edge pairing and connectivity with the format's comparison keys,
+// never altering the coordinates used for display or integration.
+fn closed<K: Copy + Eq + std::hash::Hash>(mesh: &Mesh, keys: &[K]) -> Option<()> {
+    let mut edges = HashMap::new();
+    let triangles = mesh.indices.as_chunks::<3>().0;
+    for (i, t) in triangles.iter().enumerate() {
+        let [u, v, w] = t.map(|j| keys[j as usize]);
+        for edge in [(u, v), (v, w), (w, u)] {
+            if edge.0 == edge.1 || edges.insert(edge, i).is_some() {
+                return None;
+            }
+        }
+    }
+    let mut visited = vec![false; triangles.len()];
+    let mut pending = vec![0];
+    while let Some(i) = pending.pop() {
+        if std::mem::replace(visited.get_mut(i)?, true) {
+            continue;
+        }
+        let [u, v, w] = triangles[i].map(|j| keys[j as usize]);
+        for reverse in [(v, u), (w, v), (u, w)] {
+            pending.push(*edges.get(&reverse)?);
+        }
+    }
+    (!visited.contains(&false)).then_some(())
+}
+
+// Both face encodings have six descriptors. Reconcile all redundant counts,
 // including the per-strip edge lists, before returning the mesh.
-fn face(input: &mut &[u8], mesh: &mut Mesh) -> Option<()> {
+fn face(input: &mut &[u8], mesh: &mut Mesh, extended: bool) -> Option<()> {
     let triangles = uint(input)?;
     let strips = uint(input)?;
+    if extended
+        && (uint(input)? != 1
+            || take(input, 8)? != [0; 8]
+            || uint(input)? == 0
+            || take(input, 16)? != [0; 16])
+    {
+        return None;
+    }
     if strips == 0 || strips > triangles || triangles > MAX_INDICES / 3 {
         return None;
     }
     let count = triangles + 2 * strips;
     let edges = 2 * (count - strips);
+    let index_limit = if extended { 300_000 } else { MAX_INDICES };
     if mesh.vertices.len() + count > MAX_VERTICES
-        || mesh.indices.len() + 3 * triangles > MAX_INDICES
+        || mesh.indices.len() + 3 * triangles > index_limit
     {
         return None;
     }
@@ -361,7 +398,9 @@ fn face(input: &mut &[u8], mesh: &mut Mesh) -> Option<()> {
             let u = mesh.vertices[i + 1].0.as_dvec3() - origin.as_dvec3();
             let v = mesh.vertices[i + 2].0.as_dvec3() - origin.as_dvec3();
             let dot = u.cross(v).dot(normal.as_dvec3());
-            if dot == 0. || (dot > 0.) != (a == i) {
+            // Split graphics are checked for tiny folded display facets
+            // against the size of the whole part in split::surface.
+            if dot == 0. || (!extended && (dot > 0.) != (a == i)) {
                 return None;
             }
             mesh.indices.extend([a as u32, b as u32, (i + 2) as u32]);
@@ -422,7 +461,7 @@ fn faces<'a>(mut data: &'a [u8], count: usize, tag: &[u8; 2]) -> Option<(Mesh, &
             }
             data = &data[next - 8..];
         }
-        face(&mut data, &mut mesh)?;
+        face(&mut data, &mut mesh, false)?;
         if !data.starts_with(b"\0\0\0\0\0\0\0\0\x01\0\0\0") {
             return None;
         }

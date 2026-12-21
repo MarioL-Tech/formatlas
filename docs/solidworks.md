@@ -27,9 +27,11 @@ occurrences and depth 32, counting top-level components at depth zero.
 
 ## Saved assembly mesh
 
-If **3D mesh** appears, choose a named display state to orbit, section
-or print the saved graphics. Formatlas doesn't guess which state was
-active. Select, hide or isolate individual copies using **Components**.
+When the graphics pass validation and there is only one display state,
+the assembly opens in 3D. With multiple states, choose one under **3D mesh**.
+Formatlas doesn't guess which state was active. Orbit, section or print
+the saved graphics. In assemblies with multiple parts, use **Components**
+to select, hide or isolate individual copies.
 Choosing a state again resets visibility and selection, not the camera.
 **Structure** returns to the searchable inventory and picture.
 
@@ -39,7 +41,7 @@ If the mesh is missing or fails a check, the inventory and image remain
 available. Export a self-contained STEP assembly for broader 3D support
 and original-geometry measurements.
 
-The tested layout is a flat, single-configuration version-9000 assembly
+The first tested layout is a flat, single-configuration version-9000 assembly
 with one saved body per part. It requires a configuration not marked for
 update, no assembly feature effects and no suppressed, reference-hidden,
 virtual or flexible instances. The reader checks the saved instance paths,
@@ -49,6 +51,20 @@ ID, not row order. Every occurrence must have graphics, even if a particular
 state hides it. Repeated occurrences reuse a model's checked mesh.
 Limits: 32 MiB display stream, 1,024 occurrences, 16 states, one million
 placed triangles and 1.5 million placed vertices.
+
+The second layout is a version-17000 imported assembly with one embedded
+subassembly containing one visible part. Both placements must be identity
+transforms. Each assembly must have one current configuration and one
+visible state. Formatlas reads the two embedded documents' XML in memory
+to cross-check names, configurations, occurrence IDs and modification
+stamps. It pairs the separate `FaceTessellations` stream with the display
+list by occurrence path, directory keys and ordered face IDs. It checks
+bounds, connectivity, edge pairing, positive signed volume and winding.
+For edge comparisons only, positions up to 10 nm apart can match. Small
+folds in the saved display triangles are preserved, not repaired. Limits:
+16 MiB per embedded document, 64 KiB directory, 32 MiB each for the
+display and face streams, and 100,000 triangles. Other nested layouts
+still need a self-contained STEP export for 3D.
 
 Format reference: the cadmpeg project's
 [SOLIDWORKS specification](https://github.com/cadmpeg/cadmpeg/blob/e7b7093d5433c7017b83d9a5e8d9343444edc3b6/docs/formats/sldprt.md),
@@ -110,7 +126,11 @@ byte for byte. Independently placing those part meshes using the XML
 reproduced all 617,027 vertices and 436,251 triangles. The two states
 show 36 and 10 instances respectively. This verifies saved graphics on
 one real assembly, not general solid or assembly support. A separate
-nested version-17000 sample remains structure and image only.
+nested version-17000 sample had 600 matching face IDs and 6,918 triangles.
+An independent reader reproduced the positions, normals and strip indices.
+The mesh area and signed volume differed by less than 0.02% from the
+embedded body's measured properties. This comparison was a development
+check, not a guarantee of solid accuracy.
 
 Of 23 public parts in the [cadmpeg corpus](https://github.com/cadmpeg/cadmpeg/tree/af505c33ac005bf23bf688d176fad7e46dee2107/corpus),
 21 passed, including extrusions, cuts, revolutions and curved profiles.

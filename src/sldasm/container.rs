@@ -10,6 +10,16 @@ pub(super) struct Members {
     pub xml: Vec<u8>,
     pub png: Option<Vec<u8>>,
     pub display: Option<Vec<u8>>,
+    pub split: Option<Split>,
+}
+
+pub(super) struct Split {
+    pub directory: Vec<u8>,
+    pub faces: Vec<u8>,
+    pub assembly: String,
+    pub part: String,
+    pub child_xml: Vec<u8>,
+    pub part_xml: Vec<u8>,
 }
 
 // Only called on slices already checked for the complete fixed header.
@@ -88,6 +98,8 @@ fn members(
     let mut png = None;
     let mut display = None;
     let mut seen_display = false;
+    let mut face_members = Vec::new();
+    let mut imports = Vec::new();
     for _ in 0..count {
         let h = directory.get(..46)?;
         let len = word(h, 28);
@@ -137,6 +149,21 @@ fn members(
                 Some((payload, h))
             };
             seen_display = true;
+        } else if with_image {
+            // Index only the two known namespaces. Member names are never
+            // filesystem paths and an embedded assembly is read one level deep.
+            let decoded: Vec<_> = name.iter().map(|b| b.rotate_left(4)).collect();
+            let prefix = decoded.split(|b| *b == b'/').next()?;
+            if prefix.eq_ignore_ascii_case(b"FaceTessellations")
+                || prefix.eq_ignore_ascii_case(b"ImportedComp")
+            {
+                let group = if prefix.eq_ignore_ascii_case(b"ImportedComp") {
+                    &mut imports
+                } else {
+                    &mut face_members
+                };
+                group.push((decoded, payload, h));
+            }
         }
     }
     ranges.sort_unstable();
@@ -147,7 +174,38 @@ fn members(
     if !eligible(&xml) {
         return None;
     }
+    let split = (|| {
+        if face_members.len() != 2 || imports.len() != 2 {
+            return None;
+        }
+        let member = |key: &[u8], limit| {
+            let (_, data, header) = face_members.iter().find(|(name, _, _)| name == key)?;
+            inflate(data, header, limit)
+        };
+        let imported = |ext: &str, section: &[u8]| {
+            let (name, data, header) = imports.iter().find(|(name, _, _)| {
+                name[name.len().saturating_sub(ext.len())..].eq_ignore_ascii_case(ext.as_bytes())
+            })?;
+            let file = std::str::from_utf8(name)
+                .ok()?
+                .strip_prefix("ImportedComp/")?;
+            let embedded = inflate(data, header, 16 * MIB)?;
+            let child = members(&embedded, section, false, |_| true)?;
+            Some((file.to_owned(), child.xml))
+        };
+        let (assembly, child_xml) = imported(".sldasm", b"swXmlContents/COMPINSTANCETREE")?;
+        let (part, part_xml) = imported(".sldprt", b"swXmlContents/FEATURES")?;
+        Some(Split {
+            directory: member(b"FaceTessellations/Directory", 64 * 1024)?,
+            faces: member(b"FaceTessellations/000-000-001", 32 * MIB)?,
+            assembly,
+            part,
+            child_xml,
+            part_xml,
+        })
+    })();
     Some(Members {
+        split,
         xml,
         png,
         display: display.and_then(|(data, header)| inflate(data, header, 32 * MIB)),
@@ -200,6 +258,31 @@ mod tests {
         bytes.extend(start.to_le_bytes());
         bytes.extend([0; 2]);
         bytes
+    }
+
+    #[test]
+    fn only_uses_an_intact_pair_of_embedded_documents_and_face_members() {
+        let child = package(&[(TREE, b"child")]);
+        let part = package(&[("swXmlContents/FEATURES", b"part")]);
+        let mut entries = vec![
+            ("ImportedComp/Inner.SLDASM", child.as_slice()),
+            ("ImportedComp/P.sldprt", part.as_slice()),
+            ("FaceTessellations/Directory", b"directory"),
+            ("FaceTessellations/000-000-001", b"faces"),
+            (TREE, b"outer"),
+        ];
+        let split = read(&package(&entries)).unwrap().split.unwrap();
+        assert_eq!(split.child_xml, b"child");
+        assert_eq!(split.part_xml, b"part");
+        assert_eq!(split.faces, b"faces");
+        entries.push(("facetessellations/000-000-001", b"duplicate"));
+        assert!(read(&package(&entries)).unwrap().split.is_none());
+        entries.pop();
+        let mut broken = package(&entries);
+        broken[38 + entries[0].0.len()] ^= 1;
+        let inventory = read(&broken).unwrap();
+        assert_eq!(inventory.xml, b"outer");
+        assert!(inventory.split.is_none());
     }
 
     #[test]
