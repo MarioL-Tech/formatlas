@@ -343,6 +343,13 @@ passed 103 Rust, 20 Python and 23 native tests.
   the scene by 15.7 ppm; single-precision accumulation in face order
   agrees within 0.193 ppm, and within 1 ppm on five control shapes.
   This corroborates the saved area, not the exact exporter algorithm.
+- **CAD-12 — NX CTC-04 remains blocked:** the DisplayJT index points
+  to two separate JT documents. The first has 16,661 triangles and
+  405 groups for 405 partition faces. The second is a planar disk
+  with 19 triangles, 19 open boundary edges and a 17.5 mm rim radius.
+  None of its 20 positions occurs in the first mesh. Both decoder
+  versions agreed. The disk's role and visibility are unresolved:
+  neither discard it nor append it to the solid by default.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22
