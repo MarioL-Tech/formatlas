@@ -155,6 +155,7 @@ pub enum Preview {
     Alibre,
     Catia,
     Inventor,
+    InventorAssembly,
     Fusion,
     SolidCraft,
     SolidWorks,
@@ -168,6 +169,7 @@ impl Preview {
             (Self::Catia, _) => "CATIA · One saved mesh · Not a solid",
             (Self::Inventor, false) => "Inventor · Experimental conversion · Geometry only",
             (Self::Inventor, true) => "Inventor · Experimental conversion (coarse) · Geometry only",
+            (Self::InventorAssembly, _) => "Inventor · Saved assembly mesh · Not live parts",
             (Self::Fusion, false) => "Fusion · Experimental conversion · Hidden bodies may appear",
             (Self::Fusion, true) => {
                 "Fusion · Experimental conversion (coarse) · Hidden bodies may appear"

@@ -32,7 +32,7 @@
       cadPreview = p: p.writeShellScriptBin "formatlas-cad-preview" ''
         export PATH=${p.lib.makeBinPath ([ p.bubblewrap (step p) ]
           ++ p.lib.optional p.stdenv.hostPlatform.isx86_64 (cadmpeg p))}:$PATH
-        exec ${p.python3}/bin/python3 -I ${./tools}/formatlas-cad-preview "$@"
+        exec ${p.python3.withPackages (ps: [ ps.olefile ])}/bin/python3 -I ${./tools}/formatlas-cad-preview "$@"
       '';
       dxfPython = p: p.python3.withPackages (ps: [ ps.ezdxf ps.pillow ]);
       dxf = p: p.writeShellScriptBin "formatlas-dxf-svg" ''
@@ -76,6 +76,7 @@
           nativeCheckInputs = [ p.poppler-utils (dxf p) (step p) (pdfLinks p) ];
           preCheck = ''
             ${p.python3}/bin/python3 -I tests/cad_preview.py
+            ${p.python3}/bin/python3 -I tests/inventor_assembly.py
             ${p.python3}/bin/python3 -I tests/catia_visibility.py
             ${p.python3}/bin/python3 -I tests/catia_mesh.py
             ${dxfPython p}/bin/python3 -I tests/dxf_sheets.py

@@ -36,7 +36,40 @@ compares cone half-angles and sphere radii within 0.001%. Missing or
 ambiguous measurements block the preview. These checks are internal,
 not dimensions available in the viewer.
 
-## Verification
+## Saved assembly mesh
+
+Open an `.iam` to view its **saved display**, not today's linked parts.
+Use **Components** to select, hide or isolate individual occurrences.
+No companion files are opened. The cache can be stale and coarser than
+the original surfaces. It is not a bill of materials, a check of the
+current suppression state, or a source for dimensions.
+
+This preview requires a flat, populated OGS DefaultScene and matching
+schema-12 UFRx records in the tested CFB3 dialect. It reconciles the
+part references, occurrence IDs and graphics placements with the cache
+metadata and each render transform. Only a single Default design view
+without decoded visibility overrides is supported. A material may refer
+to a texture path; the reader skips material data and never opens it.
+It checks mesh buffer ranges, local bounds, triangle orientation and
+connected closure per occurrence. Geometry stays in the saved triangle
+order. Limits: 64 MiB input, 24 MiB expanded scene, 256 occurrences,
+300,000 placed vertices and 300,000 triangles. Other layouts, nested
+assemblies, incomplete caches and uncertain placements are refused.
+
+The reader uses cadmpeg 0.7.11 only for assembly metadata. Its CADIR
+design checks report unresolved work planes and feature properties,
+and a constraint arena or design-scope mismatch on the two examples.
+Formatlas does not evaluate those records or rely on derived solids.
+The mesh comes from the embedded display streams, not a STEP conversion.
+
+The [box assembly](https://github.com/Developer-Autodesk/design.automation.inventor-csharp-basics/tree/627367284246842012d366b5528ec8dbe737e5ad/Solution/clientApp/inputFiles)
+has three placements and 904 triangles. The repeated handle has 438
+triangles per copy. The mesh encloses about 4.5% less volume than the
+part's measured solid. The [engine example](https://github.com/autodesk-platform-services/aps-model-simplification/tree/f860ad5ca34a0dc03b73738c043a6a582376aab0/forgesample/wwwroot/files)
+contains a separate rear exhaust manifold assembly with two placements
+and 14,272 triangles. The full engine does not open.
+
+## Part verification
 
 The public [NIST CTC-01 Inventor 2021 sample](https://www.nist.gov/document/nist-ftc-ctc-pmi-cad-models)
 produced one valid solid with 139 faces, including cylindrical and conical
