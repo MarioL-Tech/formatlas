@@ -285,6 +285,17 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### Inventor face verification
 
+- **CAD-12 — larger analytic parts:** CTC-04 now opens with 49,464
+  triangles. All 368 measured face types, areas and tight bounds matched
+  an independent FreeCAD import. Verify sphere radii and cone half-angles
+  as well as ring geometry. The two skipped dimension annotations are
+  identified by their source records, not assumed harmless by severity.
+  Five of 11 NIST Inventor 2021 parts now pass. A separate local example
+  still opens. Reproduction of another reported IPT failure needs the file.
+  The published cadmpeg 0.7.12 Linux binary produced unchanged body
+  properties and STEP entity counts for all ten convertible cases and
+  still refused FTC-07. Keep the 0.7.11 pin for now.
+
 - **CAD-12 — [Inventor parts](inventor.md):** the FTC-11 converter
   warning covers both signed radii and self-intersection. Checked four
   regular ring tori and every trimmed face against the original part,

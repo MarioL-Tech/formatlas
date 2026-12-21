@@ -88,6 +88,16 @@ INVENTOR_EXPORT = EXPORT | {
     ("step", "asset.document-omitted", "info"),
     ("step", "product.bom-property-omitted", "info"),
 }
+# Only on the path that checks every trimmed face against the saved body.
+INVENTOR_ANALYTIC = INVENTOR_DECODE | {
+    ("inventor", "sketch.spatial-member-native", "warning"),
+    ("inventor", "pmi.thread-diameter-assumed", "warning"),
+    ("inventor", "pmi.record-malformed", "warning"),
+    ("inventor", "feature.extrusion-plane-side-assumed", "warning"),
+    ("inventor", "feature.thread-definition-layout-native", "warning"),
+    ("inventor", "appearance.face-override-unresolved", "warning"),
+}
+INVENTOR_FACE_LIMIT = 512
 SOLIDCRAFT_DECODE = {
     ("solidcraft", "document.section-undecoded", "info"),
     ("solidcraft", "container.entry-retained", "info"),
@@ -169,12 +179,30 @@ def auxiliary_surfaces(message):
         item) for item in items)
 
 
+def inventor_dimension_note(loss):
+    # record.undecoded also covers missing geometry. Only this diagnostic
+    # identifies a single discarded PMI dimension, never a body or feature.
+    provenance = loss.get("provenance", {})
+    match = re.fullmatch(
+        r'part rse-record stream="(RSeStorage/Blk[a-z0-9]+:expanded)" offset=([0-9]+) '
+        r'length=[1-9][0-9]* record=inventor:source:part#[a-f0-9]{64}: malformed container: '
+        r'an annotation record is outside the established grammar: '
+        r'dimension value is outside the established grammar; '
+        r'dropped=\[inventor:annotation:pmi#[a-z0-9]+-[0-9]+\]', loss.get("message", ""))
+    return (match is not None and loss["code"]["value"].get("kind") == "decode_diagnostic"
+            and provenance.get("format") == "inventor" and provenance.get("tag") == "rse-record"
+            and provenance.get("stream") == match[1] and str(provenance.get("offset")) == match[2])
+
+
 def allowed(losses, policy, *, match_kind=False):
     if not isinstance(losses, list):
         return False
     for loss in losses:
         code = loss["code"]["value"]
         key = (code["namespace"], code["code"], loss["severity"])
+        if (policy is INVENTOR_ANALYTIC and key == ("decode", "record.undecoded", "warning")
+                and inventor_dimension_note(loss)):
+            continue
         if policy is SOLIDWORKS_DECODE and key == ("sldprt", "geometry.carrier-not-transferred", "warning"):
             if not re.fullmatch(r"0 surface carrier\(s\) and \d+ curve carrier\(s\) that no emitted "
                                 r"face, edge, or construction references are not transferred\.",
@@ -411,7 +439,7 @@ def ring_face_checks(result, report, body):
     # Only ordinary ring tori are eligible, and OCCT must verify every trim.
     faces = result["measure"]["faces"]
     if not (original_geometry(result, report, "inventor")
-            and 1 <= len(faces) == report["check_report"]["entity_counts"]["faces"] <= 128):
+            and 1 <= len(faces) == report["check_report"]["entity_counts"]["faces"] <= INVENTOR_FACE_LIMIT):
         raise ValueError(UNSUPPORTED)
     records = []
     seen = set()
@@ -423,11 +451,12 @@ def ring_face_checks(result, report, body):
         if not (face["body"] == body and face["face"] not in seen
                 and face["status"] == "measured" and face["caveats"] == []
                 and face["orientation"]["consistent"] is True
-                and carrier["analytic"] is True and kind in ("torus", "plane", "cylinder")
+                and carrier["analytic"] is True and kind in ("torus", "plane", "cylinder", "cone", "sphere")
                 and area["status"] == "measured" and area["unit"] == "mm2"
                 and math.isfinite(area["value"]) and area["value"] > 0):
             raise ValueError(UNSUPPORTED)
         seen.add(face["face"])
+        record = [kind]
         if kind == "torus":
             params = carrier["parameters"]
             major, minor = params["major_radius"], params["minor_radius"]
@@ -436,11 +465,21 @@ def ring_face_checks(result, report, body):
                             and math.isfinite(r["value"]) for r in (major, minor))):
                 raise ValueError(UNSUPPORTED)
             rings += 1
+        elif kind == "sphere":
+            record.append(display_quantity(carrier["parameters"]["radius"], "mm"))
+        elif kind == "cone":
+            angle = display_quantity(carrier["parameters"]["half_angle"], "rad")
+            if angle >= math.pi/2:
+                raise ValueError(UNSUPPORTED)
+            record.append(angle)
         bounds = tight_bounds(face["measures"]["bbox"])
-        records.append(" ".join(map(str, [kind, area["value"], *bounds])))
+        records.append(" ".join(map(str, [*record, area["value"], *bounds])))
     if not rings or rings != report["export"]["census"]["counts"]["TOROIDAL_SURFACE"]:
         raise ValueError(UNSUPPORTED)
-    return " ".join(records)
+    checks = " ".join(records)
+    if len(checks) > 96 * 1024:  # Bound the single argument passed to the native reader.
+        raise ValueError(UNSUPPORTED)
+    return checks
 
 
 def supported(report, extension="f3d", cache_app=None):
@@ -488,10 +527,10 @@ def supported(report, extension="f3d", cache_app=None):
         bodies = 1
         decode_policy, export_policy = INVENTOR_DECODE, INVENTOR_EXPORT
         if normalized_inventor(report):
-            if not 1 <= step.get("TOROIDAL_SURFACE", 0) <= model["faces"] <= 128:
+            if not 1 <= step.get("TOROIDAL_SURFACE", 0) <= model["faces"] <= INVENTOR_FACE_LIMIT:
                 return False
             # Conditional on ring_face_checks and native face checks in preview().
-            decode_policy = INVENTOR_DECODE | {("inventor", "sketch.spatial-member-native", "warning")}
+            decode_policy = INVENTOR_ANALYTIC
             export_policy = INVENTOR_EXPORT | {("step", "geometry.analytic-surface-normalized", "warning")}
         # STEP can represent a degenerate pole of a cone by a vertex loop
         # instead of an edge loop with one zero-length edge.

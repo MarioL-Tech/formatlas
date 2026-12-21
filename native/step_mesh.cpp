@@ -21,7 +21,9 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Iterator.hxx>
+#include <gp_Cone.hxx>
 #include <gp_Quaternion.hxx>
+#include <gp_Sphere.hxx>
 #include <gp_Torus.hxx>
 #include <gp_Vec.hxx>
 
@@ -276,8 +278,8 @@ void check_solids(const TopoDS_Shape& shape, std::string_view bodies, std::strin
         throw std::runtime_error("Unexpected number of converted solid bodies.");
     }
     for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) ++face_count;
-    if (check_face_records && (solids != 1 || face_count < 1 || face_count > 128)) {
-        throw std::runtime_error("Face checks require one solid with 1 to 128 faces.");
+    if (check_face_records && (solids != 1 || face_count < 1 || face_count > 512)) {
+        throw std::runtime_error("Face checks require one solid with 1 to 512 faces.");
     }
     if (!face_count || std::to_string(face_count) != faces || !BRepCheck_Analyzer(shape).IsValid()) {
         throw std::runtime_error("Converted solid geometry is incomplete or invalid.");
@@ -345,11 +347,20 @@ void check_bodies(const TopoDS_Shape& shape, const char* records, std::vector<Co
     if (components.size() == 2) components.clear(); // No selector for a single solid.
 }
 
-bool matches_face_kind(const TopoDS_Face& face, std::string_view kind) {
+bool matches_surface(const TopoDS_Face& face, std::string_view kind, std::istringstream& input) {
     const BRepAdaptor_Surface surface(face);
     const auto type = surface.GetType();
     if (kind == "plane") return type == GeomAbs_Plane;
     if (kind == "cylinder") return type == GeomAbs_Cylinder;
+    if (kind == "sphere" || kind == "cone") {
+        double expected;
+        if (!read_number(input, expected) || expected <= 0) return false;
+        if (kind == "sphere") {
+            return type == GeomAbs_Sphere && matches_property(surface.Sphere().Radius(), expected);
+        }
+        return type == GeomAbs_Cone && expected < std::acos(0.0)
+            && matches_property(std::abs(surface.Cone().SemiAngle()), expected);
+    }
     if (kind != "torus" || type != GeomAbs_Torus) return false;
     const auto torus = surface.Torus();
     return std::isfinite(torus.MajorRadius()) && torus.MajorRadius() > torus.MinorRadius()
@@ -365,8 +376,8 @@ void check_faces(const TopoDS_Shape& shape, const char* records) {
     for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
         const auto& face = TopoDS::Face(it.Current());
         std::string kind;
-        if (!(input >> kind) || !matches_face_kind(face, kind)) {
-            throw std::runtime_error("Converted face has a missing or unexpected surface kind.");
+        if (!(input >> kind) || !matches_surface(face, kind, input)) {
+            throw std::runtime_error("Converted face has a missing or unexpected surface.");
         }
         double expected;
         if (!read_number(input, expected) || expected <= 0) {
