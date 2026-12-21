@@ -11,7 +11,15 @@ pub(super) struct Members {
     pub png: Option<Vec<u8>>,
     pub display: Option<Vec<u8>>,
     pub split: Option<Split>,
+    pub stamps: Option<Stamps>,
     part_version: Option<u32>,
+}
+
+pub(super) struct Stamps {
+    pub version: u32,
+    pub created: usize,
+    pub modified: usize,
+    pub root: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,8 +117,8 @@ fn members(
     let mut png = None;
     let mut display = None;
     let mut seen_display = false;
-    let mut model_stamp = None;
-    let mut display_stamp = None;
+    let mut model_stamps = Vec::new();
+    let mut display_stamps = Vec::new();
     let mut face_members = Vec::new();
     let mut imports = Vec::new();
     for _ in 0..count {
@@ -150,26 +158,18 @@ fn members(
                 return None;
             }
             xml = Some(inflate(payload, h, 4 * MIB)?);
-        } else if check_part.is_some() && matches(b"ModelStamps") {
-            let data = inflate(payload, h, 64)?;
-            if model_stamp.is_some() || data.len() != 12 {
-                return None;
-            }
-            model_stamp = Some((long(&data, 0), long(&data, 4)));
-        } else if check_part.is_some() && starts(b"_DL_VERSION_") {
+        } else if matches(b"ModelStamps") {
+            model_stamps.push((payload, h));
+        } else if starts(b"_DL_VERSION_") {
             // A second versioned cache makes the display selection ambiguous.
             let version = if matches(b"_DL_VERSION_9000/DLUpdateStamp") {
                 9000
             } else if matches(b"_DL_VERSION_11000/DLUpdateStamp") {
                 11000
             } else {
-                return None;
+                0
             };
-            let data = inflate(payload, h, 64)?;
-            if display_stamp.is_some() || data.len() != 6 || word(&data, 4) != 0 {
-                return None;
-            }
-            display_stamp = Some((version, long(&data, 0)));
+            display_stamps.push((version, payload, h));
         } else if with_image && matches(b"PreviewPNG") {
             if png.is_some() {
                 return None;
@@ -205,10 +205,38 @@ fn members(
         return None;
     }
     let xml = xml?;
+    // Missing or damaged stamps invalidate only the dependent mesh, not
+    // the assembly inventory or unrelated embedded documents.
+    let stamps = (|| {
+        if with_image && (!imports.is_empty() || !face_members.is_empty()) {
+            return None;
+        }
+        let [(model, mh)] = model_stamps.as_slice() else {
+            return None;
+        };
+        let [(version, update, uh)] = display_stamps.as_slice() else {
+            return None;
+        };
+        let model = inflate(model, mh, 64)?;
+        let update = inflate(update, uh, 64)?;
+        (*version != 0
+            && model.len() == 12
+            && update.len() == 6
+            && word(&update, 4) == 0
+            && long(&model, 4) == long(&update, 0))
+        .then(|| Stamps {
+            version: *version,
+            created: long(&model, 0),
+            modified: long(&model, 4),
+            root: long(&model, 8),
+        })
+    })();
     let part_version = if let Some(check) = check_part {
         let stamp = check(&xml)?;
-        if model_stamp? != (stamp.created as usize, stamp.modified as usize)
-            || display_stamp? != (stamp.version, stamp.modified as usize)
+        let saved = stamps.as_ref()?;
+        if saved.created != stamp.created as usize
+            || saved.modified != stamp.modified as usize
+            || saved.version != stamp.version
         {
             return None;
         }
@@ -248,6 +276,7 @@ fn members(
     })();
     Some(Members {
         part_version,
+        stamps,
         split,
         xml,
         png,
@@ -338,6 +367,32 @@ mod tests {
         assert!(part_display(&package(&entries), xml).is_none());
         entries.push((update.0, b"\x29\0\0\0\0\0"));
         assert!(part_display(&package(&entries), xml).is_none());
+    }
+
+    #[test]
+    fn assembly_stamps_are_optional_but_must_match_one_cache() {
+        let model = ("ModelStamps", &b"\x0b\0\0\0\x2a\0\0\0\x05\0\0\0"[..]);
+        let update = ("_DL_VERSION_11000/DLUpdateStamp", &b"\x2a\0\0\0\0\0"[..]);
+        let mut entries = vec![(TREE, &b"xml"[..]), model, update];
+        let stamps = read(&package(&entries)).unwrap().stamps.unwrap();
+        assert_eq!(
+            (stamps.version, stamps.created, stamps.modified, stamps.root),
+            (11000, 11, 42, 5)
+        );
+        for extra in [
+            model,
+            update,
+            ("_DL_VERSION_9000/DLUpdateStamp", update.1),
+            ("ImportedComp/other", b"data"),
+        ] {
+            entries.push(extra);
+            let m = read(&package(&entries)).unwrap();
+            assert!(m.stamps.is_none());
+            assert_eq!(m.xml, b"xml");
+            entries.pop();
+        }
+        entries[2].1 = b"\x29\0\0\0\0\0";
+        assert!(read(&package(&entries)).unwrap().stamps.is_none());
     }
 
     #[test]

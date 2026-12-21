@@ -60,7 +60,18 @@ state hides it. Repeated occurrences reuse a model's checked mesh.
 Limits: 32 MiB display stream, 1,024 occurrences, 16 states, one million
 placed triangles and 1.5 million placed vertices.
 
-The second layout is a version-17000 imported assembly with one embedded
+Selected version-11000 flat assemblies can also open in 3D. They need
+one current configuration with one linked, all-visible state. The saved
+display must contain two or three distinct single-body parts before
+any repeated placements. The reader matches the XML and display records
+to the model and update stamps, checks face IDs, bounds, edge pairing
+and winding, and verifies that the placed meshes retain their endpoints
+at display precision. Material records are skipped without opening texture
+files. The same overall mesh limits apply, with at most 1,024 faces
+and 100,000 triangles per distinct part. Other layouts, including
+virtual parts, still need STEP for 3D.
+
+The version-17000 layout is an imported assembly with one embedded
 subassembly containing one visible part. Both placements must be identity
 transforms. Each assembly must have one current configuration and one
 visible state. Formatlas reads the two embedded documents' XML in memory

@@ -1,6 +1,7 @@
 use super::*;
 use crate::sldasm::tree::parse;
 
+mod inline_tests;
 mod split_tests;
 
 // Original synthetic display records: one quad strip reused at three

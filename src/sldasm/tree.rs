@@ -21,6 +21,7 @@ pub(super) struct Tree {
     pub stale: bool,
     pub rows: Vec<Row>,
     pub graphics: Option<super::graphics::Layout>,
+    pub inline: Option<Box<super::graphics::inline::Layout>>,
     pub split: Option<Box<super::graphics::split::Layout>>,
 }
 
@@ -280,6 +281,25 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
             None
         };
     Ok(Tree {
+        inline: if !stale
+            && configurations.len() == 1
+            && root.attribute("swVersion") == Some("11000")
+            && files.len() == models.len()
+            && sections
+                .get("swExtFeatureList")
+                .is_none_or(|n| n.first_element_child().is_none())
+        {
+            super::graphics::inline::layout(
+                objects[&active],
+                config_node,
+                &objects,
+                &rows,
+                files.len(),
+            )
+            .map(Box::new)
+        } else {
+            None
+        },
         split: if !stale
             && configurations.len() == 1
             && root.attribute("swVersion") == Some("17000")
