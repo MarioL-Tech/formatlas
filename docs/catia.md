@@ -3,7 +3,7 @@
 Open a supported `.CATPart` to orbit, section or print **one saved 3D mesh**.
 Other bodies in the model history may have no saved graphics. Formatlas
 doesn't display those bodies or claim to show the entire model.
-On the analytic layout, Formatlas adds display points along
+On the cylinder and cone layout, Formatlas adds display points along
 the stored surfaces and circular rims and uses smooth surface normals.
 It preserves sharp joins and doesn't round unknown trims. Some sections
 can still look faceted, and saved graphics may be out of date. This isn't a reconstructed
@@ -13,14 +13,15 @@ or for original-geometry measurements, export a self-contained STEP file.
 
 ## What qualifies
 
-- A nested V5_CFV2 part with one visible 3D representation, either with
-  three auxiliary references or a compact Split scene. The reader checks the
+- A nested V5_CFV2 part with one visible 3D representation and three
+  auxiliary references, a compact Split scene, or a ring-shaped part
+  with a separate coordinate system. The reader checks the
   scene hierarchy, visible allocation list, ancestor identities, visibility
   overrides and main body selection. No CATProduct or CATDrawing support.
 - Compressed display positions, one short face count, one- or two-byte handles
   and a complete set of triangles, strips or fans. The separate surface
   stream must agree with the display positions, face boxes and any stored
-  plane, cylinder or cone geometry. Both sides of every boundary must match the
+  plane, cylinder, cone or ring torus. Both sides of every boundary must match the
   native edge table and the edge endpoints must match the vertex table.
   The display must be connected, consistently wound and have positive
   signed volume. Spline boundary segments are checked against the saved
@@ -30,6 +31,11 @@ or for original-geometry measurements, export a self-contained STEP file.
   Where no analytic parameters are stored, only the bounds and topology
   can be checked. Smooth shading uses shared handles within each face,
   not fitted curves.
+- For the ring layout, verify the main body's single Solid and the
+  separate coordinate system, including its origin, labelled axes and
+  three planes. Only the part is drawn. Check the major and minor
+  radii of the toroidal faces and use their analytic shading normals
+  without moving or subdividing the saved triangles.
 - Limits: 16 MiB file, 512 KiB per directory, 1,024 stream descriptors
   with up to eight extents each,
   2 MiB main display stream, 16,384 part entities, 254 faces, 65,535
@@ -50,8 +56,14 @@ circular segment on this example spans less than 2° instead of up to
 A second, compact example had 238 handles, 21 faces and 328 triangles.
 An independent reader matched both uses of all 53 edges and all 34
 native vertices. Three planes and a cylinder had analytic parameters;
-the remaining 17 faces did not. The 14 NIST FTC/CTC CATParts tested
-were refused. This isn't general CATIA support.
+the remaining 17 faces did not.
+
+One of 14 NIST FTC/CTC CATParts passed: FTC-11 CT5290. The independent
+reader matched all 7,580 triangles, 24 edges and 16 vertices. Four
+half-torus faces, four cylindrical faces and two planes form a single
+closed surface. Its display volume is about 0.14% below the analytic
+profile. The CT5315 revision has a different position table and remains
+unsupported. This isn't general CATIA support.
 
 Format reference: the cadmpeg project's
 [CATIA specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/catia.md),

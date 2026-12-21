@@ -4,6 +4,7 @@ Format reference: cadmpeg, docs/formats/catia.md §§3.6, 7.2–7.4 (CC BY 4.0),
 with container/body_metadata.rs for the positional visualization grammar.
 """
 
+import math
 from struct import unpack_from
 
 
@@ -158,7 +159,18 @@ def _visual_value(reader):
     return None
 
 
-def _visibility(reader, catalog, count, ancestors, *, extended_visual=False):
+def _dimension_style(reader, catalog):
+    """Consume only the observed non-entity NUM.DIMM line style."""
+    at = reader.skip(3)
+    _require(reader.data[at:reader.at] == b'\x8d\x84\x8f')
+    line = reader.selector()
+    _require(line < len(catalog) and catalog[line] == 'VPLine')
+    at = reader.skip(12)
+    _require(reader.data[at:at+4] == b'\x83\x82\x87\xe6'
+             and math.isfinite(unpack_from('<d', reader.data, at+4)[0]))
+
+
+def _visibility(reader, catalog, count, ancestors, *, extended_visual=False, annotations=()):
     vp_global = catalog.index('VPGlobal')
     for ordinal in range(count):
         properties = reader.integer('visual') - 1
@@ -168,6 +180,10 @@ def _visibility(reader, catalog, count, ancestors, *, extended_visual=False):
             key = reader.selector(extended_visual=extended_visual)
             # Equal to the catalog population is the documented absent-schema sentinel.
             _require(key <= len(catalog))
+            if reader.peek() == 0x8d and ordinal in annotations:
+                _require(key < len(catalog) and catalog[key] == 'NUM.DIMM        ')
+                _dimension_style(reader, catalog)
+                continue
             flags = _visual_value(reader)
             if ordinal in ancestors and key == vp_global:
                 _require(not seen and flags is not None,
@@ -242,7 +258,7 @@ def _main_tool(record, catalog):
     return _graph_fields(record, catalog, {'MainTool': int}).get('MainTool')
 
 
-def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None) -> None:
+def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -277,7 +293,16 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None) -> None:
                  'invalid CATPrtCont split feature or empty sibling')
     _require(part == 'MechanicalPart' and (split or (result in _SOLID_CLASSES
              and body in ('MechanicalTool', 'HybridBody'))), 'not a supported CATPrtCont solid path')
-    _visibility(visual, catalog, len(rows), {info[0] for info in chain}, extended_visual=split)
+    annotations = set()
+    if datums is not None:
+        tool, axes = datums
+        _require(not split and body == 'HybridBody' and result == 'Solid'
+                 and tool in entities and axes in entities
+                 and _class_name(prt, entities[tool], catalog) == 'GSMTool'
+                 and _class_name(prt, entities[axes], catalog) == 'AxisSystem')
+        annotations = {ordinal for ordinal, start, _ in entities.values() if start is None}
+    _visibility(visual, catalog, len(rows), {info[0] for info in chain},
+                extended_visual=split, annotations=annotations)
     _, body_id, result_id = ancestors
     root_ord, body_ord, _ = [info[0] for info in chain]
     for ordinal in range(len(rows)):
@@ -290,6 +315,11 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None) -> None:
                      and fields.get('_FtrList', ()).count(body_id) == 1
                      and fields['_FtrList'].count(sibling) == 1,
                      'Split does not select the CATPrtCont main body and current feature')
+        elif ordinal == root_ord and datums is not None:
+            fields = _graph_fields(record, catalog,
+                                   {'MainTool': int, 'CurrentFeature': int, '_FtrList': tuple})
+            _require(fields.get('MainTool') == body_id and fields.get('CurrentFeature') == tool
+                     and all(fields.get('_FtrList', ()).count(i) == 1 for i in (tool, axes, body_id)))
         elif ordinal == root_ord and body == 'HybridBody':
             # §7.3.2: a HybridBody is a main body only when MainTool selects it.
             _require(_main_tool(record, catalog) == body_id,
@@ -299,4 +329,7 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None) -> None:
             _require(fields.get('_FtrList', ()).count(result_id) == 1
                      and sibling not in fields['_FtrList'],
                      'Split is not a CATPrtCont feature of the selected body')
+        if ordinal == body_ord and datums is not None:
+            fields = _graph_fields(record, catalog, {'_FtrList': tuple})
+            _require(fields.get('_FtrList') == (result_id,), 'unexpected main body membership')
     _require(graph.at == graph.end, 'CATPrtCont graph count mismatch')
