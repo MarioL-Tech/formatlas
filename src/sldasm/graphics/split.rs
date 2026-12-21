@@ -444,7 +444,12 @@ pub(in crate::sldasm) fn decode(
         },
         Component {
             depth: 1,
-            name: format!("{} / {}", parent.name, part.name),
+            name: parent.name.clone(),
+            indices: 0..mesh.indices.len(),
+        },
+        Component {
+            depth: 2,
+            name: part.name.clone(),
             indices: 0..mesh.indices.len(),
         },
     ];

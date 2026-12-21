@@ -310,6 +310,12 @@ passed 103 Rust, 20 Python and 23 native tests.
   with at least one saved normal. Keep the saved winding: flipping individual
   facets breaks edge pairing. The embedded part's strict solid conversion
   still fails; the display preview neither reconstructs nor measures it.
+- **CAD-12 — SOLIDWORKS occurrence selection:** the 3D tree keeps the
+  root, subassembly and part separate even when they share one triangle
+  range. Structure and 3D selections follow occurrence order, not file
+  names, display-state columns or shared mesh ranges. Saved visibility
+  applies to leaves only. The nested sample's packed geometry is
+  byte-identical; this does not add new placement or file layouts.
 
 ### NX saved graphics and Creo
 

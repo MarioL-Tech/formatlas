@@ -65,6 +65,7 @@ pub struct Assembly {
     tree: tree::Tree,
     picture: Option<Picture>,
     selected: Option<usize>,
+    scroll_to_selection: bool,
     query: String,
     mesh: Option<SavedMesh>,
 }
@@ -75,6 +76,28 @@ struct SavedMesh {
     showing: bool,
 }
 
+impl SavedMesh {
+    // Both decoders preserve the inventory's depth-first occurrence order.
+    // Only the 3D tree includes the document root.
+    fn enter_structure(&mut self, tree: &tree::Tree, query: &mut String) -> Option<usize> {
+        self.showing = false;
+        let i = self.model.selected_component()?.checked_sub(1)?;
+        if !query.is_empty() && !tree.matching_rows(query).contains(&i) {
+            query.clear();
+        }
+        Some(i)
+    }
+
+    fn choose_state(&mut self, state: usize, selected: &mut Option<usize>) {
+        // Transfer a Structure selection once. Switching between saved
+        // states in 3D still resets manual selections.
+        let selection = selected.take().map(|i| i + 1);
+        self.model
+            .apply_saved_visibility(&self.states[state].1, selection);
+        self.showing = true;
+    }
+}
+
 impl Saved {
     pub fn view(self, ctx: &egui::Context, renderer_available: bool) -> Assembly {
         Assembly {
@@ -83,6 +106,7 @@ impl Saved {
                 .image
                 .map(|image| Picture::new(ctx, image, "Embedded image · Not 3D".into(), false)),
             selected: None,
+            scroll_to_selection: false,
             query: String::new(),
             mesh: self
                 .mesh
@@ -92,7 +116,7 @@ impl Saved {
                     // A single saved state needs no choice. With multiple
                     // states, stay in Structure until one is selected.
                     if let [(_, mask)] = states.as_slice() {
-                        model.apply_saved_visibility(mask);
+                        model.apply_saved_visibility(mask, None);
                     }
                     SavedMesh {
                         model,
@@ -121,16 +145,24 @@ impl Assembly {
 
     pub fn toolbar(&mut self, ui: &mut egui::Ui) {
         if let Some(mesh) = &mut self.mesh {
-            if mesh.showing && ui.button("Structure").clicked() {
-                mesh.showing = false;
+            if mesh.showing
+                && ui
+                    .add_enabled(
+                        !mesh.model.component_pick_pending(),
+                        egui::Button::new("Structure"),
+                    )
+                    .clicked()
+            {
+                self.selected = mesh.enter_structure(&self.tree, &mut self.query);
+                self.scroll_to_selection = self.selected.is_some();
             }
             ui.menu_button("3D mesh", |ui| {
                 ui.weak("Saved display states");
-                for (name, mask) in &mesh.states {
+                for (state, (name, _)) in mesh.states.iter().enumerate() {
                     if ui.button(name.as_str()).clicked() {
-                        mesh.model.apply_saved_visibility(mask);
-                        mesh.showing = true;
+                        mesh.choose_state(state, &mut self.selected);
                         ui.close();
+                        break;
                     }
                 }
             });
@@ -148,17 +180,18 @@ impl Assembly {
     }
 
     pub fn show_structure(&mut self, ui: &mut egui::Ui, path: &Path) {
+        let reveal = std::mem::take(&mut self.scroll_to_selection);
         if let Some(picture) = &mut self.picture {
             let width = ui.available_width();
             egui::SidePanel::right(ui.id().with("saved-assembly"))
                 .default_width(310.0)
                 .width_range(180.0..=(width * 0.6).clamp(180.0, 600.0))
                 .show_inside(ui, |ui| {
-                    components(ui, &self.tree, &mut self.selected, &mut self.query)
+                    components(ui, &self.tree, &mut self.selected, &mut self.query, reveal)
                 });
             picture.show(ui, path);
         } else {
-            components(ui, &self.tree, &mut self.selected, &mut self.query);
+            components(ui, &self.tree, &mut self.selected, &mut self.query, reveal);
         }
     }
 }
@@ -168,6 +201,7 @@ fn components(
     tree: &tree::Tree,
     selected: &mut Option<usize>,
     query: &mut String,
+    reveal: bool,
 ) {
     let rows = &tree.rows;
     ui.strong(format!("Components · {}", rows.len()));
@@ -229,7 +263,16 @@ fn components(
         ui.weak("No matching components");
     }
     let height = ui.spacing().interact_size.y;
-    egui::ScrollArea::both().show_rows(ui, height, indices.len(), |ui, range| {
+    let mut scroll = egui::ScrollArea::both();
+    if reveal && let Some(i) = *selected {
+        let row = indices.partition_point(|&index| index < i);
+        let y = row as f32 * (height + ui.spacing().item_spacing.y);
+        scroll = scroll.scroll_offset(egui::vec2(
+            rows[i].depth as f32 * 14.0,
+            (y - ui.available_height() * 0.5).max(0.0),
+        ));
+    }
+    scroll.show_rows(ui, height, indices.len(), |ui, range| {
         for &i in &indices[range] {
             let row = &rows[i];
             let mut text = RichText::new(&row.name);

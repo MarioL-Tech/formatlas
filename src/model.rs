@@ -73,12 +73,23 @@ impl Model {
         }
     }
 
-    pub fn apply_saved_visibility(&mut self, mask: &[bool]) {
+    pub fn selected_component(&self) -> Option<usize> {
+        self.components.selected
+    }
+
+    pub fn component_pick_pending(&self) -> bool {
+        self.components.pending.is_some()
+    }
+
+    pub fn apply_saved_visibility(&mut self, mask: &[bool], selection: Option<usize>) {
         if let CadMesh::Step(model) = self.mesh.as_ref() {
             let visibility = self
                 .components
                 .apply_saved_visibility(&model.components, mask);
             self.dimensions.set_visibility(visibility);
+            if let Some(index) = selection {
+                self.components.reveal(&model.components, index);
+            }
         }
     }
 
