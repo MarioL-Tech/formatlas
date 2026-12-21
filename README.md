@@ -22,6 +22,7 @@ The prototype changes tools with the active file:
 | SOLIDWORKS parts (`.sldprt`, experimental) | [Preview saved solids](docs/solidworks.md#saved-part-solids) and isolate individual bodies. Selected older parts show a [checked saved mesh](docs/solidworks.md#older-part-meshes) instead. No drawings, history, PMI or measurements. | Read-only |
 | SOLIDWORKS assemblies (`.sldasm`, experimental) | [Inspect saved 3D meshes](docs/solidworks.md#saved-assembly-mesh) in selected flat and nested assemblies. Choose **Structure** to search components and zoom the saved image. No external file access or measurements. | Read-only |
 | CATIA V5 parts (`.CATPart`, experimental) | [View one saved 3D mesh](docs/catia.md) in selected files. Other bodies may have no saved graphics. No assemblies, solid reconstruction or measurements. | Read-only |
+| Siemens NX parts (`.prt`, experimental) | [View a saved display mesh](docs/nx.md) in selected NX parts. No Creo, assemblies, solid reconstruction or measurements. | Read-only |
 | SolidCraft (`.sc`, `.solidcraft`, experimental) | [Preview one cached solid](docs/solidcraft.md) from selected 0.44.1 or 0.61.0 design containers. No recompute, drawings, assemblies, history or measurements. | Read-only |
 | STEP (`.step`, `.stp`), STL, OBJ | Orbit, pan, fit, zoom, and click the orientation cube for an animated turn to a standard view. Browse and isolate parts in supported STEP assemblies. OBJ shows geometry without materials. | Read-only |
 | DXF | Switch between model space and supported paper sheets. Pan and zoom either view. Measure supported lines, circles and arcs or export SVG in model space only. | Read-only |
@@ -271,6 +272,8 @@ on ARM Linux supply cadmpeg separately. The preview requires permission
 to create unprivileged user namespaces and never falls back to running
 the converter outside the sandbox.
 
+NX previews need the same cadmpeg, Python 3 and Bubblewrap, plus
+`tools/nx_display.py` next to the preview helper. No STEP helper is used.
 For `.iam`, also install Python `olefile` (tested with 0.47) for the
 helper's interpreter and keep `tools/inventor_assembly.py` next to
 `tools/formatlas-cad-preview`. The Nix package includes both.

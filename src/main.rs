@@ -80,6 +80,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "f3d" => Kind::Converted(step::Preview::Fusion),
         "ipt" => Kind::Converted(step::Preview::Inventor),
         "iam" => Kind::Converted(step::Preview::InventorAssembly),
+        "prt" => Kind::Converted(step::Preview::Nx),
         "ad_prt" => Kind::Converted(step::Preview::Alibre),
         "sldprt" => Kind::Converted(step::Preview::SolidWorks),
         "sldasm" => Kind::SolidWorksAssembly,

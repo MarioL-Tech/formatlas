@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import zipfile
+import zlib
 
 MIB = 1024 * 1024
 UNSUPPORTED = "Could not verify the part geometry. Export STEP from the original application instead."
@@ -689,7 +690,7 @@ def sandbox(source, flags):
     extension = source.suffix.lower().removeprefix(".")
     if extension == "solidcraft":
         extension = "sc"
-    if (extension not in ("f3d", "ipt", "iam", "sc", "sldprt", "ad_prt", "catpart")
+    if (extension not in ("f3d", "ipt", "iam", "sc", "sldprt", "ad_prt", "catpart", "prt")
             or (check_display and extension != "sldprt")):
         sys.exit(UNSUPPORTED)
     if not source.is_file() or source.stat().st_size > 64 * MIB:
@@ -709,8 +710,8 @@ def sandbox(source, flags):
         programs = []
     else:
         programs = [("cadmpeg", "/cadmpeg")]
-        if extension == "iam":
-            module = "inventor_assembly.py"
+        if extension in ("iam", "prt"):
+            module = "inventor_assembly.py" if extension == "iam" else "nx_display.py"
             args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
         elif not check_display:
             programs.append(("formatlas-step-mesh", "/mesh"))
@@ -740,7 +741,7 @@ def main(args):
             sys.exit(UNSUPPORTED)
         resolved = source.resolve(strict=True)
         if (source.suffix.lower() != resolved.suffix.lower()
-                and {source.suffix.lower(), resolved.suffix.lower()} & {".catpart", ".iam"}):
+                and {source.suffix.lower(), resolved.suffix.lower()} & {".catpart", ".iam", ".prt"}):
             sys.exit(UNSUPPORTED)
         sandbox(resolved, flags)
     else:
@@ -758,6 +759,15 @@ def main(args):
             if len(data) > 16 * MIB:
                 sys.exit(UNSUPPORTED)
             sys.stdout.buffer.write(catia_mesh.preview(data))
+        elif operand == "prt":
+            sys.path.insert(0, "/reader")
+            import nx_display
+            try:
+                output = nx_display.preview()
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, zlib.error,
+                    OverflowError, RuntimeError, struct.error, subprocess.CalledProcessError):
+                sys.exit(nx_display.ERROR)
+            sys.stdout.buffer.write(output)
         elif operand == "iam":
             sys.path.insert(0, "/reader")
             import inventor_assembly

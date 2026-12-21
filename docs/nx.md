@@ -1,0 +1,42 @@
+# Siemens NX saved part displays
+
+Formatlas can orbit, section and print a picture of **one saved display
+mesh** in selected NX `.prt` files. It does not reconstruct the solid,
+measure features, evaluate history, load references or read Creo parts.
+The mesh can be coarse or stale. It cannot establish the latest feature
+suppression, layer visibility or which Parasolid changes NX would apply
+on reopening. Export STEP from the original application for solid viewing
+and measurements.
+
+## What qualifies
+
+- A version 6 SPLMSSTR part, not just a matching extension. Select one
+  indexed `/Root/UG_PART/DisplayJT` document, not the separate FastLoad
+  graphics. Reject ambiguous directories and saved toggle streams.
+- Check the JT 9.4 table, segment coverage and compressed data against
+  the original bytes. Require the complete scene to contain one partition,
+  one level-of-detail node and one triangle shape. Validate the local
+  shape binding, flags and empty attribute lists. Never open `Proxy.jt`.
+- Use cadmpeg 0.7.11 in the offline preview sandbox to decode the shape.
+  Match each polygon corner to its original position in metres and its
+  separately indexed normal. Check bounds, counts, area, orientation,
+  connected edge pairing and positive signed volume. Require a single fan
+  around each vertex and the same Euler characteristic as the partition,
+  both before and after packing. Adjacent faces may subdivide a common edge
+  differently: compare the segments within 0.00005 mm of the line, without
+  moving vertices, filling holes or altering the displayed triangles.
+- Require a corroborating partition with one shell, one face per display
+  group by count, and a display position within 0.001 mm of every decoded
+  vertex. This does **not** resolve the Parasolid deltas. Unselected plain
+  body images are not substitutes for the display or the partition.
+
+Limits include 16 MiB input, 2 MiB display stream, 32 MiB decoded document,
+512 corroborating faces, 2,048 open edges before seam matching, 30,000
+triangles and a 45-second decoder timeout. The reader does not use a
+STEP fallback. Unsupported parts, assemblies and ambiguous scenes fail
+rather than showing a partial model.
+
+Format reference: the cadmpeg project's
+[Siemens NX specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/siemens_nx.md),
+§2 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+The checks above describe Formatlas's narrower display policy.

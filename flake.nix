@@ -79,6 +79,7 @@
             ${p.python3}/bin/python3 -I tests/inventor_assembly.py
             ${p.python3}/bin/python3 -I tests/catia_visibility.py
             ${p.python3}/bin/python3 -I tests/catia_mesh.py
+            ${p.python3}/bin/python3 -I tests/nx_display.py
             ${dxfPython p}/bin/python3 -I tests/dxf_sheets.py
           '';
           cargoTestFlags = [ "--all-targets" "--" "--include-ignored" ];
