@@ -157,6 +157,45 @@ def split_fixture(*, main=PATH[1], current=PATH[2], root_list=(PATH[1], 28),
             + frame(11, b''.join(visual)) + b'\xfe' + catalog(SPLIT_NAMES))
 
 
+class DatumVisibility(unittest.TestCase):
+    def test_main_solid_and_separate_axis_require_exact_membership(self):
+        names = NAMES + ('CurrentFeature', 'AxisSystem', 'NUM.DIMM        ', 'VPLine')
+
+        def refs(ids):
+            return (sel('_FtrList') + bytes((0x81+len(ids), 0x81))
+                    + b''.join(bytes((0x81+i, 0x81)) for i in ids))
+
+        def graph(fields):
+            return frame(9, b'\x12' + frame(10, fields + b'\xfe'))
+
+        style = (sel('NUM.DIMM        ', names=names) + b'\x8d\x84\x8f' + sel('VPLine', names=names)
+                 + b'\x83\x82\x87\xe6' + bytes(8))
+
+        def check(*, packet=style, target=0, body_list=(68,), current=25,
+                  members=(25, 39, 70), hidden=False):
+            table = frame(5, b'\x03\xea' + word(7))
+            for identity, name in [(11, 'MechanicalPart'), (25, 'GSMTool'), (39, 'HybridBody'),
+                                   (68, 'Solid'), (70, 'AxisSystem')]:
+                table += entity(identity, name, names=names)
+            root = (sel('MainTool') + bytes((0x81+39,)) + sel('CurrentFeature', names=names)
+                    + bytes((0x81+current,)) + refs(members))
+            other = frame(9, b'\x03')
+            links = other + graph(root) + other + graph(refs(body_list)) + other*2
+            groups = [b'\x81'] * 6
+            groups[target] = b'\x82' + packet
+            if hidden:
+                groups[4] = b'\x82' + property_packet(9)
+            data = table + b'\xde' + frame(8, links) + frame(11, b''.join(groups)) + b'\xfe' + catalog(names)
+            check_visibility(data, PATH, datums=(25, 70))
+
+        check()
+        for bad in (dict(packet=style[:-1]), dict(target=3), dict(current=68),
+                    dict(packet=style[:4] + sel('VPGlobal') + style[5:]),
+                    dict(body_list=(68, 70)), dict(members=(25, 39)), dict(hidden=True)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check(**bad)
+
+
 class SplitVisibility(unittest.TestCase):
     def test_selected_split_ignores_sibling_vpedge(self):
         self.assertIsNone(check_visibility(split_fixture(), PATH, sibling=28))

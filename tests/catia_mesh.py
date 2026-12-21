@@ -141,6 +141,50 @@ def fixture(compact=False):
 
 
 class SavedDisplay(unittest.TestCase):
+    def test_ring_torus_checks_minor_radius_axis_sense_and_samples(self):
+        points = [(5., 0., 0.), (4., 0., 1.), (0., 3., 0.)]
+
+        def torus(major=4, minor=1, sense=1, x=0):
+            return (pack("<I", 7) + b"\x1e\0\x33\x38" + pack(">7f", 0, 0, 0, x, 0, major, minor)
+                    + pack("<10fB", 2.5, 1.5, .5, 2.5, 1.5, .5, 0, 0, 0, 5, sense))
+
+        def check(data, axes=True):
+            return reader.check_face(data, 0, [(0, 1, 2)], None, points, False, axes)
+
+        self.assertEqual(check(torus()), 77)
+        for sense, sign in ((1, 1), (255, -1)):
+            surface = reader.Revolution(torus(sense=sense), 0)
+            self.assertEqual(surface.normal(points[0]), (sign, 0, 0))
+            self.assertEqual(surface.normal(points[1]), (0, 0, sign))
+            self.assertEqual(surface.normal(points[2]), (0, -sign, 0))
+            self.assertIsNone(surface.midpoint(*points[:2]))
+        for bad in (torus(major=1), torus(minor=0), torus(minor=1.1), torus(sense=2),
+                    torus(x=.5), torus(minor=float("nan"))):
+            with self.assertRaises(ValueError):
+                check(bad)
+        with self.assertRaises(ValueError):
+            check(torus(), False)
+
+    def test_second_allocation_is_a_complete_axis_system(self):
+        def record(kind, tag, body):
+            return pack("<BIH", kind, tag, 0) + body + b"\0\x14\x04" + b"\xff"*5
+
+        triad = (b"\0\x64\xff\x89\xfe\xff\xff\0\0\x04" + reader.FRAME + bytes(21)
+                 + pack("<I", 20) + b"\xff\xff\x02\0\x07")
+        origin = pack("<3f", 0, 0, 5)
+        triad += record(0x54, 21, b"\x05\x01" + origin)
+        xyz = [(1., 0., 0.), (0., 1., 0.), (0., 0., 1.)]
+        for i, vector in enumerate(xyz):
+            triad += record(0x55, 22+i, origin + pack("<3fHBBB", *vector, 10, 1, 1, b"xyz"[i]))
+        for i in range(3):
+            triad += record(0x56, 25+i, origin + pack("<7fB", *xyz[i], *xyz[(i+1) % 3], 10., 1))
+        reader.axis_system(triad, 20)
+        for at in (1, 3, 38, 46, 47, 120+1, 76+7, 76+35, 208+27, 375):
+            altered = bytearray(triad)
+            altered[at] ^= 1
+            with self.subTest(at=at), self.assertRaises(ValueError):
+                reader.axis_system(altered, 20)
+
     def test_fragmented_stream_and_internal_length_lookalike(self):
         name = "abc8" + "x"*27
         data = package([(name, (b"abc", b"d", b"ef"))])

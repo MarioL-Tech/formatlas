@@ -109,6 +109,38 @@ def declared(outer, kind):
     return one(s for name, s in outer if name == values[2])
 
 
+def axis_system(data, slot):
+    """The second allocation is a datum triad, not another solid."""
+    require(len(data) == 376 and data.startswith(b"\0\x64\xff\x89\xfe\xff\xff\0\0\x04" + FRAME)
+            and le(data, 38) == slot and data[42:47] == b"\xff\xff\x02\0\x07")
+    # Origin, labelled x/y/z directions and three coordinate planes.
+    pos, previous = 47, slot
+
+    def record(kind, size):
+        nonlocal pos, previous
+        entry = data[pos:pos+size]
+        require(entry[0] == kind and le(entry, 1) > previous and entry[5:7] == bytes(2)
+                and entry.endswith(b"\0\x14\x04" + b"\xff"*5))
+        previous = le(entry, 1)
+        pos += size
+        return entry[7:-8]
+
+    point = record(0x54, 29)
+    origin = point[2:]
+    require(point[:2] == b"\x05\x01" and all(math.isfinite(x) for x in struct.unpack("<3f", origin)))
+    for i, label in enumerate(b"xyz"):
+        direction = tuple(float(j == i) for j in range(3))
+        require(record(0x55, 44) == origin + struct.pack("<3f", *direction)
+                + b"\x0a\0\x01\x01" + bytes([label]))
+    for i in (2, 0, 1):
+        plane = record(0x56, 56)
+        u, v = struct.unpack_from("<3f", plane, 12), struct.unpack_from("<3f", plane, 24)
+        require(plane[:12] == origin and plane[36:] == struct.pack("<fB", 10., 1)
+                and u[i] == v[i] == 0 and abs(math.hypot(*u)-1) < 1e-6
+                and abs(math.hypot(*v)-1) < 1e-6 and abs(dot(u, v)) < 1e-6)
+    require(pos == len(data))
+
+
 def representation(data):
     outer = streams(data)
     require(data.count(MAGIC) == 2)
@@ -120,7 +152,7 @@ def representation(data):
     # Each allocation must agree with the visible body roster.
     seen = declared(outer, b"CATSeeBodyCont")
     count = le(seen, 0)
-    require(count in (1, 4) and len(seen) == 20 + 4*count and seen[-16:] == bytes(16))
+    require(count in (1, 2, 4) and len(seen) == 20 + 4*count and seen[-16:] == bytes(16))
     slots = struct.unpack_from(f"<{count}I", seen, 4)
     require(0 not in slots and len(set(slots)) == count)
     require(main.startswith(b"\xa3\xff") and le(main, 2) == len(main) - 2)
@@ -132,7 +164,7 @@ def representation(data):
                 and le(main, h + 38) == children)
         return h + 42, le(main, h + 28)
 
-    sibling = None
+    sibling = datums = None
     if count == 1:
         # A root with a fixed appearance extension, one body, an empty
         # sibling group and the current Split. Do not infer extra shapes.
@@ -146,6 +178,9 @@ def representation(data):
                 and appearance[-1] == 255 and le(main, 196) == 1)
         pos, body = group(200, b"\0\x62\0\x30\x04", 2)
         pos, sibling = group(pos, b"\0\x62\0\0\x04", 0, FRAME[:-1] + b"\0")
+    elif count == 2:
+        pos, root = group(6, b"\0\0\x05", 3)
+        pos, body = group(pos, b"\0\x62\0\x30\x04", 1)
     else:
         pos, root = group(6, b"\0\0\x05", 5)
         for slot in slots[:3]:
@@ -159,17 +194,28 @@ def representation(data):
     end = pos + 3 + le(main, pos + 3)
     h = pos + 10
     require(main.startswith(b"\0\x30\x04" + FRAME, pos + 7)
-            and le(main, h + 28) == slots[-1] and h + 32 < end)
+            and le(main, h + 28) == slots[0 if count == 2 else -1] and h + 32 < end)
     rep = main[h+32:end]
     if count == 1:
         require(main[end:] == unit and rep[5] < 255)
+    elif count == 2:
+        # An empty nested group and a single auxiliary axis allocation.
+        empty = FRAME[:-1] + b"\0"
+        pos, parent = group(end, b"\0\x62\0\0\x04", 1, empty)
+        require(main.startswith(b"\0\x62\0\0\x04" + empty, pos)
+                and main[pos+33:pos+47] == bytes(4) + b"\xff\xff\0\0\0\xff" + bytes(4))
+        pos, axes = group(pos+47, b"\0\x62\0\0\x04", 1)
+        require(rep[5] == 255 and main[-4:] == struct.pack("<f", 1.)
+                and 0 not in (parent, axes) and len({root, body, feature, parent, axes}) == 5)
+        axis_system(main[pos:-4], slots[1])
+        datums = parent, axes
     else:
         # The final node is an empty hidden group, never another shape.
         require(rep[5] == 255 and end + 51 == len(main)
                 and main.startswith(b"\0\x62\0\0\x14\x04\xff\xff\xff\xff\xff", end)
                 and main[end+37:] == b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
-    check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature], sibling=sibling)
-    return rep, surf
+    check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature], sibling=sibling, datums=datums)
+    return rep, surf, count == 2
 
 
 def positions(rep):
@@ -275,13 +321,15 @@ def trim_faces(rep, start, width):
     return one(candidates), rows[-1] + 8
 
 
-def check_face(surf, pos, cells, frame, points, compact):
+def check_face(surf, pos, cells, frame, points, compact, axes=False):
     """Match the saved display against the parallel analytic face roster."""
     length, zero, marker, kind = struct.unpack_from("4B", surf, pos+4)
     if compact and length == zero == 0:
         kind = None  # freeform: bounds only, never infer an analytic surface
     else:
-        require(zero == 0 and marker == 0x33 and length == {0x32: 2, 0x33: 26, 0x34: 26}.get(kind))
+        require(zero == 0 and marker == 0x33 and length == {0x32: 2, 0x33: 26, 0x34: 26, 0x38: 30}.get(kind))
+        if kind == 0x38:
+            require(axes and not compact and frame is None)
     bounds = pos + 6 + length
     box = struct.unpack_from("<10f", surf, bounds)
     require(surf[bounds+40] in (1, 255) and all(math.isfinite(x) for x in box)
@@ -300,11 +348,18 @@ def check_face(surf, pos, cells, frame, points, compact):
         origin_x, origin_y, origin_z, x, y, value = struct.unpack_from(">6f", surf, pos+8)
         require(x*x + y*y <= 1.0001 and math.isfinite(value) and value != 0)
         axis = (x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value))
+        if kind == 0x38:
+            # Only ring tori have an unambiguous radial direction everywhere.
+            minor, = struct.unpack_from(">f", surf, pos+32)
+            require(0 < minor < abs(value) and abs(value)-minor > tolerance)
+            axis = unit(axis)
         for p in samples:
             r = subtract(p, (origin_x, origin_y, origin_z))
             radius = math.hypot(*cross_product(r, axis))
             if kind == 0x33:
                 error = radius - abs(value)
+            elif kind == 0x38:
+                error = math.hypot(radius-abs(value), dot(r, axis)) - minor
             else:
                 require(abs(value) < math.pi/2)
                 error = radius*math.cos(value) - dot(r, axis)*math.sin(abs(value))
@@ -393,15 +448,16 @@ def unit(v):
 
 
 class Revolution:
-    """A verified cylinder or cone in the saved coordinate frame."""
+    """A verified cylinder, cone or ring torus in the saved coordinate frame."""
 
     def __init__(self, surf, pos):
         self.origin = struct.unpack_from(">3f", surf, pos+8)
         x, y, value = struct.unpack_from(">3f", surf, pos+20)
         self.axis = unit((x, y, math.copysign(math.sqrt(max(0, 1-x*x-y*y)), value)))
-        self.radius = abs(value) if surf[pos+7] == 0x33 else None
+        self.torus = surf[pos+7] == 0x38
+        self.radius = abs(value) if surf[pos+7] != 0x34 else None
         self.angle = 0 if self.radius else abs(value)
-        self.sign = 1 if surf[pos+72] == 1 else -1
+        self.sign = 1 if surf[pos+(76 if self.torus else 72)] == 1 else -1
 
     def radial(self, p):
         return unit(cross_product(self.axis, cross_product(subtract(p, self.origin), self.axis)))
@@ -410,10 +466,15 @@ class Revolution:
         radial = self.radial(p)
         if not radial:  # cone apex: no unique normal
             return None
+        if self.torus:
+            center = tuple(o + self.radius*r for o, r in zip(self.origin, radial))
+            return unit(tuple(self.sign*x for x in subtract(p, center)))
         return tuple(self.sign * (r*math.cos(self.angle) - z*math.sin(self.angle))
                      for r, z in zip(radial, self.axis))
 
     def midpoint(self, a, b):
+        if self.torus:
+            return None
         u, v = self.radial(a), self.radial(b)
         if not u or not v or not 0.5 <= dot(u, v) < math.cos(math.radians(2)):
             return None
@@ -521,7 +582,7 @@ def refine(triangles, surfaces, circles):
     return [(a, b, c, face) for (a, b), (c, face) in pairs.items() if a < b and a < c]
 
 
-def mesh(rep, surf):
+def mesh(rep, surf, axes=False):
     points, start = positions(rep)
     compact = rep[5] != 255
     width = 1 if compact else 2
@@ -539,7 +600,7 @@ def mesh(rep, surf):
     for face, (cells, frame) in enumerate(faces):
         require(le(surf, support) > previous)
         previous = le(surf, support)
-        next_face = check_face(surf, support, cells, frame, points, compact)
+        next_face = check_face(surf, support, cells, frame, points, compact, axes)
         surfaces.append(None if compact or surf[support+7] == 0x32 else Revolution(surf, support))
         support = next_face
         local = set()
@@ -581,6 +642,10 @@ def mesh(rep, surf):
         # No carrier for freeform faces. Keep the saved triangle order,
         # positions and boundaries, including adjoining analytic faces.
         handles = iter(ids for cells, _ in faces for ids in cells)
+    elif axes:
+        # Preserve the complete saved trims. Cylinder/cone subdivision
+        # is not appropriate for boundaries shared with tori.
+        require(any(s and s.torus for s in surfaces))
     else:
         triangles = refine(triangles, surfaces, circles)
     scale = math.hypot(*(max(axis) - min(axis) for axis in zip(*points))) / 2

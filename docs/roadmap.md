@@ -313,6 +313,17 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### CATIA saved graphics
 
+- **CAD-12 — CATIA ring and coordinate system:** NIST FTC-11 CT5290
+  has two visible allocations but only one part mesh. Verified the
+  separate axis system, MainTool and Solid membership, and all 229
+  visualization rows, including five numerical line styles outside
+  the displayed path. The ten faces matched 3,923 position handles,
+  7,580 triangles, 1,436 directed boundary segments, 24 edges and 16
+  vertices. The saved mesh encloses 5,122.176 mm³ versus 5,129.386 mm³
+  from this revision's analytic profile. Keep the saved triangles;
+  no measurements. The other 13 NIST cases declare unequal position
+  counts, including the other FTC-11 revision (526 versus 502).
+
 - **CAD-12 — compact Split display:** one case with fragmented streams
   and one-byte handles now shows the selected saved representation.
   Verified all 328 triangles across 21 faces, 53 edges and 34 native
@@ -332,9 +343,9 @@ passed 103 Rust, 20 Python and 23 native tests.
   five faces. Checked the visible scene path against the part graph,
   allocation roster and appearance overrides. Independent validation
   matched all 89 edges and 59 native vertices and all 40 analytic face
-  bounds in the stored frame. No conversion or measurements. The 14 NIST
-  CATParts still fail this narrow display policy; other container layouts,
-  multiple bodies and general freeform surfaces remain unverified.
+  bounds in the stored frame. No conversion or measurements. Other
+  container layouts, multiple bodies and general freeform surfaces
+  remain unverified.
 
 ### Older SOLIDWORKS parts
 
