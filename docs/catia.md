@@ -48,7 +48,7 @@ or for original-geometry measurements, export a self-contained STEP file.
   input back to the previous solid result. The saved fillet is followed
   by four construction points, not another solid. The final three points
   supply the axis origins. Verify each triad separately; never apply its
-  placement to the part. Keep the saved plane and cylinder triangles.
+  placement to the part.
   Only here, allow an extended first edge count (255–1,024) and up to
   one binary32 spacing of the center coordinate, capped at 0.000031 mm,
   when checking rounded face bounds, planes, cylinders and circular edges.
@@ -57,10 +57,17 @@ or for original-geometry measurements, export a self-contained STEP file.
   final chamfer and in-work point. Do not select the drawing's separate
   geometry. Apply the same bounded rounding allowance to circular edges
   only. For the standard axis encoding, restore an in-plane direction
-  when the squared residual is at most four binary32 epsilons. Keep the
-  saved triangles. A bore tip has no unique normal: check both half-cone
+  when the squared residual is at most four binary32 epsilons.
+  A bore tip has no unique normal: check both half-cone
   fans against their shared apex, circular rim and cylindrical wall, then
   use the triangle normal at the tip and surface normals elsewhere.
+- On the last two layouts, check the original mesh before refining it.
+  For up to 16,384 input triangles, subdivide cylindrical walls and
+  verified circular rims shared with planes or drill tips. Keep every
+  saved point. If a narrow flat triangle would flip, try swapping one
+  diagonal inside a convex region of the same flat face. Otherwise leave
+  that span alone on both sides. If the triangle budget, final winding
+  or packed topology checks fail, use the complete original mesh.
 - Limits: 16 MiB file, 512 KiB per directory, 1,024 stream descriptors
   with up to eight extents each,
   2 MiB main display stream, 16,384 part entities, 254 faces, 65,535
@@ -107,10 +114,17 @@ display, not which annotation capture CATIA would activate.
 
 For CTC-01 CT5290, all 117 face bounds and sampled vertex positions
 agree with the original planes, cylinders and cones within one millionth
-of each face-box diagonal. The saved mesh retains all 6,932 triangles,
+of each face-box diagonal. Checked all 6,932 saved triangles,
 including the two drill tips. Independently checked 318 physical edges,
 206 tagged vertices and one connected shell. The verification concerns
 the saved display only, not current solid geometry.
+
+An independent reader traced all 90 circular edges on CTC-01 and
+116 on CTC-03 through the refined displays. It checked the original
+points, both incident faces, unchanged noncircular edges and closed
+shells after packing. The largest chord sag on these rims fell from
+about 0.010 mm to 0.0025 mm or less on each part. This describes the
+display of those two examples, not an engineering accuracy guarantee.
 
 Format reference: the cadmpeg project's
 [CATIA specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/catia.md),

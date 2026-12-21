@@ -427,7 +427,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   has 19 linked material results. The last fillet owns the saved solid;
   the current feature is instead the last of four construction points.
   Verified all 1,647 visualization groups, three separate datum systems
-  and their origins. Preserved all 5,932 triangles and independently
+  and their origins. Checked all 5,932 saved triangles and independently
   matched 120 faces, 6,104 directed trim segments, 354 edges and 236
   vertices. The largest position discrepancy after packing was under
   0.000012 mm. No general history replay or solid measurements.
@@ -436,14 +436,25 @@ passed 103 Rust, 20 Python and 23 native tests.
   apparently tilted cylinders. Reconstructing the stored axis with
   the documented binary32 rule resolved the 0.0118 mm discrepancy.
   Four singular tip handles repeat the last rim normal of their own
-  half-cone fan. Checked both halves of each bore without changing
-  any triangles. Reconciled the part's two visible CGM allocations,
+  half-cone fan. Checked both halves of each original bore before
+  subdivision. Reconciled the part's two visible CGM allocations,
   12 linked solid results and 1,265 visualization groups. Independently
   verified 6,932 triangles, 117 faces and all 7,120 directed trim uses.
   Four of 14 public parts now open; both supplied displays are unchanged.
   Six other files have extended face counts (264–635): their triangle
   packets can be walked, but carrier and normal checks still fail.
   Keep those layouts disabled.
+
+- **CAD-12 — CATIA bore roundness:** simply bisecting every circular
+  span would invert flat triangles at two spans on CTC-01 CT5290 and
+  ten on CTC-03 CT5290. Use a local convex diagonal swap where safe,
+  otherwise keep the shared chord. Independent checks of the packed
+  displays (31,332 and 39,858 triangles) traced all 206 circular edges,
+  14,576 added rim points and every noncircular trim. Both shells
+  retained their original positions and face membership with no planar
+  trim crossings. Maximum rim chord sag fell from about 0.010 mm to
+  under 0.0025 mm on each. Coverage stays at four of fourteen public
+  parts; both supplied displays are byte-identical.
 
 - **CAD-12 — CATIA FTC-09 remains blocked:** only two of the eight
   visible allocation ends match the saved scene. Walking both declared

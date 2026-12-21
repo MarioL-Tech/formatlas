@@ -633,21 +633,29 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, layout):
     return circles
 
 
+# Avoid generator allocation in the triangle loops. Only the torus
+# profile uses 2D unit vectors and dot products.
 def subtract(a, b):
-    return tuple(x-y for x, y in zip(a, b))
+    return a[0]-b[0], a[1]-b[1], a[2]-b[2]
 
 
 def dot(a, b):
-    return sum(x*y for x, y in zip(a, b))
+    if len(a) == 2:
+        return sum((a[0]*b[0], a[1]*b[1]))
+    return sum((a[0]*b[0], a[1]*b[1], a[2]*b[2]))
 
 
 def cross_product(u, v):
-    return tuple(u[i-2]*v[i-1] - u[i-1]*v[i-2] for i in range(3))
+    return u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]
 
 
 def unit(v):
     size = math.hypot(*v)
-    return tuple(x/size for x in v) if size else None
+    if not size:
+        return None
+    if len(v) == 2:
+        return v[0]/size, v[1]/size
+    return v[0]/size, v[1]/size, v[2]/size
 
 
 class Revolution:
@@ -662,11 +670,21 @@ class Revolution:
         self.radius = abs(value) if surf[pos+7] != 0x34 else None
         self.angle = 0 if self.radius else abs(value)
         self.sign = 1 if surf[pos+(76 if self.torus else 72)] == 1 else -1
+        self.normals = {} if layout in (PLACED, DRILLED) else None
 
     def radial(self, p):
         return unit(cross_product(self.axis, cross_product(subtract(p, self.origin), self.axis)))
 
     def normal(self, p):
+        # A corner is checked for several candidate splits, then again
+        # for packed output. Never share normals across a sharp trim.
+        if self.normals is None:
+            return self.surface_normal(p)
+        if p not in self.normals:
+            self.normals[p] = self.surface_normal(p)
+        return self.normals[p]
+
+    def surface_normal(self, p):
         radial = self.radial(p)
         if not radial:  # cone apex: no unique normal
             return None
@@ -733,7 +751,37 @@ def safe_split(a, b, c, p, surface):
     return True
 
 
-def refine(triangles, surfaces, circles, *, caps=None):
+def cap_diagonal(pairs, a, b, c, p, face):
+    """Find a same-face diagonal swap that lets a narrow cap follow its rim."""
+    reference = unit(area_vector(a, b, c))
+    for x, y, z in ((b, c, a), (c, a, b)):
+        d, other = pairs[y, x]
+        if other != face or (d, z) in pairs:
+            continue
+        # Replace xy by zd only inside a convex planar quadrilateral.
+        u, v = unit(area_vector(d, z, x)), unit(area_vector(z, d, y))
+        if (u and v and dot(reference, u) > .99999 and dot(reference, v) > .99999
+                and safe_split(a, b, d, p, None)):
+            return x, y, z, d
+    return None
+
+
+def check_bore_rim(a, b, p, left, right, circle, tolerance, surfaces, planes):
+    center, radius = circle
+    # One cylinder meets either a plane or a verified drill-tip cone.
+    wall = one(s for s in (surfaces[left], surfaces[right]) if s and not s.angle)
+    require(not wall.torus and wall.radius == radius)
+    for face in (left, right):
+        side = surfaces[face]
+        if side:
+            require(math.hypot(*cross_product(subtract(center, side.origin), side.axis)) <= tolerance
+                    and all(abs(dot(subtract(q, center), side.axis)) <= tolerance for q in (a, b)))
+        else:
+            require(math.hypot(*cross_product(planes[face], wall.axis)) < 1e-6
+                    and abs(dot(subtract(p, a), planes[face])) <= tolerance)
+
+
+def refine(triangles, surfaces, circles, *, caps=None, planes=None):
     """Split both sides together. Never change a straight or unknown trim."""
     if not any(surfaces):
         return triangles
@@ -747,7 +795,8 @@ def refine(triangles, surfaces, circles, *, caps=None):
     for a, b, c, face in triangles:
         if caps is None or face in caps:
             add(a, b, c, face)
-    for level in range(7):
+
+    def shorten_caps():
         # Shorten interior diagonals on planar caps so thin annular
         # shoulders can follow both rims without folding across a trim.
         flipped = False
@@ -769,13 +818,20 @@ def refine(triangles, surfaces, circles, *, caps=None):
             add(c, d, b, left)
             add(d, c, a, left)
             flipped = True
+        return flipped
+
+    # On the datum layouts only touch a planar diagonal if it actually
+    # blocks a rim split. Do not retriangulate unrelated planar faces.
+    points = {p for a, b, c, _ in triangles for p in (a, b, c)} if planes is not None else None
+    for level in range(7):
+        flipped = planes is None and shorten_caps()
         if caps is not None:
             if not flipped:
                 break
             continue
         before = len(pairs)
         for a, b in list(pairs):
-            if a > b or len(pairs) + 6 > 300_000:
+            if a > b or (a, b) not in pairs or (planes is None and len(pairs) + 6 > 300_000):
                 continue
             c, left = pairs[a, b]
             d, right = pairs[b, a]
@@ -791,6 +847,9 @@ def refine(triangles, surfaces, circles, *, caps=None):
             if circle:
                 center, radius = circle
                 tolerance = max(1e-6, radius*1e-6)
+                if planes is not None:
+                    tolerance = max(tolerance, coordinate_roundoff(center, PLACED))
+                    check_bore_rim(a, b, p, left, right, circle, tolerance, surfaces, planes)
                 if abs(math.dist(p, center) - radius) > tolerance:
                     continue
                 if abs(dot(subtract(p, center), surface.axis)) > tolerance:
@@ -799,10 +858,32 @@ def refine(triangles, surfaces, circles, *, caps=None):
                     other = surfaces[right].midpoint(a, b)
                     if not other or math.dist(other, p) > tolerance:
                         continue
-            if (not safe_split(a, b, c, p, surfaces[left])
-                    or not safe_split(b, a, d, p, surfaces[right])
-                    or any((p, q) in pairs for q in (a, b, c, d))):
+            swap = None
+            if not safe_split(a, b, c, p, surfaces[left]):
+                if planes is None or surfaces[left]:
+                    continue
+                swap = cap_diagonal(pairs, a, b, c, p, left)
+                if not swap:
+                    continue
+                c = swap[3]
+            if not safe_split(b, a, d, p, surfaces[right]):
+                if planes is None or surfaces[right]:
+                    continue
+                swap = cap_diagonal(pairs, b, a, d, p, right)
+                if not swap:
+                    continue
+                d = swap[3]
+            if any((p, q) in pairs for q in (a, b, c, d)):
                 continue
+            if points is not None:
+                require(len(pairs) + 6 <= 300_000 and p not in points)
+                points.add(p)
+            if swap:
+                x, y, z, tip = swap
+                face = pairs[x, y][1]
+                del pairs[x, y], pairs[y, x]
+                add(tip, z, x, face)
+                add(z, tip, y, face)
             del pairs[a, b], pairs[b, a]
             add(a, p, c, left)
             add(p, b, c, left)
@@ -911,6 +992,28 @@ def ring_display(triangles, surfaces, circles):
                 result.append((x, y, z, i))
         triangles, circles = result, next_circles
     return triangles
+
+
+def bore_display(triangles, surfaces, planes, circles, center, scale):
+    """Refine verified bores without letting subdivision mask a bad input."""
+    def check(cells):
+        check_packing(cells, center, scale)
+        for a, b, c, i in cells:
+            flat = unit(area_vector(a, b, c))
+            if surfaces[i]:
+                require(all(dot(surfaces[i].normal(q) or flat, flat) > .99 for q in (a, b, c)))
+            else:
+                require(dot(planes[i], flat) > .99999)
+
+    check(triangles)
+    if not circles or len(triangles) > 16_384 or any(s and s.torus for s in surfaces):
+        return triangles
+    try:
+        refined = refine(triangles, surfaces, circles.copy(), planes=planes)
+        check(refined)
+        return refined
+    except (ValueError, KeyError):
+        return triangles
 
 
 def check_drills(surfaces, faces, points, normals, edges, triangles, circles):
@@ -1028,8 +1131,8 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
         # positions and boundaries, including adjoining analytic faces.
         handles = iter(ids for cells, _ in faces for ids in cells)
     elif layout in (PLACED, DRILLED):
-        # Preserve the complete saved trim triangulation.
-        check_packing(triangles, center, scale)
+        triangles = bore_display(triangles, surfaces, [frame for _, frame in faces],
+                                 circles, center, scale)
     elif layout == RING:
         require(any(s and s.torus for s in surfaces))
         if mixed:
@@ -1050,10 +1153,8 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
         ids = next(handles) if compact else (None, None, None)
         for p, i in zip((a, b, c), ids):
             normal = (surface.normal(p) if surface else None) or flat
-            if layout in (PLACED, DRILLED):
-                if not surface:
-                    normal = faces[face][1]
-                require(dot(normal, flat) > (0.99 if surface else 0.99999))
+            if layout in (PLACED, DRILLED) and not surface:
+                normal = faces[face][1]
             if compact and (face, i) in shading:
                 smooth = unit(shading[face, i])
                 if smooth and dot(smooth, flat) > 0.5:

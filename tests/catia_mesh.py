@@ -445,12 +445,12 @@ class SavedDisplay(unittest.TestCase):
                 with self.subTest(p=p), self.assertRaises((ValueError, IndexError, KeyError, struct.error)):
                     reader.mesh(broken if array is rep else rep, broken if array is surf else surf)
 
-    def test_round_rims_share_positions_but_not_cap_normals(self):
-        # A dodecagonal display of a circular cylinder, with two flat caps.
+    @staticmethod
+    def cylinder(count, layout):
         core = bytes(7) + b"\x33" + pack(">6f", 0, 0, 0, 0, 0, 1) + bytes(40) + b"\1"
-        surface = reader.Revolution(core, 0)
+        surface = reader.Revolution(core, 0, layout)
         low, high = (0, 0, 0), (0, 0, 2)
-        ring = [(math.cos(i*math.pi/6), math.sin(i*math.pi/6)) for i in range(12)]
+        ring = [(math.cos(i*math.tau/count), math.sin(i*math.tau/count)) for i in range(count)]
         triangles = []
         circles = {}
         for u, v in zip(ring, ring[1:] + ring[:1]):
@@ -459,7 +459,10 @@ class SavedDisplay(unittest.TestCase):
             triangles.extend([(a, b, d, 0), (a, d, c, 0), (b, a, low, 1), (c, d, high, 2)])
             circles[tuple(sorted((a, b)))] = low, 1
             circles[tuple(sorted((c, d)))] = high, 1
+        return surface, triangles, circles
 
+    def test_round_rims_share_positions_but_not_cap_normals(self):
+        surface, triangles, circles = self.cylinder(12, reader.NO_DATUM)
         refined = reader.refine(triangles, [surface, None, None], circles)
         edges = {}
         for a, b, c, face in refined:
@@ -477,6 +480,52 @@ class SavedDisplay(unittest.TestCase):
         self.assertTrue(all((y, x) in edges for x, y in edges))
         self.assertEqual(len(rims), 2 * 192)
         self.assertLess(max(rims), math.radians(2))
+
+    def test_bore_display_preserves_points_and_falls_back_on_uncertain_trims(self):
+        planes = [None, (0, 0, -1), (0, 0, 1)]
+        for layout in (reader.PLACED, reader.DRILLED):
+            surface, cells, circles = self.cylinder(36, layout)
+
+            def display(source, trims):
+                return reader.bore_display(source, [surface, None, None], planes, trims, (0, 0, 1), 2)
+
+            result = display(cells, circles)
+            self.assertGreater(len(result), len(cells))
+            self.assertEqual(len(circles), 72)
+            self.assertLess({p for t in cells for p in t[:3]}, {p for t in result for p in t[:3]})
+            edges = {(x, y): f for a, b, c, f in result for x, y in ((a, b), (b, c), (c, a))}
+            self.assertEqual(sum(not f and bool(edges[y, x]) for (x, y), f in edges.items()), 2*36*8)
+            bad = circles.copy()
+            bad[next(iter(bad))] = (0.01, 0, 0), 1
+            self.assertIs(display(cells, bad), cells)
+            with self.assertRaises(ValueError):
+                display(cells[:-1], bad)  # An invalid original is never a fallback.
+
+    def test_bore_display_keeps_cone_apex_and_shared_rim(self):
+        wall, cells, circles = self.cylinder(36, reader.DRILLED)
+        apex = (0, 0, 3)
+        core = bytes(7) + b"\x34" + pack(">6f", *apex, 0, 0, -math.pi/4) + bytes(40) + b"\1"
+        tip = reader.Revolution(core, 0, reader.DRILLED)
+        cells = [(a, b, apex if f == 2 else c, f) for a, b, c, f in cells]
+        result = reader.bore_display(cells, [wall, None, tip], [None, (0, 0, -1), None],
+                                     circles, (0, 0, 1), 2)
+        wall_edges = {(x, y) for a, b, c, f in result if f == 0 for x, y in ((a, b), (b, c), (c, a))}
+        fans = [(a, b, c) for a, b, c, f in result if f == 2]
+        self.assertEqual(len(fans), 36*8)
+        for fan in fans:
+            self.assertIn(apex, fan)
+            i = fan.index(apex)
+            self.assertIn((fan[i-1], fan[i-2]), wall_edges)
+
+    def test_cap_swap_only_within_one_convex_planar_region(self):
+        a, b, c = (0, 0, 0), (1, 0, 0), (3, .3, 0)
+        p, d = (.5, .1, 0), (.5, 1, 0)
+        self.assertFalse(reader.safe_split(a, b, c, p, None))
+        pairs = {(c, b): (d, 2), (a, c): (d, 1)}
+        self.assertEqual(reader.cap_diagonal(pairs, a, b, c, p, 1), (c, a, b, d))
+        for neighbor, face in ((d, 2), ((.5, 1, .1), 1), ((-1, -.01, 0), 1)):
+            pairs[a, c] = neighbor, face
+            self.assertIsNone(reader.cap_diagonal(pairs, a, b, c, p, 1))
 
     def test_cone_apex_and_unsafe_splits(self):
         core = bytes(7) + b"\x34" + pack(">6f", 0, 0, 0, 0, 0, math.pi/4) + bytes(40) + b"\xff"
