@@ -1,4 +1,4 @@
-//! Read two named members of a version-4 SOLIDWORKS block container.
+//! Read selected named members of a version-4 SOLIDWORKS block container.
 //! Layout: cadmpeg project, docs/formats/sldprt.md §§1.1–1.4 (CC BY 4.0).
 //! Cache cells resemble ZIP headers, so never scan for payloads by name.
 
@@ -9,6 +9,7 @@ const MIB: usize = 1024 * 1024;
 pub(super) struct Members {
     pub xml: Vec<u8>,
     pub png: Option<Vec<u8>>,
+    pub display: Option<Vec<u8>>,
 }
 
 // Only called on slices already checked for the complete fixed header.
@@ -72,6 +73,8 @@ pub(super) fn read(bytes: &[u8]) -> Option<Members> {
     let mut ranges = Vec::with_capacity(count);
     let mut xml = None;
     let mut png = None;
+    let mut display = None;
+    let mut seen_display = false;
     for _ in 0..count {
         let h = directory.get(..46)?;
         let len = word(h, 28);
@@ -113,13 +116,25 @@ pub(super) fn read(bytes: &[u8]) -> Option<Members> {
                 return None;
             }
             png = Some(inflate(payload, h, 8 * MIB)?);
+        } else if matches(b"Contents/DisplayLists") {
+            // A damaged or ambiguous optional mesh never replaces the inventory.
+            display = if seen_display {
+                None
+            } else {
+                inflate(payload, h, 32 * MIB)
+            };
+            seen_display = true;
         }
     }
     ranges.sort_unstable();
     if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
         return None;
     }
-    Some(Members { xml: xml?, png })
+    Some(Members {
+        xml: xml?,
+        png,
+        display,
+    })
 }
 
 #[cfg(test)]
@@ -168,6 +183,21 @@ mod tests {
         bytes.extend(start.to_le_bytes());
         bytes.extend([0; 2]);
         bytes
+    }
+
+    #[test]
+    fn optional_display_stream_must_be_unique_and_intact() {
+        let entry = ("Contents/DisplayLists", &b"graphics"[..]);
+        let mut bytes = package(&[entry, (TREE, b"structure")]);
+        assert_eq!(read(&bytes).unwrap().display.unwrap(), b"graphics");
+        bytes[38 + entry.0.len()] ^= 1;
+        assert!(read(&bytes).unwrap().display.is_none());
+        assert!(
+            read(&package(&[entry, (TREE, b"a"), entry]))
+                .unwrap()
+                .display
+                .is_none()
+        );
     }
 
     #[test]
