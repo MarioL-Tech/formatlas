@@ -606,6 +606,14 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### Saved assembly inspection
 
+- **CAD-12 — [SOLIDWORKS parts list](solidworks.md#saved-assembly-structure)
+  (#110).** Structure → Parts counts each saved part model across the
+  expanded tree. An independent XML walk and bottom-up count agreed on
+  24 assemblies: 375 tree rows, 350 part references in 122 groups and
+  seven suppressed copies. Verified the 4,096-row limit, two identical
+  pin names under different axles, copy selection in 3D, a hidden NIST
+  fastener and a suppressed reference in a Structure-only file. These
+  are saved counts, not a resolved BOM or a new 3D format.
 - **CAD-12 — [SOLIDWORKS assembly structure](solidworks.md#saved-assembly-structure):**
   read the indexed component XML and optional PNG. Independently
   checked 36 occurrences in the NIST MTC assembly and a subassembly
