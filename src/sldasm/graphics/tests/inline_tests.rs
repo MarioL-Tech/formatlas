@@ -238,6 +238,7 @@ fn stamps() -> Stamps {
         created: 8,
         modified: 41,
         root: 15,
+        visuals: None,
     }
 }
 

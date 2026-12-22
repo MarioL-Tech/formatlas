@@ -334,10 +334,12 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
         inline: if !stale
             && !has_colors
             && configurations.len() == 1
-            && (matches!(root.attribute("swVersion"), Some("10000" | "11000"))
-                || (root.attribute("swVersion") == Some("9000")
-                    && rows.len() == 2
-                    && files.len() == 3))
+            && (matches!(
+                root.attribute("swVersion"),
+                Some("10000" | "11000" | "14000")
+            ) || (root.attribute("swVersion") == Some("9000")
+                && rows.len() == 2
+                && files.len() == 3))
             && files.len() == models.len()
             && sections
                 .get("swExtFeatureList")

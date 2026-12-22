@@ -30,7 +30,7 @@ pub(super) struct Layout {
     states: DisplayStates,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Part {
     id: u32,
     model: u64,
@@ -112,6 +112,43 @@ fn states(config: Node<'_, '_>, parts: &[Part]) -> Option<DisplayStates> {
     (!result.is_empty()).then_some(result)
 }
 
+fn occurrence(
+    reference: Node<'_, '_>,
+    row: &Row,
+    objects: &HashMap<u64, Node<'_, '_>>,
+) -> Option<Part> {
+    let model = reference.attribute("swModelRef")?.parse().ok()?;
+    let target = objects.get(&model)?;
+    if row.suppressed
+        || row.hidden
+        || row.flexible
+        || row.virtual_part
+        || row.name.contains('@')
+        || target.attribute("swName")? != reference.attribute("swName")?
+        || reference.attribute("swConfigurationName")? != row.configuration
+        || reference.attribute("swConfigurationId")? != target.attribute("swConfigurationId")?
+    {
+        return None;
+    }
+    let matrix = DMat4::from_cols_array(&numbers(reference.attribute("swTransform")?)?);
+    let rotation = DMat3::from_mat4(matrix);
+    if matrix.row(3) != glam::DVec4::W
+        || !(rotation.transpose() * rotation).abs_diff_eq(DMat3::IDENTITY, 1e-9)
+        || (rotation.determinant() - 1.).abs() > 1e-9
+    {
+        return None;
+    }
+    Some(Part {
+        id: reference.attribute("swID")?.parse().ok()?,
+        model,
+        configuration_id: target.attribute("swConfigurationId")?.parse().ok()?,
+        stamp: target.attribute("swLastModifiedStamp")?.parse().ok()?,
+        rotation,
+        translation: matrix.w_axis.truncate(),
+        bounds: bounds(*target)?,
+    })
+}
+
 pub(super) fn layout(
     root: Node<'_, '_>,
     config: Node<'_, '_>,
@@ -130,40 +167,11 @@ pub(super) fn layout(
     let mut names = HashSet::new();
     let mut parts = Vec::new();
     for (reference, row) in root.children().filter(Node::is_element).zip(rows) {
-        let id = reference.attribute("swID")?.parse().ok()?;
-        let model = reference.attribute("swModelRef")?.parse().ok()?;
-        let target = objects.get(&model)?;
-        if row.assembly
-            || row.suppressed
-            || row.hidden
-            || row.flexible
-            || row.virtual_part
-            || !ids.insert(id)
-            || !names.insert(&row.name)
-            || row.name.contains('@')
-            || target.attribute("swName")? != reference.attribute("swName")?
-            || reference.attribute("swConfigurationName")? != row.configuration
-            || reference.attribute("swConfigurationId")? != target.attribute("swConfigurationId")?
-        {
+        let part = occurrence(reference, row, objects)?;
+        if row.assembly || !ids.insert(part.id) || !names.insert(&row.name) {
             return None;
         }
-        let matrix = DMat4::from_cols_array(&numbers(reference.attribute("swTransform")?)?);
-        let rotation = DMat3::from_mat4(matrix);
-        if matrix.row(3) != glam::DVec4::W
-            || !(rotation.transpose() * rotation).abs_diff_eq(DMat3::IDENTITY, 1e-9)
-            || (rotation.determinant() - 1.).abs() > 1e-9
-        {
-            return None;
-        }
-        parts.push(Part {
-            id,
-            model,
-            configuration_id: target.attribute("swConfigurationId")?.parse().ok()?,
-            stamp: target.attribute("swLastModifiedStamp")?.parse().ok()?,
-            rotation,
-            translation: matrix.w_axis.truncate(),
-            bounds: bounds(*target)?,
-        });
+        parts.push(part);
     }
     if parts.len() != rows.len() {
         return None;
@@ -585,7 +593,30 @@ fn place<'a>(
     }];
     let mut min = DVec3::splat(f64::INFINITY);
     let mut max = -min;
-    for (part, row) in layout.parts.iter().zip(&tree.rows) {
+    // The placement list is in leaf order. Groups occupy their own row
+    // but their index range covers exactly the following placed children.
+    let mut parts = layout.parts.iter();
+    let mut parent = 0;
+    for row in &tree.rows {
+        if row.depth == 0 {
+            parent = 0;
+        }
+        if row.assembly {
+            if row.depth != 0 {
+                return None;
+            }
+            parent = components.len();
+            components.push(Component {
+                depth: 1,
+                name: row.name.clone(),
+                indices: indices.len()..indices.len(),
+            });
+            continue;
+        }
+        if row.depth != usize::from(parent != 0) {
+            return None;
+        }
+        let part = parts.next()?;
         let mesh = prototype(part.model)?;
         let base = vertices.len();
         if base + mesh.vertices.len() > MAX_VERTICES
@@ -605,13 +636,17 @@ fn place<'a>(
         }
         let start = indices.len();
         indices.extend(mesh.indices.iter().map(|x| *x + base as u32));
+        components[parent].indices.end = indices.len();
         components.push(Component {
-            depth: 1,
+            depth: row.depth + 1,
             name: row.name.clone(),
             indices: start..indices.len(),
         });
     }
     components[0].indices.end = indices.len();
+    if parts.next().is_some() || components.iter().any(|c| c.indices.is_empty()) {
+        return None;
+    }
     if min.cmplt(layout.bounds[0] - 1e-6).any() || max.cmpgt(layout.bounds[1] + 1e-6).any() {
         return None;
     }
