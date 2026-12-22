@@ -867,8 +867,60 @@ def _check_mixed(prt, rows, sources, graph, visual, catalog, ancestors, datums):
     _visibility(visual, catalog, len(rows), visible, annotations=annotations, strict_flags=True)
 
 
+_PLANAR_HEADER = (b'OSMX\xa4\x82\x00G\x00\x00\x00NOTHING-CNEXTINFOS-UpdateVersion-StreamBlock-'
+                  b'SafeEarlyBlock-StrongEarly&V5R21SP0HF0 built on 04-14-2011.20.00\xe7\x04')
+
+
+def _check_planar(prt, rows, sources, graph, visual, catalog, ancestors, sibling):
+    """One direct Solid; the current construction tool is its empty sibling."""
+    entities = _unique_entities(rows)
+    classes = ('CATCatalogManager', 'MechanicalPart', 'HybridBody', 'DefaultValuesBag',
+               'MechanicalPartProperties', 'VOLUME', 'AREA', 'MASS') + ('GSMPlane', 'GSMInternal')*3 + (
+               'GSMTool', 'Solid')
+    _require(tuple(_class_name(prt, info, catalog) for info in entities.values()) == classes)
+    _, part, body, defaults, properties, volume, area, mass, *construction, empty, result = entities
+    _require(ancestors == [part, body, result] and sibling == empty)
+    objects = [graph.frame(9) for _ in rows]
+    _require(graph.at == graph.end and all(r.at < r.end for r in objects))
+
+    def fields(ident, parent, **schema):
+        info = entities[ident]
+        i = info[0]
+        return _mixed_fields(prt, info, sources[i], objects[i], catalog, parent, schema, exact=True)
+
+    planes = tuple(construction[::2])
+    root = fields(part, None, MainTool=int, CurrentFeature=int, _FtrList=tuple,
+                  _DefaultValuesObject=int, _PartProperties=int, _ReferencePlanes=tuple)
+    _require(root == dict(MainTool=body, CurrentFeature=empty, _FtrList=(*planes, body, properties, empty),
+                          _DefaultValuesObject=defaults, _PartProperties=properties, _ReferencePlanes=planes))
+    _require(fields(body, part, _FtrList=tuple).get('_FtrList') == (result,))
+    fields(result, body)
+    fields(empty, part)
+    for plane, internal in zip(planes, construction[1::2]):
+        _require(fields(plane, part, TypeObject=int).get('TypeObject') == internal)
+    values = fields(properties, part, _FtrList=tuple, ResultIN=int, Volume=int, WetArea=int, Mass=int)
+    _require(values == dict(_FtrList=(volume, mass, area), ResultIN=body, Volume=volume, WetArea=area, Mass=mass))
+
+    # No overrides on the main path. Only the three reference planes
+    # are hidden. Consume each property in its own entity's group.
+    for ident in entities:
+        expected = []
+        if ident in planes:
+            expected.append(('VPGlobal', b'\x8e\xe9\x84\x09\0'))
+        if ident == empty:
+            expected.append(('VPGlobal', b'\x8e\xea\x84\xc4\xff\0'))
+        if ident in planes or ident == result:
+            expected.append(('FromArtToShape', b'\x83\x82'))
+        _require(visual.integer('visual') == 1+len(expected))
+        for key, packet in expected:
+            index = visual.selector()
+            _require(index < len(catalog) and catalog[index] == key
+                     and prt[visual.skip(len(packet)):visual.at] == packet)
+    _require(visual.at == visual.end)
+
+
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
-                     mixed=False) -> None:
+                     mixed=False, planar=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -882,7 +934,14 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
              and len(set(ancestors)) == 3, 'expected three distinct CATPrtCont ancestors')
     tool = mixed and isinstance(datums, tuple) and len(datums) == 10
     placed = mixed and isinstance(datums, tuple) and len(datums) in (1, 3, 10)
-    if placed:
+    if planar:
+        _require(not mixed and datums is None and prt.startswith(_PLANAR_HEADER))
+        stream = _Reader(prt, len(_PLANAR_HEADER))
+        catalog_at = stream.word()
+        stream.frame(12)
+        _require(stream.byte() == 0x91)
+        table = stream.frame(4)
+    elif placed:
         _require(prt.startswith(_PLACED_HEADER) or (tool and prt.startswith(
             _PLACED_HEADER.replace(b'V5R29SP3HF0', b'V5R31SP5HF0'))))
         stream = _Reader(prt, len(_PLACED_HEADER))
@@ -904,15 +963,17 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     while prt.startswith(b'\x7c\x05', table.at, table.end):
         _require(len(rows) < 16_384, 'CATPrtCont entity limit exceeded')
         frame = table.frame(5)
-        if mixed:
+        if mixed or planar:
             entity_frames.append(_Reader(prt, frame.at, frame.end))
         rows.append(_entity(frame))
-    _require(table.byte() == 0xde and (not placed or table.at == table.end))
+    _require(table.byte() == 0xde and (not (placed or planar) or table.at == table.end))
     graph = stream.frame(8)
     visual = stream.frame(0x0b)
-    _require(stream.byte() == 0xfe and (not placed or stream.at == catalog_at))
+    _require(stream.byte() == 0xfe and (not (placed or planar) or stream.at == catalog_at))
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
+    if planar:
+        return _check_planar(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling)
     if mixed:
         _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3, 10)
                  and all(type(i) is int and 0 < i < 1 << 32 for i in datums)

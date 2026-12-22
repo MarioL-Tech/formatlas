@@ -32,7 +32,7 @@ MAGIC = b"V5_CFV2\0"
 DELIMITER = b"\x10\x24\x04\xff\xff\0\0\0"
 FRAME = b"\x04\xfd\xff\0\0\0\x01"
 FBB = re.compile(rb"[\x30\xb0]\x04\x04\xff")
-NO_DATUM, RING, DRILLED, PLACED, TOOL = range(5)
+NO_DATUM, RING, DRILLED, PLACED, TOOL, PLANAR = range(6)
 
 
 def streams(data):
@@ -263,7 +263,11 @@ def representation(data):
         layout = PLACED
     elif count == 8:
         layout = TOOL
-    if count == 1:
+    if count == 1 and main[41:47] == b"\xff\x03\x01\0\0\xff":
+        layout = PLANAR
+        pos, root = group(6, b"\0\0\x04", 2)
+        pos, body = group(pos, b"\0\x62\0\x30\x04", 1)
+    elif count == 1:
         # A root with a fixed appearance extension, one body, an empty
         # sibling group and the current Split. Do not infer extra shapes.
         require(main.startswith(b"\0\0\x04" + FRAME, 6)
@@ -300,7 +304,18 @@ def representation(data):
     require(main.startswith(b"\0\x30\x04" + FRAME, pos + 7)
             and le(main, h + 28) == slots[0 if layout else -1] and h + 32 < end)
     rep = main[h+32:end]
-    if count == 1:
+    if layout == PLANAR:
+        # All four frames repeat the same enclosing sphere, computed
+        # from the saved box with a 0.1 mm margin on each side.
+        points, _ = positions(rep, planar=True)
+        axes = list(zip(*points))
+        radius = math.hypot(*((max(c)-min(c))/2 + .1 for c in axes))
+        center = [(max(c)+min(c))/2 for c in axes]
+        bounds = FRAME + struct.pack("<x5f", radius, 0., *center)
+        require(all(main.startswith(bounds, start) for start in (9, 56, pos-42, h)))
+        tail, sibling = group(end, b"\0\x62\0\0\x04", 0, FRAME[:-1] + b"\0")
+        require(main[tail-35:tail-14] == struct.pack("<xf16x", 1.) and main[tail:] == struct.pack("<f", 1.))
+    elif count == 1:
         require(main[end:] == unit and rep[5] < 255)
     elif layout == RING:
         # Either an empty tool or one empty child, then the datum triad.
@@ -371,13 +386,17 @@ def representation(data):
                 and main.startswith(b"\0\x62\0\0\x14\x04\xff\xff\xff\xff\xff", end)
                 and main[end+37:] == b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
     check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature],
-                     sibling=sibling, datums=datums, mixed=mixed)
+                     sibling=sibling, datums=datums, mixed=mixed, planar=layout == PLANAR)
     return rep, surf, layout, mixed
 
 
-def positions(rep, mixed=False):
+def positions(rep, mixed=False, *, planar=False):
     require(rep.startswith(b"\xff\xff\x02\0\x01"))
-    if rep[5] == 255:
+    if planar:
+        n = rep[5]
+        require(4 <= n < 255 and rep[6:11] == bytes(5))
+        controls = 11
+    elif rep[5] == 255:
         n = le(rep, 6)
         normals = le(rep, 11)
         require(rep[10] == 255 and rep[15:19] == bytes(4) and 4 <= n <= 65535
@@ -388,12 +407,17 @@ def positions(rep, mixed=False):
         require(n >= 4 and le(rep, 6) == n and rep[10] == 0)
         controls = 11
     p = controls + (n + 3) // 4
-    require(rep[p] == 255)
-    stop = p + 5 + 4 * le(rep, p + 1)
+    if planar:
+        require(0 < rep[p] < 255)
+        stop = p + 1 + 4 * rep[p]
+        p += 1
+    else:
+        require(rep[p] == 255)
+        stop = p + 5 + 4 * le(rep, p + 1)
+        p += 5
     require(stop < len(rep))
     points = []
     previous = (0., 0., 0.)
-    p += 5
     for i in range(n):
         control = (rep[controls+i//4] >> (2 * (i % 4))) & 3
         keep = (0, 3, 2, 1)[control]
@@ -488,9 +512,13 @@ def packet(rep, pos, wide, width=2):
     return pos + width*handles, triangles, normal
 
 
-def trim_faces(rep, start, width):
-    # This variant declares one short count immediately before the chain.
-    marker = one(m.start() for m in re.finditer(rb"\0\x04\x02\x0a", rep) if m.start() >= start)
+def trim_faces(rep, start, width, *, planar=False):
+    if planar:
+        detail, = struct.unpack_from("<f", rep, start)
+        marker = start + 4
+        require(0 < detail <= 1 and rep.startswith(b"\0\x03\x02\x0a", marker))
+    else:
+        marker = one(m.start() for m in re.finditer(rb"\0\x04\x02\x0a", rep) if m.start() >= start)
     n = rep[marker+4]
     require(4 <= n < 255)
     rows = [m.start() for m in FBB.finditer(rep)]
@@ -540,6 +568,8 @@ def check_face(surf, pos, cells, frame, points, compact, layout=NO_DATUM):
                 and (kind == 0x32) == (frame is not None))
     if layout == TOOL:
         require((kind == 0x32) == (frame is not None))
+    if layout == PLANAR:
+        require(kind == 0x32 and length == 2 and frame is not None)
     if compact and length == zero == 0:
         kind = None  # freeform: bounds only, never infer an analytic surface
     elif layout == TOOL and kind == 0x35:
@@ -623,6 +653,8 @@ def edge_support(surf, pos, line, boundaries, circles, layout):
         require((kind == 2 and len(line) == 2) or (kind == 18 and len(line) >= 3))
     if layout == TOOL:
         require((kind == 2) == (len(line) == 2))
+    if layout == PLANAR:
+        require(kind == 2 and len(line) == 2)
     pos += 7
     if kind:
         require(kind in (2, 18) and surf[pos:pos+2] == (b"\x33\x36" if kind == 2 else b"\x33\x37"))
@@ -652,7 +684,7 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, layout):
     endpoints = set()
     circles = {}
     tags = set()
-    for kind in (1, 2):
+    for kind in ((1,) if layout == PLANAR else (1, 2)):
         require(rep.startswith(bytes([1, kind]), pos))
         n = rep[pos+2]
         pos += 3
@@ -688,6 +720,8 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, layout):
     else:
         require(count < 255)
     require(count == len(endpoints))
+    if layout == PLANAR:
+        require(count == len(points))
     previous = 0
     for _ in range(len(endpoints)):
         require(surf[support] == 0x54 and surf[support+5:support+7] == bytes(2)
@@ -1136,16 +1170,18 @@ def check_drills(surfaces, faces, points, normals, edges, triangles, circles, *,
 
 
 def mesh(rep, surf, layout=NO_DATUM, mixed=False):
-    require(layout in (NO_DATUM, RING, DRILLED, PLACED, TOOL) and (not mixed or layout)
+    require(layout in (NO_DATUM, RING, DRILLED, PLACED, TOOL, PLANAR) and (not mixed or layout)
             and (layout not in (DRILLED, PLACED, TOOL) or mixed))
-    points, start = positions(rep, mixed)
-    normals = packed_normals(rep, start) if layout else []
+    planar = layout == PLANAR
+    require(not (planar and mixed))
+    points, start = positions(rep, mixed, planar=planar)
+    normals = packed_normals(rep, start) if layout and not planar else []
     curved = set()
     compact = rep[5] != 255
     width = 1 if compact else 2
-    if compact:
+    if compact and not planar:
         require(rep[start] == 255 and le(rep, start+1) == 2*len(points))
-    faces, pos = trim_faces(rep, start, width)
+    faces, pos = trim_faces(rep, start, width, planar=planar)
     if layout == PLACED:
         require(not compact and len(set(points)) == len(points))
     used = set()
@@ -1215,6 +1251,8 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     require(1e-6 <= scale <= 1e6)
     require(math.fsum(dot(subtract(a, center), area_vector(a, b, c))
                       for a, b, c, _ in triangles) > 0)
+    if planar:
+        check_packing(triangles, center, scale)
     if compact:
         # No carrier for freeform faces. Keep the saved triangle order,
         # positions and boundaries, including adjoining analytic faces.

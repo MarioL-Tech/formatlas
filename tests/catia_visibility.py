@@ -6,7 +6,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.catia_visibility import _PLACED_HEADER, check_visibility
+from tools.catia_visibility import _PLACED_HEADER, _PLANAR_HEADER, check_visibility
 
 
 NAMES = ('CATCatalogManager', 'catalogManager', 'catalogLinks', '',
@@ -419,6 +419,52 @@ class PlacedVisibility(unittest.TestCase):
                        b'\x82' + sel('DisplayField') + b'\x81'):
             with self.assertRaises(ValueError):
                 self.check(packet=packet)
+
+
+def planar_fixture(*, main=3, current=15, result=16, owner=3, extra=False, hidden=0):
+    names = NAMES + ('DefaultValuesBag', 'MechanicalPartProperties', 'VOLUME', 'AREA', 'MASS',
+                     'GSMPlane', 'GSMInternal', 'CurrentFeature', '_DefaultValuesObject',
+                     '_PartProperties', '_ReferencePlanes', 'ResultIN', 'Volume', 'WetArea',
+                     'Mass', 'TypeObject', 'FromArtToShape')
+    entities, objects, key, ref, members, node = history_builder(names)
+    node('CATCatalogManager', None)
+    node('MechanicalPart', None, key('MainTool') + ref(main) + key('CurrentFeature') + ref(current)
+         + key('_DefaultValuesObject') + ref(4) + key('_PartProperties') + ref(5)
+         + members(9, 11, 13, 3, 5, 15) + members(9, 11, 13, role='_ReferencePlanes'))
+    node('HybridBody', 2, members(result))
+    node('DefaultValuesBag', None)
+    node('MechanicalPartProperties', 2, members(6, 8, 7) + key('ResultIN') + ref(3)
+         + key('Volume') + ref(6) + key('WetArea') + ref(7) + key('Mass') + ref(8))
+    for kind in ('VOLUME', 'AREA', 'MASS'):
+        node(kind, 5)
+    for i in (10, 12, 14):
+        node('GSMPlane', 2, key('TypeObject') + ref(i))
+        node('GSMInternal', i-1)
+    node('GSMTool', 2, members(16) if extra else b'')
+    node('Solid', owner)
+    groups = [b'\x81']*16
+    shape = key('FromArtToShape') + b'\x83\x82'
+    for i in (9, 11, 13):
+        groups[i-1] = b'\x83' + key('VPGlobal') + b'\x8e\xe9\x84\x09\0' + shape
+    groups[14] = b'\x82' + key('VPGlobal') + b'\x8e\xea\x84\xc4\xff\0'
+    groups[15] = b'\x82' + shape
+    if hidden:
+        groups[hidden-1] = b'\x82' + property_packet(9)
+    body = (frame(12, b'') + b'\x91' + frame(4, b''.join(entities) + b'\xde')
+            + frame(8, b''.join(objects)) + frame(11, b''.join(groups)) + b'\xfe')
+    return _PLANAR_HEADER + word(len(_PLANAR_HEADER)+4+len(body)) + body + catalog(names)
+
+
+class PlanarVisibility(unittest.TestCase):
+    def test_only_the_empty_tool_can_be_current(self):
+        def verify(**changes):
+            check_visibility(planar_fixture(**changes), [2, 3, 16], sibling=15, planar=True)
+
+        verify()
+        for bad in (dict(main=15), dict(current=16), dict(result=15), dict(owner=15), dict(extra=True),
+                    dict(hidden=2), dict(hidden=3), dict(hidden=16), dict(hidden=15)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify(**bad)
 
 
 def tool_fixture(*, current=10, output=64, prior=52, storage=2000, final=66,
