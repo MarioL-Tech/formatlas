@@ -329,6 +329,14 @@ STEP reader and matches local placements against the original transfer.
 
 ## Merged
 
+- **CAD-12 — [Five-part SOLIDWORKS saved assembly](https://github.com/MarioL-Tech/formatlas/pull/108):**
+  verified every packed position, normal, index and component range
+  against the five separate parts and original placement matrices.
+  Rejected 3,400 altered documents. The packaged viewer selected each
+  part, isolated a link, picked an exploded part and restored the
+  sectioned view after switching tabs. A conflicting configuration
+  retained Structure and its saved image, without 3D.
+
 - **CAD-14 — [Exploded assembly views](https://github.com/MarioL-Tech/formatlas/pull/107):**
   tested nested STEP, FreeCAD, SOLIDWORKS and Inventor. All three FreeCAD
   fixture boxes projected within 1.3 pixels of the reference in assembled,
@@ -502,9 +510,18 @@ passed 103 Rust, 20 Python and 23 native tests.
   bodies. The first child has two solids: node keys 2 and 26 agree
   with both the part's body wrappers and the standalone servo's AmRx
   records. Omitting the second solid still passes a path-only check.
-  The parent AmRx entry lists **zero** child bodies, so the standalone
-  check cannot be applied there. Require independent in-file evidence
-  for the complete visible body set; don't resolve the stored path.
+  The parent AmRx entry lists **zero** child bodies, but the parent's
+  AmDc records provide a separate roster. The 16 records of type
+  `6d9773e2` join to `553a6b21` occurrences by path and document IDs.
+  All 16 path/body pairs match the saved scene, with box coordinates
+  within 0.000001 mm. The final 104 bytes of each of the 14 nested
+  records match the standalone servo. Withholding, duplicating, rekeying
+  or changing a box failed all 120 controls across these two saves.
+  This still doesn't prove the active view. In direct occurrence 3,
+  four LWUFRx identifier pairs differ. AmDc and AmRx match the first
+  values at offsets 88 and 154; the UFRx occurrence matches the second.
+  Occurrence 2 also differs at 121. Resolve these conflicts before using
+  the roster for 3D. Don't open the stored paths.
 - **CAD-03 — HaptHexa Tibia (nested, blocked).** Both standalone sensor
   boards match all five LWUFRx records and four local placements under
   occurrence 31. Only the 56,840-byte board mesh appears byte-for-byte
@@ -512,7 +529,9 @@ passed 103 Rust, 20 Python and 23 native tests.
   also match at occurrence 16, yet the first body at 16:13 has two
   draws instead of four. Parent × child reproduced every nested draw
   matrix. Both subassemblies list zero child bodies in AmRx; the scene
-  has 30 nodes for 28 leaf paths. Even matching every cache link cannot
+  has 30 nodes for 28 leaf paths. AmDc has 31 body records, including
+  an unmatched entry at 16:2. Records at 16:2 and 16:13 have unequal
+  body fields (19 and 18). Even matching every cache link cannot
   justify loading or substituting an external assembly.
 - **CAD-03 — Standalone mirrored servo.** A third HaptHexa save
   opens. Matched 14 body IDs and boxes at 13 placements, 77 draws
