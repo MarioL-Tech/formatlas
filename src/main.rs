@@ -1,5 +1,6 @@
 mod browser;
 mod cad_renderer;
+mod catproduct;
 mod component_tree;
 mod controls;
 mod dimensions;
@@ -56,6 +57,7 @@ enum Kind {
     Pdf,
     Docx,
     SolidWorksAssembly,
+    CatProduct,
     Cad(step::Format),
     Converted(step::Preview),
     Stl,
@@ -86,6 +88,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "sldprt" => Kind::Converted(step::Preview::SolidWorks),
         "sldasm" => Kind::SolidWorksAssembly,
         "catpart" => Kind::Converted(step::Preview::Catia),
+        "catproduct" => Kind::CatProduct,
         "sc" | "solidcraft" => Kind::Converted(step::Preview::SolidCraft),
         "stl" => Kind::Stl,
         "obj" => Kind::Obj,
@@ -111,6 +114,7 @@ enum Loaded {
     Pdf(usize),
     Docx(Docx),
     Assembly(Box<sldasm::Saved>),
+    CatProduct(Box<catproduct::Saved>),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
     Dxf(loaders::DxfPreview),
@@ -124,6 +128,7 @@ enum View {
     Pdf(Pdf),
     Docx(Docx),
     Assembly(Box<sldasm::Assembly>),
+    CatProduct(Box<catproduct::Product>),
     Model(Model),
     Picture(Picture),
     Dxf(Box<dxf::Drawing>),
@@ -374,6 +379,9 @@ impl Formatlas {
             Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
             Kind::Docx => Docx::open(&source).map(Loaded::Docx),
             Kind::SolidWorksAssembly => sldasm::open(&source).map(Box::new).map(Loaded::Assembly),
+            Kind::CatProduct => catproduct::open(&source, stdin)
+                .map(Box::new)
+                .map(Loaded::CatProduct),
             Kind::Cad(format) => step::open(&source, format).map(|mesh| {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
@@ -411,7 +419,8 @@ impl Formatlas {
                 Document::open(&source, kind).map(|doc| Loaded::Document(Box::new(doc)))
             }
         };
-        let view = View::Loading(Job::file(ctx, matches!(kind, Kind::Converted(_)), load));
+        let watch = matches!(kind, Kind::Converted(_) | Kind::CatProduct);
+        let view = View::Loading(Job::file(ctx, watch, load));
         self.active = self.tabs.len();
         self.tabs.push(Tab {
             path,
@@ -595,6 +604,7 @@ impl Formatlas {
                     Ok(Loaded::Assembly(saved)) => {
                         View::Assembly(Box::new(saved.view(ctx, self.cad_renderer.is_ok())))
                     }
+                    Ok(Loaded::CatProduct(saved)) => View::CatProduct(Box::new(saved.view(ctx))),
                     Ok(Loaded::Model(mesh, description)) => {
                         View::Model(Model::new(mesh, description))
                     }
@@ -852,6 +862,7 @@ impl eframe::App for Formatlas {
                             ui.separator();
                             match &mut tab.view {
                                 View::Assembly(assembly) => assembly.toolbar(ui),
+                                View::CatProduct(product) => product.toolbar(ui),
                                 View::Model(model) if self.cad_renderer.is_ok() => {
                                     model.toolbar(ui)
                                 }
@@ -886,6 +897,7 @@ impl eframe::App for Formatlas {
                     View::Media(media) => media.show(ui),
                     View::Document(doc) => doc.show(ui),
                     View::Docx(doc) => doc.show(ui),
+                    View::CatProduct(product) => product.show(ui, &tab.path),
                     View::Assembly(assembly) => {
                         if let Some(model) = assembly.model_mut() {
                             show_model(ui, model);

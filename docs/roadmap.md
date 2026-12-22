@@ -181,7 +181,7 @@ STEP reader and matches local placements against the original transfer.
   Formatlas. The companion files aren't authoritative references.
   Keep all three solid conversions disabled. The CATPart display reader
   below uses a separate saved representation.
-- **CAD-12 — CATProduct remains blocked.** The
+- **CAD-12 — CATProduct 3D remains blocked.** The
   [cable](https://github.com/parthkonde1273/Cable-Joint-Design-in-CATIA-V5/tree/22271f7880b6e88fb4d773743e8726168ae32385)
   and [cotter](https://github.com/parthkonde1273/Cotter-Joint-Design-in-CATIA-V5/tree/f3673a14a8e5a6b3ad82886200f1210dc0530a75)
   joint products each list three components. All six position records
@@ -220,6 +220,15 @@ STEP reader and matches local placements against the original transfer.
   misses the radii by up to 160 mm. The three compact products have
   only an `IsRoot` visual property; the separate camera table has no
   visual overrides. This is not proof of effective visibility.
+- **CAD-12 — [Saved CATProduct structure](catia.md#saved-assembly-structure):**
+  the cable, cotter and gear products open as searchable inventories with
+  optional static JPEGs. All nine occurrences retain their own names and
+  translations. The seven part identities match the framed Data and
+  storage-property identities of independently inspected companion parts.
+  Runtime checks use only the product: all three startup links join to
+  ProductModel, and each component, bag and shape joins to the same part
+  by identity and counted symbol index. Refused 2,415 altered documents
+  and the different panel layout. No companion lookup or visibility claim.
 - **CAD-08 — JT:** [jcadlib](https://github.com/liamsi/jcadlib/tree/27a12d1970e7684ef369d0a815aee0b7a194b02b)
   read both [example blocks](https://github.com/bitbybit3d/dxjt_toolkit/tree/ba79776d9fac1fe174b44270455cfb2c336b8307/samples)
   as 12 triangles with bounds 100 × 80 × 60 in source units. All JT 9.5

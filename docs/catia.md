@@ -11,7 +11,30 @@ solid. Formatlas doesn't run CATIA, follow links, rebuild features,
 interpret PMI or offer measurements on these triangles. For other parts
 or for original-geometry measurements, export a self-contained STEP file.
 
-## What qualifies
+## Saved assembly structure
+
+Selected flat V5R21 `.CATProduct` files open in **Saved structure**.
+Filter by instance name, internal product label or saved reference filename.
+Select an occurrence to see all three names and its saved translation in
+millimetres. Two placements of the same part remain separate rows.
+The optional 130 × 110 JPEG is a static thumbnail: zooming it doesn't
+load parts, and selecting a row doesn't change the image. A missing or
+unreadable thumbnail doesn't prevent browsing the structure.
+
+The reader accepts one compact layout with three direct occurrences of
+two or three distinct parts, up to 1 MiB. It checks the indexed product
+container, startup references, component list, representation links and
+rigid placements. Each occurrence, representation bag and shape must
+agree on the same document ID and symbol index. Their totals must agree
+with the saved reference counts. Only the filename leaves the isolated
+reader, never the stored directory or document ID.
+
+This list doesn't establish which components are visible or suppressed.
+It isn't a bill of materials. No linked files are opened, and there is
+no assembly geometry or measurement mode. For interactive 3D, export
+a self-contained STEP file from the original application.
+
+## What qualifies for a part preview
 
 - A nested V5_CFV2 part with one visible 3D representation and three
   auxiliary references, a compact Split, planar or rounded Pad scene, or a ring-shaped part
@@ -20,7 +43,7 @@ or for original-geometry measurements, export a self-contained STEP file.
   drilled parts have a chamfer result and a single translated triad.
   A mechanical tool layout has seven triads in two construction sets.
   The reader checks the scene hierarchy, visible allocation list, ancestor identities, visibility
-  overrides and main body selection. No CATProduct or CATDrawing support.
+  overrides and main body selection. No CATDrawing support.
 - Compressed display positions, one short face count, one- or two-byte handles
   and a complete set of triangles, strips or fans. The separate surface
   stream must agree with the display positions, face boxes and any stored

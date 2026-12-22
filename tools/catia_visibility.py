@@ -113,7 +113,7 @@ def _unique_entities(rows):
             for i, ((start, _), (ident, delimiter)) in enumerate(zip(rows, least))}
 
 
-def _catalog(reader):
+def _catalog(reader, *, required='VPGlobal'):
     count = reader.integer('catalog') - 1
     _require(len(_CATALOG_PREFIX) <= count <= reader.end - reader.at)
     names = []
@@ -126,7 +126,7 @@ def _catalog(reader):
         except UnicodeDecodeError:
             raise ValueError('invalid CATPrtCont schema text') from None
     _require(reader.at == reader.end and tuple(names[:4]) == _CATALOG_PREFIX)
-    _require(names.count('VPGlobal') == 1, 'missing or ambiguous VPGlobal schema')
+    _require(names.count(required) == 1, f'missing or ambiguous {required} schema')
     return names
 
 

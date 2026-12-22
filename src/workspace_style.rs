@@ -84,6 +84,7 @@ pub fn file_color(path: &Path, ui: &egui::Ui) -> Color32 {
             Some(
                 Kind::Cad(_)
                 | Kind::SolidWorksAssembly
+                | Kind::CatProduct
                 | Kind::Converted(_)
                 | Kind::Stl
                 | Kind::Obj
@@ -97,6 +98,7 @@ pub fn file_color(path: &Path, ui: &egui::Ui) -> Color32 {
             Some(
                 Kind::Cad(_)
                 | Kind::SolidWorksAssembly
+                | Kind::CatProduct
                 | Kind::Converted(_)
                 | Kind::Stl
                 | Kind::Obj
