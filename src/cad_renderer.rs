@@ -10,11 +10,97 @@ use eframe::{
 };
 use glam::{Mat3, Quat, Vec3, Vec4};
 
-use crate::{mesh_files::TriangleMesh, step};
+use crate::{loaders::Job, mesh_files::TriangleMesh, step};
+
+mod edges;
+use edges::Edges;
 
 pub enum CadMesh {
     Triangles(TriangleMesh),
     Step(step::Geometry),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Mode {
+    #[default]
+    Shaded,
+    Edges,
+    Wireframe,
+}
+
+#[derive(Default)]
+pub struct Display {
+    mode: Mode,
+    edges: Option<Arc<Edges>>,
+    pending: Option<Job<Edges>>,
+    error: Option<String>,
+}
+
+impl Display {
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, mesh: &Arc<CadMesh>) {
+        let label = match self.mode {
+            Mode::Shaded => "Shaded",
+            Mode::Edges => "Shaded with edges",
+            Mode::Wireframe => "Wireframe",
+        };
+        egui::ComboBox::from_id_salt("cad-display")
+            .selected_text(label)
+            .width(150.)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.mode, Mode::Shaded, "Shaded");
+                ui.selectable_value(&mut self.mode, Mode::Edges, "Shaded with edges")
+                    .on_hover_text("Outline open borders and sharp bends in the display mesh.");
+                let wire = match mesh.as_ref() {
+                    CadMesh::Step(_) => {
+                        "Show front and back edges of the display mesh, omitting flat diagonals."
+                    }
+                    CadMesh::Triangles(_) => "Show all triangle edges, including back edges.",
+                };
+                ui.selectable_value(&mut self.mode, Mode::Wireframe, "Wireframe")
+                    .on_hover_text(format!("{wire} Picking still uses the front surface."));
+            })
+            .response
+            .on_hover_text(
+                "Display style for this tab. Lines are visual guides, not CAD dimensions.",
+            );
+        if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
+            self.pending = None;
+            match result {
+                Ok(edges) => self.edges = Some(Arc::new(edges)),
+                Err(error) => {
+                    self.error = Some(error);
+                    self.mode = Mode::Shaded;
+                }
+            }
+        }
+        if self.mode != Mode::Shaded && self.edges.is_none() {
+            if self.pending.is_none() {
+                // Only one large sort at a time. A queued job must not
+                // keep its model alive after the user closes the tab.
+                static BUILD: Mutex<()> = Mutex::new(());
+                let mesh = Arc::downgrade(mesh);
+                self.error = None;
+                self.pending = Some(Job::spawn(ui.ctx(), move || {
+                    let _guard = BUILD.lock().unwrap_or_else(|e| e.into_inner());
+                    let mesh = mesh.upgrade().ok_or("Closed model.")?;
+                    Edges::build(&mesh)
+                }));
+            }
+            ui.spinner().on_hover_text("Preparing display edges…");
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.mode == Mode::Shaded || self.edges.is_some()
+    }
+
+    fn lines(&self) -> Option<(Arc<Edges>, bool)> {
+        let edges = self.edges.as_ref()?;
+        (self.mode != Mode::Shaded).then(|| (edges.clone(), self.mode == Mode::Wireframe))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -88,31 +174,45 @@ const FRAGMENT_SHADER: &str = "
 in vec3 surface_normal;
 in float cut_distance;
 uniform bool highlighted;
+uniform int line_kind;
 out vec4 color;
 void main() {
     float width = fwidth(cut_distance);
     if (cut_distance > 0.0) discard;
+    if (line_kind == 1 || line_kind == 2) {
+        vec3 ink = line_kind == 1 ? vec3(0.055, 0.13, 0.21) : vec3(0.20, 0.57, 0.87);
+        if (highlighted)
+            ink = line_kind == 1 ? vec3(0.31, 0.15, 0.03) : vec3(1.0, 0.63, 0.14);
+        color = vec4(ink, 1.0);
+        return;
+    }
+    if (width > 0.0 && -cut_distance < 1.25 * width) {
+        color = vec4(0.12, 0.90, 0.78, 1.0);
+        return;
+    }
+    if (line_kind == 3) discard;
     vec3 light = normalize(vec3(0.25, 0.4, 0.88));
     float length_sq = dot(surface_normal, surface_normal);
     vec3 normal = surface_normal * inversesqrt(max(length_sq, 1e-12));
     float shade = 0.36 + 0.64 * abs(dot(normal, light));
     vec3 tint = highlighted ? vec3(1.0, 0.63, 0.14) : vec3(0.49, 0.74, 0.90);
     color = vec4(tint * shade, 1.0);
-    if (width > 0.0 && -cut_distance < 1.25 * width)
-        color = vec4(0.12, 0.90, 0.78, 1.0);
 }";
 
 pub struct CadRenderer {
     program: glow::Program,
     vertices: glow::Buffer,
     indices: glow::Buffer,
+    lines: glow::Buffer,
     array: glow::VertexArray,
     rotation: Option<glow::UniformLocation>,
     scale: Option<glow::UniformLocation>,
     offset: Option<glow::UniformLocation>,
     highlighted: Option<glow::UniformLocation>,
+    line_kind: Option<glow::UniformLocation>,
     section_plane: Option<glow::UniformLocation>,
     uploaded: Weak<CadMesh>,
+    uploaded_lines: Weak<Edges>,
 }
 
 impl CadRenderer {
@@ -136,6 +236,12 @@ impl CadRenderer {
                 gl.delete_vertex_array(array);
                 gl.delete_program(program);
             })?;
+            let lines = gl.create_buffer().inspect_err(|_| {
+                gl.delete_buffer(indices);
+                gl.delete_buffer(vertices);
+                gl.delete_vertex_array(array);
+                gl.delete_program(program);
+            })?;
             gl.bind_vertex_array(Some(array));
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(indices));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertices));
@@ -149,13 +255,16 @@ impl CadRenderer {
                 program,
                 vertices,
                 indices,
+                lines,
                 array,
                 rotation: gl.get_uniform_location(program, "rotation"),
                 scale: gl.get_uniform_location(program, "scale"),
                 offset: gl.get_uniform_location(program, "offset"),
                 highlighted: gl.get_uniform_location(program, "highlighted"),
+                line_kind: gl.get_uniform_location(program, "line_kind"),
                 section_plane: gl.get_uniform_location(program, "section_plane"),
                 uploaded: Weak::new(),
+                uploaded_lines: Weak::new(),
             })
         }
     }
@@ -168,6 +277,7 @@ impl CadRenderer {
         view: CadView,
         selected: Option<Range<usize>>,
         visible: Option<Arc<[Range<usize>]>>,
+        display: &Display,
     ) {
         let rect = view.rect;
         if !rect.is_positive() {
@@ -175,6 +285,7 @@ impl CadRenderer {
         }
         let renderer = Arc::clone(renderer);
         let mesh = Arc::clone(mesh);
+        let lines = display.lines();
         painter.add(egui::PaintCallback {
             rect,
             callback: Arc::new(CallbackFn::new(move |_, painter| {
@@ -185,6 +296,7 @@ impl CadRenderer {
                     view,
                     selected.as_ref(),
                     visible.as_deref(),
+                    lines.as_ref(),
                 );
             })),
         });
@@ -197,6 +309,7 @@ impl CadRenderer {
         mesh: &Arc<CadMesh>,
         view: CadView,
         visible: Option<&[Range<usize>]>,
+        display: &Display,
     ) -> Result<image::RgbImage, String> {
         let size = view.rect.size();
         let density = 1800.0 / size.x.max(size.y);
@@ -239,7 +352,7 @@ impl CadRenderer {
                 gl.viewport(0, 0, width, height);
                 gl.disable(glow::SCISSOR_TEST);
                 gl.clear_buffer_f32_slice(glow::COLOR, 0, &[1.0; 4]);
-                self.paint(gl, mesh, view, None, visible);
+                self.paint(gl, mesh, view, None, visible, display.lines().as_ref());
                 let alignment = gl.get_parameter_i32(glow::PACK_ALIGNMENT);
                 gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
                 // RGBA/UNSIGNED_BYTE is the portable read format on GLES.
@@ -286,6 +399,7 @@ impl CadRenderer {
         view: CadView,
         selected: Option<&Range<usize>>,
         visible: Option<&[Range<usize>]>,
+        lines: Option<&(Arc<Edges>, bool)>,
     ) {
         let ([sx, sy], [ox, oy]) = view.projection();
         let rotation = view.rotation.to_cols_array();
@@ -295,6 +409,12 @@ impl CadRenderer {
             let current = Arc::downgrade(mesh);
             gl.bind_vertex_array(Some(self.array));
             if !self.uploaded.ptr_eq(&current) {
+                if lines.is_none() {
+                    gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.lines));
+                    gl.buffer_data_size(glow::ELEMENT_ARRAY_BUFFER, 0, glow::STATIC_DRAW);
+                    gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.indices));
+                    self.uploaded_lines = Weak::new();
+                }
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vertices));
                 match &**mesh {
                     CadMesh::Step(geometry) => {
@@ -341,24 +461,59 @@ impl CadRenderer {
             gl.uniform_2_f32(self.scale.as_ref(), sx, sy);
             gl.uniform_2_f32(self.offset.as_ref(), ox, oy);
             gl.uniform_4_f32_slice(self.section_plane.as_ref(), &view.plane.to_array());
-            match &**mesh {
-                CadMesh::Step(geometry) => {
-                    for (range, highlighted) in
-                        step_draw_ranges(geometry.indices.len(), selected, visible)
-                    {
-                        gl.uniform_1_i32(self.highlighted.as_ref(), i32::from(highlighted));
-                        gl.draw_elements(
-                            glow::TRIANGLES,
-                            range.len() as i32,
-                            glow::UNSIGNED_INT,
-                            (range.start * size_of::<u32>()) as i32,
-                        );
+            let count = match &**mesh {
+                CadMesh::Step(g) => g.indices.len(),
+                CadMesh::Triangles(g) => g.triangles.len() * 3,
+            };
+            let ranges = || step_draw_ranges(count, selected, visible);
+            let draw = |primitive, range: Range<usize>| {
+                gl.draw_elements(
+                    primitive,
+                    range.len() as i32,
+                    glow::UNSIGNED_INT,
+                    (range.start * size_of::<u32>()) as i32,
+                );
+            };
+            let wire = matches!(lines, Some((_, true)));
+            // Even in wireframe, keep the turquoise section trace. The
+            // cut pass discards the rest of the surface, including depth.
+            if !wire || view.plane != Vec4::ZERO {
+                if lines.is_some() && !wire {
+                    gl.enable(glow::POLYGON_OFFSET_FILL);
+                    gl.polygon_offset(1., 1.);
+                }
+                gl.uniform_1_i32(self.line_kind.as_ref(), if wire { 3 } else { 0 });
+                for (range, highlighted) in ranges() {
+                    gl.uniform_1_i32(self.highlighted.as_ref(), i32::from(highlighted));
+                    match &**mesh {
+                        CadMesh::Step(_) => draw(glow::TRIANGLES, range),
+                        CadMesh::Triangles(_) => gl.draw_arrays(glow::TRIANGLES, 0, count as i32),
                     }
                 }
-                CadMesh::Triangles(mesh) => {
-                    gl.uniform_1_i32(self.highlighted.as_ref(), 0);
-                    gl.draw_arrays(glow::TRIANGLES, 0, (mesh.triangles.len() * 3) as i32)
+                if lines.is_some() && !wire {
+                    gl.disable(glow::POLYGON_OFFSET_FILL);
+                    gl.polygon_offset(0., 0.);
                 }
+            }
+            if let Some((edges, wire)) = lines {
+                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.lines));
+                let current = Arc::downgrade(edges);
+                if !self.uploaded_lines.ptr_eq(&current) {
+                    gl.buffer_data_u8_slice(
+                        glow::ELEMENT_ARRAY_BUFFER,
+                        bytemuck::cast_slice(&edges.indices),
+                        glow::STATIC_DRAW,
+                    );
+                    self.uploaded_lines = current;
+                }
+                gl.uniform_1_i32(self.line_kind.as_ref(), if *wire { 2 } else { 1 });
+                for (range, highlighted) in ranges() {
+                    gl.uniform_1_i32(self.highlighted.as_ref(), i32::from(highlighted));
+                    for lines in edges.ranges(range, *wire) {
+                        draw(glow::LINES, lines);
+                    }
+                }
+                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.indices));
             }
         }
     }
@@ -368,6 +523,7 @@ impl CadRenderer {
         unsafe {
             gl.delete_buffer(self.vertices);
             gl.delete_buffer(self.indices);
+            gl.delete_buffer(self.lines);
             gl.delete_vertex_array(self.array);
             gl.delete_program(self.program);
         }

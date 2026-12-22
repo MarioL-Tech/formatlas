@@ -21,6 +21,7 @@ cannot reproduce geometry, record the failing case and move on.
 | CAD-10 | STEP assembly hierarchy | Distinguish repeated components from their definitions. Check world-space placement, missing references and isolated loading before showing a component tree. |
 | CAD-11 | Assembly interaction | Highlight, hide and isolate individual occurrences. Keep hidden geometry out of picking and printing. Preserve the original document and each tab's view. |
 | CAD-12 | Broader CAD coverage | Revisit blocked readers with reproducible geometry and visibility tests. Keep native dimensions separate from converted previews. |
+| CAD-13 | 3D display styles | Switch per tab between shaded surfaces, crease outlines and wireframe without changing picking, dimensions, section cuts or component visibility. Check print snapshots without selection tint. |
 
 For each import, check a successful case and a refusal, source hashes,
 size limits and the actual desktop view. Check orientation and scale
@@ -39,6 +40,13 @@ and assemblies, Inventor and CATIA. CAD-01–08 evaluated readers; that
 did not finish CAD support. Continue CAD before document layout work.
 Keep measurement pins temporary and tab-local by default.
 
+- **CAD-13 — display lines:** use the display mesh, not native curve
+  extraction. Match exact endpoints per occurrence, including across normal
+  seams. Outline borders, non-manifold edges and bends over 30°. CAD
+  wireframe also shows shallow bends but skips two-face joins within
+  0.01° of flat; triangle files retain their diagonals. These are display
+  thresholds only. Any future native curve overlay needs separate topology
+  and visibility checks, not a change to measurement tolerances.
 - **CAD-12 — SOLIDWORKS assembly solids and nested graphics:** the saved
   mesh below does not reconstruct solids. For the NIST MTC Rev-D assembly,
   cadmpeg 0.7.11 did not transfer assembly geometry. All eight companion
