@@ -170,6 +170,8 @@ fn members(
     let mut seen_display = false;
     let mut model_stamps = Vec::new();
     let mut headers = Vec::new();
+    let mut visuals = Vec::new();
+    let mut embedded_part = false;
     let mut display_stamps = Vec::new();
     let mut face_members = Vec::new();
     let mut imports = Vec::new();
@@ -212,13 +214,19 @@ fn members(
             xml = Some(inflate(payload, h, 4 * MIB)?);
         } else if matches(b"ModelStamps") {
             model_stamps.push((payload, h));
-        } else if with_image && matches(b"Header2") {
+        } else if matches(b"Header2") {
             headers.push((payload, h));
+        } else if check_part.is_some() && matches(b"ThirdPtyStore/VisualStates") {
+            visuals.push((payload, h));
+        } else if check_part.is_some()
+            && (starts(b"ImportedComp") || starts(b"VirtualComp") || starts(b"FaceTessellations"))
+        {
+            embedded_part = true;
         } else if starts(b"_DL_VERSION_") {
             // A second versioned cache makes the display selection ambiguous.
             let version = if matches(b"_DL_VERSION_9000/DLUpdateStamp") {
                 9000
-            } else if with_image && matches(b"_DL_VERSION_10000/DLUpdateStamp") {
+            } else if matches(b"_DL_VERSION_10000/DLUpdateStamp") {
                 10000
             } else if matches(b"_DL_VERSION_11000/DLUpdateStamp") {
                 11000
@@ -307,6 +315,15 @@ fn members(
     let part_version = if let Some(check) = check_part {
         let stamp = check(&xml)?;
         let saved = stamps.as_ref()?;
+        if stamp.version == 10000 {
+            let [(payload, h)] = visuals.as_slice() else {
+                return None;
+            };
+            if embedded_part || saved.root == 0 {
+                return None;
+            }
+            super::graphics::part::single_state(&inflate(payload, h, 64 * 1024)?)?;
+        }
         if saved.created != stamp.created as usize
             || saved.modified != stamp.modified as usize
             || saved.version != stamp.version

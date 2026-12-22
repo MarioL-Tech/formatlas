@@ -142,7 +142,7 @@ not enough:
   count, volume (within 0.001%) and tight bounds (within 0.001 mm).
   These are import checks, not a guarantee of surface accuracy.
 
-### Symmetric version-11000 parts
+### Symmetric version-10000 and version-11000 parts
 
 Some older parts have two equal principal moments of inertia. Their
 individual principal axes in that plane are undefined, but the saved
@@ -150,6 +150,15 @@ geometry and placement don't depend on those directions. Formatlas can
 show a checked solid conversion when those two directions are the only
 unavailable properties. It still requires a single current Default
 configuration and matching XML, model and display stamps.
+
+For version 10000 the viewer also verifies the header, file and model
+references, and the complete single-state record for
+`<Default>_Display State 1`. A short model name may omit the extension
+only when the file record has no directory and the configuration names
+the same part. Embedded components are unsupported. The isolated
+conversion helper checks the original solid, not the viewer's state
+selection. A successful helper run alone doesn't establish eligibility.
+There is no standalone saved-mesh fallback for this version.
 
 This path requires one visible, closed solid with up to 512 planar and
 cylindrical faces. It rejects unknown rollback, suppression, appearance

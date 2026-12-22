@@ -167,10 +167,12 @@ SOLIDWORKS_EXPORT = {
 # Legacy conversion does not tolerate unknown rollback, suppression,
 # feature operations, geometry or presentation. Only retained history,
 # sketch constraints and unrelated CAM records were observed.
-LEGACY_SOLID_DECODE = {
-    ("sldprt", "feature.archive-layout-assumed", "warning", "feature_history_retained"),
+LEGACY_SKETCH = {
     ("sldprt", "design.sketch-helper-left-out", "warning", "decode_diagnostic"),
     ("sldprt", "design.sketch-relation-native", "warning", "decode_diagnostic"),
+}
+LEGACY_SOLID_DECODE = LEGACY_SKETCH | {
+    ("sldprt", "feature.archive-layout-assumed", "warning", "feature_history_retained"),
     ("sldprt", "design.sketch-dimension-circle", "warning", "decode_diagnostic"),
 } | {
     ("sldprt", code, "warning", "process_record_omitted")
@@ -312,9 +314,10 @@ def solidworks_part(source, check, losses, *, legacy=False):
     version = primary["declared"]["sw_version"]
     model = check["entity_counts"]
     if legacy:
-        if not (primary["dialect"] == "sldprt:sw-version-pre-12000" and version == "11000"
+        policy = LEGACY_SKETCH if version == "10000" else LEGACY_SOLID_DECODE
+        if not (primary["dialect"] == "sldprt:sw-version-pre-12000" and version in ("10000", "11000")
                 and model["bodies"] == 1 and 1 <= model["faces"] <= FACE_LIMIT and check["findings"] == []
-                and allowed(source["losses"], LEGACY_SOLID_DECODE, match_kind=True)):
+                and allowed(source["losses"], policy, match_kind=True)):
             return False
     elif (primary["dialect"] != "sldprt:sw-version-12000-plus"
           or version not in ("14000", "17000", "19000")):
@@ -384,7 +387,11 @@ def display_quantity(quantity, unit):
     return value
 
 
-def display_losses(losses, version):
+def display_losses(losses, version, *, legacy_solid=False):
+    if version == "10000":
+        # No display-only fallback. Only a clean source measurement
+        # may proceed to the separate per-face solid conversion checks.
+        return legacy_solid and losses == []
     if version == "11000":
         return allowed(losses, DISPLAY_DECODE, match_kind=True)
     # Version 9000 also retains an opaque configuration manager. Only
@@ -447,14 +454,14 @@ def display_properties(result, *, legacy_solid=False):
             and coverage["object_stream_class_map_configuration_count"] == 1
             and coverage["object_stream_class_map_reconciled_configuration_count"] == 1
             and source["transfer"]["kind"] == "geometry" and source["transfer"]["geometry_transferred"] is True
-            and display_losses(source["losses"], version)
+            and display_losses(source["losses"], version, legacy_solid=legacy_solid)
             and measured["caveats"] == [] and doc["work"]["exhausted"] is False
             and doc["surfaces"] == 0 and doc["bodies"] == len(measured["bodies"]) == 1):
         raise ValueError(UNSUPPORTED)
 
     body = measured["bodies"][0]
     if legacy_solid:
-        if version != "11000" or not repeated_moment(doc, body):
+        if version not in ("10000", "11000") or not repeated_moment(doc, body):
             raise ValueError(UNSUPPORTED)
     elif doc["unavailable"] != {}:
         raise ValueError(UNSUPPORTED)
@@ -794,9 +801,12 @@ def preview(extension, *, legacy_body=None):
     subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL)
 
 
-def sandbox(source, flags):
-    check_display = "--check-display" in flags
-    legacy = "--legacy-part" in flags
+# Bind the source measurement to the layout checked by the viewer.
+# The original legacy switch also permits the 11000 display-only reply.
+LEGACY_VERSIONS = {"--legacy-part": "11000", "--legacy-part=10000": "10000"}
+
+
+def sandbox(source, flags, check_display, legacy):
     extension = source.suffix.lower().removeprefix(".")
     if extension == "solidcraft":
         extension = "sc"
@@ -844,12 +854,14 @@ def sandbox(source, flags):
 
 
 def main(args):
-    if not args or args[:-1] not in ([], ["--watch"], ["--check-display"], ["--watch", "--check-display"],
-                                     ["--legacy-part"], ["--watch", "--legacy-part"]):
+    if not args:
         sys.exit(UNSUPPORTED)
     *flags, operand = args
-    check_display = "--check-display" in flags
-    legacy = "--legacy-part" in flags
+    mode = flags[1:] if flags[:1] == ["--watch"] else flags
+    check_display = mode == ["--check-display"]
+    legacy = LEGACY_VERSIONS.get(mode[0]) if len(mode) == 1 else None
+    if mode and not (check_display or legacy):
+        sys.exit(UNSUPPORTED)
     if __file__ != "/preview.py":
         source = Path(operand)
         if (check_display or legacy) and source.suffix.lower() != ".sldprt":
@@ -858,7 +870,7 @@ def main(args):
         if (source.suffix.lower() != resolved.suffix.lower()
                 and {source.suffix.lower(), resolved.suffix.lower()} & {".catpart", ".iam", ".prt"}):
             sys.exit(UNSUPPORTED)
-        sandbox(resolved, flags)
+        sandbox(resolved, flags, check_display, legacy)
     else:
         if (check_display or legacy) and operand != "sldprt":
             sys.exit(UNSUPPORTED)
@@ -896,6 +908,10 @@ def main(args):
             sys.stdout.buffer.write(output)
         elif check_display or legacy:
             measured = measure(Path("/tmp/properties.json"), operand)
+            if legacy:
+                primary = measured["decode_report"]["identity"]["dialects"]["primary"]
+                if primary["declared"]["sw_version"] != legacy:
+                    sys.exit(UNSUPPORTED)
             # Keep the display-only protocol strict. When a repeated mass
             # moment prevents that check, use the separate solid checks;
             # no display triangles are used to reconstruct the body.

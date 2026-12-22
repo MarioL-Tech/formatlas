@@ -209,6 +209,24 @@ fn string(input: &mut &[u8]) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
+fn fields(data: &mut &[u8], expected: &[usize]) -> Option<()> {
+    for &value in expected {
+        if uint(data)? != value {
+            return None;
+        }
+    }
+    Some(())
+}
+
+// Skip appearance values by their framing. Never resolve texture paths.
+fn material_names(data: &mut &[u8], first_gap: usize) -> Option<()> {
+    for gap in [first_gap, 0, 72, 16, 81, 12, 76, 8, 8] {
+        take(data, gap)?;
+        string(data)?;
+    }
+    Some(())
+}
+
 // Every display object must independently agree with the XML instance.
 // Rigid transforms use metres; columns are the images of the local axes.
 fn placement(
