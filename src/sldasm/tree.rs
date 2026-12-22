@@ -20,9 +20,31 @@ pub(super) struct Tree {
     pub configuration: String,
     pub stale: bool,
     pub rows: Vec<Row>,
+    pub parts: Vec<Part>,
     pub graphics: Option<super::graphics::Layout>,
     pub inline: Option<Box<super::graphics::inline::Layout>>,
     pub split: Option<Box<super::graphics::split::Layout>>,
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Part {
+    // Indices into the expanded tree, not the unexpanded reference table.
+    pub copies: Vec<usize>,
+    pub suppressed: usize,
+}
+
+fn parts(rows: &[Row]) -> Vec<Part> {
+    let mut groups = HashMap::<Id, Part>::new();
+    for (i, row) in rows.iter().enumerate().filter(|(_, row)| !row.assembly) {
+        // A model identifies a saved definition and configuration. Neither
+        // the basename nor a generated instance name is an identity.
+        let part = groups.entry(row.model).or_default();
+        part.copies.push(i);
+        part.suppressed += usize::from(row.suppressed);
+    }
+    let mut result: Vec<_> = groups.into_values().collect();
+    result.sort_unstable_by_key(|part| (std::cmp::Reverse(part.copies.len()), part.copies[0]));
+    result
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -44,6 +66,48 @@ impl Filter {
 }
 
 impl Tree {
+    // Find a group by any instance, but always show the complete count.
+    // The second index is the copy to focus when opening that search hit.
+    pub fn matching_parts(&self, query: &str) -> Vec<(usize, usize)> {
+        let query = query.trim().to_lowercase();
+        self.parts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, part)| {
+                let first = part.copies[0];
+                let row = &self.rows[first];
+                if query.is_empty()
+                    || row.file.to_lowercase().contains(&query)
+                    || row.configuration.to_lowercase().contains(&query)
+                {
+                    return Some((i, first));
+                }
+                part.copies
+                    .iter()
+                    .copied()
+                    .find(|&j| self.rows[j].name.to_lowercase().contains(&query))
+                    .map(|j| (i, j))
+            })
+            .collect()
+    }
+
+    pub fn instance_path(&self, index: usize) -> String {
+        let row = &self.rows[index];
+        let mut names = vec![row.name.as_str()];
+        let mut depth = row.depth;
+        for parent in self.rows[..index].iter().rev() {
+            if depth == 0 {
+                break;
+            }
+            if parent.depth < depth {
+                names.push(&parent.name);
+                depth = parent.depth;
+            }
+        }
+        names.reverse();
+        names.join(" / ")
+    }
+
     // Keep the path to each hit so identical children of repeated assemblies
     // remain distinguishable. Rows are in depth-first order.
     pub fn matching_rows(&self, query: &str, filter: Filter) -> Vec<usize> {
@@ -68,6 +132,7 @@ impl Tree {
 
 #[derive(Debug)]
 pub(super) struct Row {
+    model: Id,
     pub depth: usize,
     pub name: String,
     pub file: String,
@@ -372,6 +437,7 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
         },
         configuration: configuration.into(),
         stale,
+        parts: parts(&rows),
         rows,
         graphics,
     })
@@ -422,6 +488,7 @@ fn expand(
         let hidden = parent_hidden || child.hidden;
         let suppressed = parent_suppressed || child.suppressed;
         rows.push(Row {
+            model: child.model,
             depth,
             name: format!("{}-{}", child.name, child.number),
             file: file.basename.into(),
@@ -683,6 +750,86 @@ mod tests {
         assert!(!first.inherited_hidden && !first.inherited_suppression);
         assert!(!visible.hidden && !visible.suppressed && visible.virtual_part);
         assert!(direct.hidden && !direct.suppressed && !direct.virtual_part);
+    }
+
+    #[test]
+    fn parts_count_repeated_subassemblies_without_counting_the_group() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        assert_eq!(tree.parts.len(), 1);
+        assert_eq!(tree.parts[0].copies, [1, 3, 4]);
+        assert_eq!(tree.parts[0].suppressed, 1);
+        assert_eq!(tree.instance_path(1), "Sub-1 / Pin-3");
+        assert_eq!(tree.instance_path(3), "Sub-2 / Pin-3");
+        assert_eq!(tree.instance_path(4), "Pin-5");
+        assert_eq!(tree.matching_parts("  PIN-5 "), [(0, 4)]);
+        assert_eq!(tree.matching_parts("long"), [(0, 1)]);
+        assert_eq!(tree.matching_parts("pin^top.sldprt"), [(0, 1)]);
+        assert!(tree.matching_parts("example").is_empty());
+        assert!(tree.matching_parts("sub").is_empty());
+    }
+
+    #[test]
+    fn part_identity_is_the_model_not_the_file_or_configuration_label() {
+        for config in ["Long", "Short"] {
+            let models =
+                MODELS.replace(
+                    r#"swModelRef="12" swName="Pin" swReferenceNumber="5""#,
+                    r#"swModelRef="14" swName="Pin" swReferenceNumber="5""#,
+                ) + &format!(r#"<swModel id="14" swFileRef="3" swConfigurationName="{config}"/>"#);
+            let tree = parse(document(&models, CONFIGS).as_bytes()).unwrap();
+            assert_eq!(tree.parts.len(), 2);
+            assert_eq!(tree.parts[0].copies, [1, 3]);
+            assert_eq!(tree.parts[1].copies, [4]);
+            assert_eq!(tree.matching_parts("pin"), [(0, 1), (1, 4)]);
+            assert_eq!(tree.matching_parts("pin-5"), [(1, 4)]);
+        }
+    }
+
+    #[test]
+    fn part_order_prefers_quantity_then_first_occurrence() {
+        let models = MODELS.replace(
+            r#"<swReference id="20""#,
+            r#"<swReference id="25" swModelRef="14" swName="Bolt" swReferenceNumber="1"
+              swHidden="NO" swSuppressed="NO" swFlexible="NO" swExcludeFromBOM="YES" swIsVirtualComponent="NO"/>
+              <swReference id="26" swModelRef="15" swName="Bolt" swReferenceNumber="2"
+              swHidden="NO" swSuppressed="NO" swFlexible="NO" swExcludeFromBOM="NO" swIsVirtualComponent="NO"/>
+              <swReference id="20""#,
+        ) + r#"<swModel id="14" swFileRef="3" swConfigurationName="Z"/>
+              <swModel id="15" swFileRef="3" swConfigurationName="A"/>"#;
+        let tree = parse(document(&models, CONFIGS).as_bytes()).unwrap();
+        assert_eq!(tree.matching_parts(""), [(0, 3), (1, 0), (2, 1)]);
+        assert_eq!(tree.parts[0].copies, [3, 5, 6]);
+        assert!(tree.rows[0].excluded);
+        assert_eq!(tree.matching_parts("Bolt"), [(1, 0), (2, 1)]);
+    }
+
+    #[test]
+    fn switching_to_parts_preserves_only_compatible_search_and_part_selection() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        let mut browse = crate::sldasm::Browse {
+            part_query: "Pin-5".into(),
+            ..Default::default()
+        };
+        assert_eq!(browse.select_parts(&tree, Some(0)), None);
+        assert_eq!(browse.select_parts(&tree, Some(3)), Some(3));
+        assert_eq!(browse.part_query, "Pin-5");
+        browse.part_query = "Other".into();
+        assert_eq!(browse.select_parts(&tree, Some(1)), Some(1));
+        assert!(browse.part_query.is_empty());
+    }
+
+    #[test]
+    fn returning_from_parts_reveals_only_the_chosen_copy() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        let mut browse = crate::sldasm::Browse::default();
+        browse.collapsed.extend([0, 2]);
+        browse.filter = Filter::Suppressed;
+        browse.parts = true;
+        browse.part_query = "Pin".into();
+        browse.reveal(&tree, tree.parts[0].copies[1]);
+        assert!(!browse.parts);
+        assert_eq!(browse.part_query, "Pin");
+        assert_eq!(browse.indices(&tree), [0, 2, 3, 4]);
     }
 
     #[test]
