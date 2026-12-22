@@ -380,7 +380,7 @@ class AssemblyTests(unittest.TestCase):
                    bytes(4)+b"\3\0"+bytes(112)+b"\1",
                    bytes(4)+b"\4\0"+ints(1, 6)+b"\5\x80"+bytes(10)]
 
-        def verify(values, selected="Default", tail=b""):
+        def verify(values, selected="Default", tail=b"", *, planar=False):
             data, rows = b"", []
             for i, value in enumerate(values):
                 data += ints(0x100+i)
@@ -399,7 +399,7 @@ class AssemblyTests(unittest.TestCase):
                 def openstream(self, path):
                     return io.BytesIO(bytes(16)+b"\x04\x01"+zlib.compress(data))
 
-            iam.compact_view(Storage(), native)
+            iam.compact_view(Storage(), native, planar=planar)
 
         verify(records)
         for i, offset in [(0, -2), (1, 44), (2, -1), (3, -1)]:
@@ -412,6 +412,50 @@ class AssemblyTests(unittest.TestCase):
             verify(records, "Master")
         with self.assertRaises(ValueError):
             verify(records, tail=b"\0")
+
+        view["name"] = "既定"
+        localized = [row.replace(default, iam.tag("既定")) for row in records]
+        localized[1] = localized[1][:-14]+bytes.fromhex("0015000011040200003000000000")
+        localized[3] = bytes(4)+b"\4\0"+ints(1, 8)+b"\7\x80"+bytes(14)
+        verify(localized, "既定", planar=True)
+        for bad in [records, localized[:3]+records[3:], records[:1]+localized[1:]]:
+            with self.assertRaises(ValueError):
+                verify(bad, "既定", planar=True)
+        with self.assertRaises(ValueError):
+            verify(localized, "既定")
+
+    def test_planar_placements_need_distinct_owned_mates_and_signed_flushes(self):
+        x, y, z = [1, 0, 0], [0, 1, 0], [0, 0, 1]
+
+        def side(i, u, v):
+            plane = dict(kind="plane", origin=[0, 0, 0], u=u, v=v)
+            return dict(path=[i+1], occurrence_ordinal=i, occurrence_reference=0x80000001+i, geometry=plane)
+
+        parts, owners, grounds, joints = {}, [], [], []
+        for i in range(4):
+            m = list(iam.IDENTITY)
+            m[3] = -i
+            parts[i+1] = ("Part", min(i, 2), tuple(m), ())
+            owners.append(dict(ordinal_key=i, occurrence_id=i+1, segment_token="a",
+                               related_references=[0x80000001+i]))
+            grounds.append(dict(record_ordinal=i, segment_token="a", flags=512 if i else 0x3000200))
+            if i:
+                for kind, distance, sides in [(1, 0, [side(0, x, y), side(i, y, x)]),
+                                              (2, i, [side(i, y, z), side(0, y, z)])]:
+                    joints.append(dict(kind=kind, segment_token="a", suppressed=False, flags=512,
+                                       bits=0, status=0, sides=sides,
+                                       holders=[dict(role=3, value=distance, nominal=distance)]))
+        native = dict(assembly_groundings=grounds, assembly_occurrences=owners, am_dc_constraints=joints)
+        iam.planar_placements(native, parts)
+        for item, field, bad in [(grounds[0], "flags", 0x2000200), (owners[2], "related_references", []),
+                                 (joints[1], "sides", joints[1]["sides"][::-1]),
+                                 (joints[2], "sides", joints[0]["sides"]),
+                                 (joints[0]["sides"][0]["geometry"], "u", y),
+                                 (joints[0], "suppressed", True), (parts, 4, parts[3])]:
+            old, item[field] = item[field], bad
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                iam.planar_placements(native, parts)
+            item[field] = old
 
     def test_compact_inserts_confirm_not_compute_the_placements(self):
         parts = scene()[0]

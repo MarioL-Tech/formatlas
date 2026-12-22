@@ -289,6 +289,24 @@ passed 103 Rust, 20 Python and 23 native tests.
   carries a flag on path 1:3 matching the separate rudder's flag on
   path 3; its visibility meaning remains unverified. Three near-identity
   placements and two nut facets also fail the current display checks.
+- **CAD-03 — Nested cache checks.** The fishing reel's two unusual
+  material passes use different buffer IDs but repeat the same 23
+  triangles at each placement. The nested cover bodies match the
+  standalone displays, but each bearing housing has 462 rather than
+  1,756 triangles, and the sleeve has 198 rather than 1,100. Do not
+  substitute the separate assemblies. In WaterWatcher the nested view
+  member owns the path flag through its own counted reference list;
+  that establishes ownership, not the flag's meaning.
+- **CAD-03 — HaptHexa.** Two of 28 more Inventor files now open:
+  the two sensor board saves with a Japanese Default view. Matched
+  the board and connector to the separate part displays. For both
+  adjuster meshes verified all 76 native vertices, 43 face patches
+  and 112 trims, including 28 circular arcs. Rejected 906 alterations.
+  The earlier 52 outcomes are unchanged. Four nested assemblies still
+  refused: all 13 child placements in each match the separate servo
+  exactly and parent × child reproduces every nested draw transform,
+  but some paths have two render nodes and different draw counts
+  between saves. Effective visibility is not established.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,
