@@ -4,21 +4,36 @@ use crate::sldasm::tree::parse;
 // Two placements of a two-child module. Its children deliberately reuse
 // IDs and names from other branches. Only siblings must be distinct.
 fn inventory() -> String {
+    fixture(Profile::Nested)
+}
+
+fn fixture(profile: Profile) -> String {
     let mut files = String::new();
     let mut models = String::new();
-    for (model, targets) in [
-        (1, &[4, 5, 2, 3, 3, 5][..]),
-        (2, &[6, 5, 5]),
-        (3, &[7, 8]),
-        (4, &[]),
-        (5, &[]),
-        (6, &[]),
-        (7, &[]),
-        (8, &[]),
-    ] {
-        let (kind, ext, flags) = match model {
-            1 => ("ASSEMBLY", "sldasm", "-2147221120"),
-            2 | 3 => ("ASSEMBLY", "sldasm", "-2147221376"),
+    let (roster, columns): (&[(usize, &[usize])], _) = match profile {
+        Profile::Pair => (&[(1, &[4, 5]), (4, &[]), (5, &[])], "2,1,"),
+        Profile::Repeated => (&[(1, &[4, 5, 5]), (4, &[]), (5, &[])], "3,1,2,"),
+        Profile::Nested => (
+            &[
+                (1, &[4, 5, 2, 3, 3, 5][..]),
+                (2, &[6, 5, 5]),
+                (3, &[7, 8]),
+                (4, &[]),
+                (5, &[]),
+                (6, &[]),
+                (7, &[]),
+                (8, &[]),
+            ],
+            "6,4,3,1,2,5,",
+        ),
+    };
+    let visible = "Yes,".repeat(roster[0].1.len());
+    for &(model, targets) in roster {
+        let (kind, ext, flags) = match (model, profile) {
+            (1, Profile::Nested) => ("ASSEMBLY", "sldasm", "-2147221120"),
+            (1..=3, _) => ("ASSEMBLY", "sldasm", "-2147221376"),
+            (4, Profile::Pair) => ("PART", "sldprt", "-2143289344"),
+            (4, Profile::Repeated) => ("PART", "sldprt", "-2143289216"),
             _ => ("PART", "sldprt", "-2143288960"),
         };
         files.push_str(&format!(
@@ -47,10 +62,37 @@ fn inventory() -> String {
         <swHeader>{files}</swHeader><swModelList>{models}</swModelList>
         <swConfigurationList><swConfiguration id="20" swName="Default" swReference="Item1" swID="0"
         swModelRef="1" swMostRecentConfiguration="YES" swConfigurationNeedsUpdate="NO">
-        <swDisplayStateList swCompNameList="6,4,3,1,2,5,">
-        <swDisplayState swDisplayStateName="Display State-1" swShowState="Yes,Yes,Yes,Yes,Yes,Yes,"/>
+        <swDisplayStateList swCompNameList="{columns}">
+        <swDisplayState swDisplayStateName="Display State-1" swShowState="{visible}"/>
         </swDisplayStateList></swConfiguration></swConfigurationList></swSolidWorks>"#
     )
+}
+
+#[test]
+fn compact_inventories_bind_flags_and_visibility_to_the_placement_list() {
+    for (profile, models, first) in [
+        (Profile::Pair, vec![4, 5], "-2143289344"),
+        (Profile::Repeated, vec![4, 5, 5], "-2143289216"),
+    ] {
+        let xml = fixture(profile);
+        let tree = parse(xml.as_bytes()).unwrap();
+        let flat = &tree.inline.as_ref().unwrap().flat;
+        assert_eq!(
+            flat.parts.iter().map(|p| p.model).collect::<Vec<_>>(),
+            models
+        );
+        assert_eq!(flat.states, [(STATE.to_owned(), vec![true; models.len()])]);
+        for changed in [
+            xml.replace(first, "-2143288960"),
+            xml.replace("-2147221376", "-2147221120"),
+            xml.replacen("Yes,", "No,", 1),
+            xml.replacen(r#"swID="2" swDisplayMode"#, r#"swID="1" swDisplayMode"#, 1),
+        ] {
+            let tree = parse(changed.as_bytes()).unwrap();
+            assert_eq!(tree.rows.len(), models.len());
+            assert!(tree.inline.is_none());
+        }
+    }
 }
 
 #[test]

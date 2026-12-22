@@ -5,6 +5,7 @@ use super::{
     DMat3, DVec3, DisplayStates, GROUP, Geometry, HashMap, HashSet, LEAF, Layout, Mesh, NONE, Node,
     Row, Tree, fields, find, identity_prefix, packed, place, string, take, uint, vector, word,
 };
+use crate::sldasm::container::Visuals;
 
 mod body;
 #[cfg(test)]
@@ -14,6 +15,46 @@ mod visual;
 const STATE: &str = "Display State-1";
 const CONFIG: &str = "Default";
 
+// Keep the three observed combinations separate: the header tag, feature
+// records, display settings and configuration flags must agree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Pair,
+    Repeated,
+    Nested,
+}
+
+impl Profile {
+    fn for_rows(rows: &[Row]) -> Option<Self> {
+        match (rows.len(), rows.iter().filter(|r| r.assembly).count()) {
+            (2, 0) => Some(Self::Pair),
+            (3, 0) => Some(Self::Repeated),
+            (13, 3) => Some(Self::Nested),
+            _ => None,
+        }
+    }
+
+    fn header_tag(self) -> usize {
+        match self {
+            Self::Pair => 2,
+            Self::Repeated => 4,
+            Self::Nested => 13,
+        }
+    }
+
+    fn flags(self, i: usize, assembly: bool, flags: &str) -> bool {
+        match self {
+            Self::Nested => matches!(
+                (assembly, flags),
+                (true, "-2147221376") | (false, "-2143288960" | "-2143289216")
+            ),
+            Self::Pair if i == 0 => flags == "-2143289344",
+            Self::Repeated if i == 0 => flags == "-2143289216",
+            _ => flags == "-2143288960",
+        }
+    }
+}
+
 pub(super) fn layout(
     root: Node<'_, '_>,
     config: Node<'_, '_>,
@@ -22,15 +63,18 @@ pub(super) fn layout(
     files: usize,
 ) -> Option<Layout> {
     let name = root.attribute("swName")?;
-    if files != 8
-        || rows.len() != 13
-        || rows.iter().filter(|r| r.assembly).count() != 3
+    let profile = Profile::for_rows(rows)?;
+    let (documents, root_flags, direct, leaves) = match profile {
+        Profile::Nested => (8, "-2147221120", 6, 10),
+        _ => (3, "-2147221376", rows.len(), rows.len()),
+    };
+    if files != documents
         || config.attribute("swName")? != CONFIG
         || config.attribute("swID")? != "0"
         || config.attribute("swReference")? != name
         || config.has_attribute("swLinkDS")
         || root.attribute("swConfigurationId")? != "0"
-        || root.attribute("swConfigurationFlags")? != "-2147221120"
+        || root.attribute("swConfigurationFlags")? != root_flags
         || !root
             .attribute("swAssemblyFeatureEffectedComponents")?
             .is_empty()
@@ -83,9 +127,10 @@ pub(super) fn layout(
                 || node.attribute("swDisplayMode")? != "6"
                 || node.attribute("swHlrDisplayQuality")? != "1"
                 || !node.attribute("swComponentReference")?.is_empty()
-                || !matches!(
-                    (row.assembly, target.attribute("swConfigurationFlags")?),
-                    (true, "-2147221376") | (false, "-2143288960" | "-2143289216")
+                || !profile.flags(
+                    parts.len(),
+                    row.assembly,
+                    target.attribute("swConfigurationFlags")?,
                 )
                 || node.attribute("swZone")? != "NO"
                 || node.attribute("swEdgesInShadedMode")? != "NO"
@@ -114,7 +159,8 @@ pub(super) fn layout(
         }
     }
     if parts.len() != rows.len()
-        || top.len() != 6
+        || top.len() != direct
+        || (profile == Profile::Repeated && top[1].model != top[2].model)
         || roster.len() + 1 != files
         || roster
             .values()
@@ -122,7 +168,7 @@ pub(super) fn layout(
             .collect::<HashSet<_>>()
             .len()
             != roster.len()
-        || states(config, &top)? != [(STATE.to_owned(), vec![true; 6])]
+        || states(config, &top)? != [(STATE.to_owned(), vec![true; direct])]
     {
         return None;
     }
@@ -136,7 +182,7 @@ pub(super) fn layout(
             name: name.into(),
             bounds: bounds(root)?,
             parts,
-            states: vec![(STATE.into(), vec![true; 10])],
+            states: vec![(STATE.into(), vec![true; leaves])],
         },
     })
 }
@@ -278,7 +324,7 @@ fn details(data: &mut &[u8], kind: usize) -> Option<()> {
 // Walk the environment before accepting the first assembly class. Its
 // objects occupy archive slots too: 40 line fonts, one ambient light,
 // three directional lights and a material. Ignore appearance values.
-fn environment(data: &mut &[u8]) -> Option<()> {
+fn environment(data: &mut &[u8], nested: bool, rows: usize) -> Option<()> {
     fields(data, &[1, 1])?;
     take(data, 80)?; // checked against the root placement below
     if take(data, 8)? != 1000_f64.to_le_bytes() {
@@ -305,14 +351,31 @@ fn environment(data: &mut &[u8]) -> Option<()> {
         take(data, 8)?;
     }
     take(data, 50)?;
-    if uint(data)? != 2 {
+    if uint(data)? != if nested { 2 } else { 1 } {
         return None;
     }
-    for gap in [0, 16, 68, 4, 16, 140, 156] {
+    let gaps: &[usize] = if nested {
+        &[0, 16, 68, 4, 16, 140, 156]
+    } else {
+        &[0, 16, 68, 156]
+    };
+    for &gap in gaps {
         take(data, gap)?;
         string(data)?;
     }
-    take(data, 612)?;
+    fields(data, &[1, 3, 1])?;
+    if word(data)? != 0 || word(data)? != rows + 1 {
+        return None;
+    }
+    // One fixed style record per occurrence including the root.
+    for _ in 0..=rows {
+        fields(data, &[60, 9, 15, 15, 0, 0, 0])?;
+        if word(data)? != 0xbf80 {
+            return None;
+        }
+        fields(data, &[99, 0, 0])?;
+    }
+    fields(data, &[1, 1])?;
     if word(data)? != 4 {
         return None;
     }
@@ -340,9 +403,14 @@ pub(super) fn decode(
     bytes: &[u8],
     tree: &Tree,
     layout: &Layout,
-    visuals: &[u8],
+    visuals: &Visuals,
 ) -> Option<(Geometry, DisplayStates)> {
     let rows = &tree.rows;
+    let profile = Profile::for_rows(rows)?;
+    if visuals.header_tag != profile.header_tag() {
+        return None;
+    }
+    let nested = profile == Profile::Nested;
     let local = &layout.flat;
     let mut paths = Vec::new();
     let mut chains: Vec<Vec<(usize, String, usize)>> = Vec::new();
@@ -400,10 +468,10 @@ pub(super) fn decode(
             owners.insert(time, row.file.as_str());
         }
     }
-    visual::check(visuals, &chains, &groups, &owners)?;
+    visual::check(&visuals.data, &chains, &groups, &owners, profile)?;
     let root = enclosure(local.bounds, &top)?;
     let mut data = bytes;
-    environment(&mut data)?;
+    environment(&mut data, nested, rows.len())?;
     let start = bytes.len() - data.len();
     if word(&mut data)? != rows.len() + 1
         || [LEAF, STRIPS, b"\x38\x80\xff\xfe\xff"]
@@ -431,7 +499,7 @@ pub(super) fn decode(
         true,
     )?;
     details(&mut data, 0)?;
-    datums(&mut data, true, true)?;
+    datums(&mut data, true, nested)?;
     if word(&mut data)? != 0 {
         return None;
     }
@@ -514,7 +582,7 @@ pub(super) fn decode(
         }
     }
     fields(&mut data, &[0, 0, 0, 0, 8, 0, 0, 1, 0])?;
-    if !data.is_empty() || prototypes.len() != 5 {
+    if !data.is_empty() || prototypes.len() != if nested { 5 } else { 2 } {
         return None;
     }
     let leaves = graphics::Layout {

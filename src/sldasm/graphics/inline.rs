@@ -401,7 +401,7 @@ pub(in crate::sldasm) fn decode(
         return pair::decode(bytes, tree, layout);
     }
     if layout.version == 14000 {
-        return nested::decode(bytes, tree, layout, stamps.visuals.as_deref()?);
+        return nested::decode(bytes, tree, layout, stamps.visuals.as_ref()?);
     }
     let start = find(bytes, GROUP)?;
     let mut data = bytes.get(start.checked_sub(2)?..)?;

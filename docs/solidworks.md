@@ -118,6 +118,12 @@ the bounds of every group, the body and face records and the shared
 edges of adjacent faces. The mesh and per-part limits above apply;
 the visual-state stream is limited to 64 KiB. No linked files are needed.
 
+Two flat version-14000 layouts can also open independently: two distinct
+single-body parts, or one part followed by two placements of a second
+part. Each copy can be selected and hidden separately. These files need
+their own complete saved display and one all-visible Default state.
+Opening the larger assembly first is neither necessary nor sufficient.
+
 The version-17000 layout is an imported assembly with one embedded
 subassembly containing one visible part. Both placements must be identity
 transforms. Each assembly must have one current configuration and one
