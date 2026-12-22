@@ -3,7 +3,7 @@
 ## Saved assembly structure
 
 Open a supported `.sldasm` to browse the last saved configuration.
-**Components** lists occurrences, including repeated parts and subassemblies.
+In **Structure**, **Tree** lists occurrences, including repeated parts and subassemblies.
 Use **−** and **+** to fold or expand each copy of a subassembly separately.
 Search by instance name or filename. When present, **Hidden** and
 **Suppressed** filter the saved references. Counts cover the whole tree
@@ -15,6 +15,20 @@ and saved flags. Hidden rows are dimmed and suppressed rows struck through.
 The details say **by parent** when a flag comes only from an ancestor.
 These flags describe the saved references, not display-state overrides
 or a bill of materials. Folding or filtering never changes 3D visibility.
+
+Choose **Parts** to count copies across the entire saved tree, even
+when the file has no 3D preview. Each row represents one saved part
+model and its configuration. Equal filenames alone never combine rows.
+Subassemblies contribute their children, not an extra part. The most
+frequent parts appear first. Totals include hidden, suppressed, virtual
+and BOM-excluded references. They are **not** manufacturing quantities.
+
+Search by filename, instance or configuration. A match keeps the
+whole group's count. Select a part and use **◀** and **▶** to step
+through its copies. The path identifies the owning subassembly; hover
+to read long names. **Show in tree** reveals that exact occurrence.
+If a 3D mesh is available, choosing a display state transfers the
+selection without forcing a hidden copy to become visible.
 
 The image, if present, is a **static PNG saved by SOLIDWORKS**. Pan and
 zoom it like a picture. It may be out of date or show a different display

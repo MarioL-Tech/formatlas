@@ -1,6 +1,7 @@
 //! SOLIDWORKS saved occurrence inventory and display mesh. No link resolution or mates.
 mod container;
 mod graphics;
+mod parts;
 mod tree;
 
 pub(crate) use graphics::part::open as open_part;
@@ -66,12 +67,27 @@ pub struct Assembly {
 
 #[derive(Default)]
 struct Browse {
+    parts: bool,
+    part_query: String,
     query: String,
     filter: tree::Filter,
     collapsed: HashSet<usize>,
 }
 
 impl Browse {
+    fn select_parts(&mut self, tree: &tree::Tree, selected: Option<usize>) -> Option<usize> {
+        let i = selected.filter(|&i| !tree.rows[i].assembly)?;
+        if !self.part_query.is_empty()
+            && !tree
+                .matching_parts(&self.part_query)
+                .iter()
+                .any(|&(group, _)| tree.parts[group].copies.binary_search(&i).is_ok())
+        {
+            self.part_query.clear();
+        }
+        Some(i)
+    }
+
     fn filtering(&self) -> bool {
         self.filter != tree::Filter::All || !self.query.trim().is_empty()
     }
@@ -87,6 +103,7 @@ impl Browse {
     }
 
     fn reveal(&mut self, tree: &tree::Tree, i: usize) {
+        self.parts = false;
         if self.filtering() && !self.indices(tree).contains(&i) {
             self.query.clear();
             self.filter = tree::Filter::All;
@@ -108,6 +125,7 @@ impl SavedMesh {
     // Only the 3D tree includes the document root.
     fn enter_structure(&mut self, tree: &tree::Tree, browse: &mut Browse) -> Option<usize> {
         self.showing = false;
+        browse.parts = false;
         let i = self.model.selected_component()?.checked_sub(1)?;
         browse.reveal(tree, i);
         Some(i)
@@ -212,11 +230,13 @@ impl Assembly {
                 .default_width(310.0)
                 .width_range(180.0..=(width * 0.6).clamp(180.0, 600.0))
                 .show_inside(ui, |ui| {
-                    components(ui, &self.tree, &mut self.selected, &mut self.browse, reveal)
+                    self.scroll_to_selection =
+                        components(ui, &self.tree, &mut self.selected, &mut self.browse, reveal);
                 });
             picture.show(ui, path);
         } else {
-            components(ui, &self.tree, &mut self.selected, &mut self.browse, reveal);
+            self.scroll_to_selection =
+                components(ui, &self.tree, &mut self.selected, &mut self.browse, reveal);
         }
     }
 }
@@ -226,16 +246,45 @@ fn components(
     tree: &tree::Tree,
     selected: &mut Option<usize>,
     browse: &mut Browse,
-    reveal: bool,
-) {
+    mut reveal: bool,
+) -> bool {
     let rows = &tree.rows;
-    ui.strong(format!("Components · {}", rows.len()));
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_value(&mut browse.parts, false, format!("Tree · {}", rows.len()))
+            .changed()
+            && let Some(i) = *selected
+        {
+            browse.reveal(tree, i);
+            reveal = true;
+        }
+        if !tree.parts.is_empty()
+            && ui
+                .selectable_value(
+                    &mut browse.parts,
+                    true,
+                    format!("Parts · {}", tree.parts.len()),
+                )
+                .on_hover_text("Group part references by saved model and configuration.")
+                .changed()
+        {
+            *selected = browse.select_parts(tree, *selected);
+            reveal = selected.is_some();
+        }
+    });
     ui.add(egui::Label::new(format!("Configuration: {}", tree.configuration)).truncate());
     if tree.stale {
         ui.colored_label(
             ui.visuals().warn_fg_color,
             "Saved configuration needs an update.",
         );
+    }
+    if browse.parts {
+        if let Some(i) = parts::show(ui, tree, selected, &mut browse.part_query, reveal) {
+            browse.reveal(tree, i);
+            return true;
+        }
+        return false;
     }
     ui.weak("References only. Linked files were not opened.");
     ui.separator();
@@ -335,16 +384,7 @@ fn components(
     scroll.show_rows(ui, height, indices.len(), |ui, range| {
         for &i in &indices[range] {
             let row = &rows[i];
-            let mut text = RichText::new(&row.name);
-            if row.assembly {
-                text = text.strong();
-            }
-            if row.hidden {
-                text = text.weak();
-            }
-            if row.suppressed {
-                text = text.strikethrough();
-            }
+            let text = instance_label(row, &row.name);
             ui.push_id(i, |ui| {
                 ui.horizontal(|ui| {
                     ui.add_space(row.depth as f32 * 14.0);
@@ -366,4 +406,19 @@ fn components(
             });
         }
     });
+    false
+}
+
+fn instance_label(row: &tree::Row, name: &str) -> RichText {
+    let mut text = RichText::new(name);
+    if row.assembly {
+        text = text.strong();
+    }
+    if row.hidden {
+        text = text.weak();
+    }
+    if row.suppressed {
+        text = text.strikethrough();
+    }
+    text
 }
