@@ -112,6 +112,14 @@ Keep measurement pins temporary and tab-local by default.
   while switching flags on their tubes, braces and skins. The precedence
   of these settings isn't verified. Don't infer leaf visibility from the
   parent columns or the presence of a display record.
+  The four [exported STLs](https://github.com/ros/solidworks_urdf_exporter/tree/882169e28952f0d17c87d7eab98826454421aabf/examples/ORIGINAL_3_DOF_ARM/ORIGINAL_3_DOF_ARM_description/meshes)
+  independently match one base, three tubes and ten braces. All three
+  skins extend 10.549 mm beyond the corresponding exports along local Y.
+  That verifies the export, not the saved display. The URDF identifies
+  a modified build of [2742936](https://github.com/ros/solidworks_urdf_exporter/blob/274293663f4d36697d92c8d1ca7419370c47807d/SW2URDF/URDFExport/ExportHelper.cs#L194-L214);
+  that revision hides the assembly and shows selected components per
+  link before saving each STL. Do not treat the export as a snapshot
+  of either named display state.
 - **CAD-12 — [nested SOLIDWORKS Structure](solidworks.md#saved-assembly-structure):**
   individual branches fold independently. Search and saved reference
   filters reveal matching paths without changing the folds or mesh.
@@ -363,6 +371,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   The parent AmRx entry lists **zero** child bodies, so the standalone
   check cannot be applied there. Require independent in-file evidence
   for the complete visible body set; don't resolve the stored path.
+- **CAD-03 — HaptHexa Tibia (nested, blocked).** Both standalone sensor
+  boards match all five LWUFRx records and four local placements under
+  occurrence 31. Only the 56,840-byte board mesh appears byte-for-byte
+  in the parent, not the 75,608-byte variant. All 14 servo link records
+  also match at occurrence 16, yet the first body at 16:13 has two
+  draws instead of four. Parent × child reproduced every nested draw
+  matrix. Both subassemblies list zero child bodies in AmRx; the scene
+  has 30 nodes for 28 leaf paths. Even matching every cache link cannot
+  justify loading or substituting an external assembly.
 - **CAD-03 — Standalone mirrored servo.** A third HaptHexa save
   opens. Matched 14 body IDs and boxes at 13 placements, 77 draws
   and every emitted vertex and index. All 17,454 oriented triangles
