@@ -2,7 +2,7 @@ use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use eframe::egui;
 
-use crate::{cad_renderer::CadMesh, loaders::Job, step::Component};
+use crate::{cad_renderer::CadMesh, component_tree, loaders::Job, step::Component};
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -63,13 +63,7 @@ impl Panel {
         self.open = true;
         self.selected = Some(index);
         self.scroll_to_selection = true;
-        let mut depth = rows[index].depth;
-        for i in (0..index).rev() {
-            if rows[i].depth < depth {
-                self.collapsed.remove(&i);
-                depth = rows[i].depth;
-            }
-        }
+        component_tree::reveal(index, |i| rows[i].depth, &mut self.collapsed);
     }
 
     pub fn highlight(&self, rows: &[Component]) -> Option<Range<usize>> {
@@ -190,19 +184,7 @@ impl Panel {
     }
 
     fn visible_rows(&self, rows: &[Component]) -> Vec<usize> {
-        let mut hidden_below = usize::MAX;
-        let mut visible = Vec::new();
-        for (i, row) in rows.iter().enumerate() {
-            if row.depth <= hidden_below {
-                visible.push(i);
-                hidden_below = if self.collapsed.contains(&i) {
-                    row.depth
-                } else {
-                    usize::MAX
-                };
-            }
-        }
-        visible
+        component_tree::visible_rows(rows.iter().map(|row| row.depth), &self.collapsed)
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, rows: &[Component]) -> Option<String> {
@@ -259,20 +241,7 @@ impl Panel {
                             ui.horizontal(|ui| {
                                 ui.add_space(row.depth as f32 * 14.0);
                                 if is_group(rows, index) {
-                                    let collapsed = self.collapsed.contains(&index);
-                                    if ui
-                                        .add_sized(
-                                            [22.0, height],
-                                            egui::Button::new(if collapsed { "+" } else { "−" }),
-                                        )
-                                        .clicked()
-                                    {
-                                        if collapsed {
-                                            self.collapsed.remove(&index);
-                                        } else {
-                                            self.collapsed.insert(index);
-                                        }
-                                    }
+                                    component_tree::toggle(ui, index, &mut self.collapsed);
                                 } else {
                                     ui.add_space(22.0 + ui.spacing().item_spacing.x);
                                 }

@@ -172,19 +172,20 @@ fn inventory_selection_follows_the_occurrence_not_the_visibility_column() {
     view.choose_state(0, &mut selected);
     assert_eq!(view.model.selected_component(), Some(2));
     assert!(selected.is_none());
-    let mut query = String::from("Tile-1");
-    selected = view.enter_structure(&assembly.tree, &mut query);
+    let browse = &mut assembly.browse;
+    browse.query.push_str("Tile-1");
+    selected = view.enter_structure(&assembly.tree, browse);
     assert_eq!(selected, Some(1));
-    assert!(query.is_empty());
-    query.push_str("Tile-2");
+    assert!(browse.query.is_empty());
+    browse.query.push_str("Tile-2");
     view.choose_state(0, &mut selected);
-    assert_eq!(view.enter_structure(&assembly.tree, &mut query), Some(1));
-    assert_eq!(query, "Tile-2");
+    assert_eq!(view.enter_structure(&assembly.tree, browse), Some(1));
+    assert_eq!(browse.query, "Tile-2");
     view.choose_state(0, &mut selected);
     assert!(view.model.selected_component().is_none());
     view.model
         .apply_saved_visibility(&[true, false, true], Some(0));
-    assert_eq!(view.enter_structure(&assembly.tree, &mut query), None);
+    assert_eq!(view.enter_structure(&assembly.tree, browse), None);
 }
 
 #[test]

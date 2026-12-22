@@ -1,5 +1,6 @@
 mod browser;
 mod cad_renderer;
+mod component_tree;
 mod controls;
 mod dimensions;
 mod documents;

@@ -112,6 +112,13 @@ Keep measurement pins temporary and tab-local by default.
   while switching flags on their tubes, braces and skins. The precedence
   of these settings isn't verified. Don't infer leaf visibility from the
   parent columns or the presence of a display record.
+- **CAD-12 — [nested SOLIDWORKS Structure](solidworks.md#saved-assembly-structure):**
+  individual branches fold independently. Search and saved reference
+  filters reveal matching paths without changing the folds or mesh.
+  The ROS arm has 22 occurrences, five flagged hidden including the
+  two suppressed braces. The lathe below has six of each. The selected
+  occurrence distinguishes inherited flags from its own. This is not
+  a resolution of display-state precedence or new 3D coverage.
 - **CAD-12 — suppression cross-check:** in the version-11000
   [wood lathe](https://github.com/BootSkiing/Wood-Lathe/tree/a067024748715e590817a7c4bda281398c5dff99)
   all 27 display columns say Yes and all 27 visual keys have the same

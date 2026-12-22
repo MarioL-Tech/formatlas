@@ -25,20 +25,37 @@ pub(super) struct Tree {
     pub split: Option<Box<super::graphics::split::Layout>>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Filter {
+    #[default]
+    All,
+    Hidden,
+    Suppressed,
+}
+
+impl Filter {
+    pub fn matches(self, row: &Row) -> bool {
+        match self {
+            Self::All => true,
+            Self::Hidden => row.hidden,
+            Self::Suppressed => row.suppressed,
+        }
+    }
+}
+
 impl Tree {
     // Keep the path to each hit so identical children of repeated assemblies
     // remain distinguishable. Rows are in depth-first order.
-    pub fn matching_rows(&self, query: &str) -> Vec<usize> {
+    pub fn matching_rows(&self, query: &str, filter: Filter) -> Vec<usize> {
         let query = query.trim().to_lowercase();
-        if query.is_empty() {
-            return (0..self.rows.len()).collect();
-        }
         let mut indices = Vec::new();
         let mut depth = 0;
         for (i, row) in self.rows.iter().enumerate().rev() {
             if row.depth < depth
-                || row.name.to_lowercase().contains(&query)
-                || row.file.to_lowercase().contains(&query)
+                || (filter.matches(row)
+                    && (query.is_empty()
+                        || row.name.to_lowercase().contains(&query)
+                        || row.file.to_lowercase().contains(&query)))
             {
                 indices.push(i);
                 depth = row.depth;
@@ -58,6 +75,8 @@ pub(super) struct Row {
     pub assembly: bool,
     pub hidden: bool,
     pub suppressed: bool,
+    pub inherited_hidden: bool,
+    pub inherited_suppression: bool,
     pub excluded: bool,
     pub virtual_part: bool,
     pub flexible: bool,
@@ -400,6 +419,8 @@ fn expand(
             assembly: file.assembly,
             hidden,
             suppressed,
+            inherited_hidden: parent_hidden && !child.hidden,
+            inherited_suppression: parent_suppressed && !child.suppressed,
             excluded: child.excluded,
             virtual_part: child.virtual_part,
             flexible: child.flexible,
@@ -583,6 +604,8 @@ mod tests {
             assert!(!row.assembly && !row.excluded && !row.flexible);
         }
         assert!(inherited.hidden && inherited.suppressed && inherited.virtual_part);
+        assert!(inherited.inherited_hidden && inherited.inherited_suppression);
+        assert!(!first.inherited_hidden && !first.inherited_suppression);
         assert!(!visible.hidden && !visible.suppressed && visible.virtual_part);
         assert!(direct.hidden && !direct.suppressed && !direct.virtual_part);
     }
@@ -590,10 +613,48 @@ mod tests {
     #[test]
     fn filtering_keeps_parent_paths_for_repeated_children() {
         let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
-        assert_eq!(tree.matching_rows("pin-3"), [0, 1, 2, 3]);
-        assert_eq!(tree.matching_rows("SUB-2"), [2]);
-        assert_eq!(tree.matching_rows(" .SLDPRT "), [0, 1, 2, 3, 4]);
-        assert!(tree.matching_rows("example").is_empty());
+        assert_eq!(tree.matching_rows("pin-3", Filter::All), [0, 1, 2, 3]);
+        assert_eq!(tree.matching_rows("SUB-2", Filter::All), [2]);
+        assert_eq!(
+            tree.matching_rows(" .SLDPRT ", Filter::All),
+            [0, 1, 2, 3, 4]
+        );
+        assert!(tree.matching_rows("example", Filter::All).is_empty());
+    }
+
+    #[test]
+    fn filtering_distinguishes_hidden_from_suppressed_and_keeps_context() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        assert_eq!(tree.matching_rows("", Filter::Hidden), [0, 1, 4]);
+        assert_eq!(tree.matching_rows("pin", Filter::Suppressed), [0, 1]);
+        assert!(tree.matching_rows("Pin-5", Filter::Suppressed).is_empty());
+        let models = MODELS.replace(
+            r#"swIsVirtualComponent="YES"
+              swHidden="NO""#,
+            r#"swIsVirtualComponent="YES" swHidden="YES""#,
+        );
+        let tree = parse(document(&models, CONFIGS).as_bytes()).unwrap();
+        assert_eq!(tree.matching_rows("pin-3", Filter::Hidden), [0, 1, 2, 3]);
+        assert!(!tree.rows[2].hidden);
+        assert!(!tree.rows[1].inherited_hidden && tree.rows[1].inherited_suppression);
+    }
+
+    #[test]
+    fn filtering_temporarily_opens_paths_and_revealing_only_unfolds_ancestors() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        let mut browse = crate::sldasm::Browse::default();
+        browse.collapsed.extend([0, 2]);
+        assert_eq!(browse.indices(&tree), [0, 2, 4]);
+        browse.filter = Filter::Suppressed;
+        browse.query = "Pin".into();
+        assert_eq!(browse.indices(&tree), [0, 1]);
+        browse.reveal(&tree, 1);
+        assert!(browse.filtering());
+        assert_eq!(browse.collapsed.len(), 2);
+        browse.reveal(&tree, 3);
+        assert!(!browse.filtering());
+        assert_eq!(browse.indices(&tree), [0, 2, 3, 4]);
+        assert!(tree.rows[1].suppressed && !tree.rows[3].suppressed);
     }
 
     #[test]
