@@ -119,9 +119,10 @@ Keep measurement pins temporary and tab-local by default.
   normal, index and component range. Rejected 1,961 altered inputs.
   The two rear wheels can be isolated independently. No parent assembly,
   linked parts or native dimensions are used.
-- **CAD-12 — SOLIDWORKS robot assemblies, Structure only:**
+- **CAD-12 — SOLIDWORKS robot assemblies:**
   [ArmRobot3DOF](https://github.com/trandangtrungduc/ArmRobot3DOF/tree/575042404e7b44d76e9f8a0a4c77eb8d68807ac4)
-  has five distinct version-11000 parts and no linked display state.
+  now opens in 3D from its own saved mesh. It has five distinct
+  version-11000 parts and no linked display state.
   All 127 face tables, support records and 284 face adjacencies agree
   with the separate parts. An independent reconstruction retained
   4,526 vertices and 3,400 triangles with positive winding after packing.
@@ -133,15 +134,18 @@ Keep measurement pins temporary and tab-local by default.
   between `CMgr` and `VisualStates`. A separate configuration flag
   distinguishes the six hidden **and** suppressed lathe rows. These
   examples cannot distinguish hiding alone from suppression alone.
-  The diagnostic join rejected 369 alterations, but the unlinked layout
-  still needs a bounded reader for both archives and its extra face
-  arrays. Do not ignore the opaque fields or assume their polarity.
+  The unlinked reader requires agreement across the complete configuration
+  and visual archives, the XML state and all five placement records.
+  It checks the nine paired face arrays and preserves the original
+  triangles, including a narrow facet with positive winding. No hidden,
+  suppressed or mixed-state layouts are admitted on this path.
   The standalone base display misses its measured bounds by 0.216 mm;
   its conversion passes the face checks but reports an unchecked
   extrusion profile and unresolved sketch handles. Keep it refused.
   The version-14000 [KUKA assembly](https://github.com/bharadwaj-chukkala/ROS-Simulation-of-KUKA-LBR-iiwa-manipulator-/tree/62984469290956b7da36a2240e22f8f428c1499f)
-  matches all eight placements, but seven parts have unmatched triangle
-  edges. Of 98,477 triangles, 13 oppose all three stored normals.
+  remains Structure-only. All eight placements match, but seven parts
+  have unmatched triangle edges. Of 98,477 triangles, 13 oppose all
+  three stored normals.
   Do not repair them or omit the affected parts.
 - **CAD-12 — version-10000 standalone SOLIDWORKS solids:** two of the
   ten referenced servo parts above open independently. The nine-tooth

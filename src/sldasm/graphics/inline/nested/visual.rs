@@ -1,4 +1,4 @@
-//! Bounded v14000 VisualStates grammar for one all-visible display state.
+//! Bounded VisualStates grammars for one all-visible display state.
 use super::super::super::{fields, string, uint, word};
 use super::Profile;
 
@@ -221,16 +221,16 @@ impl Archive<'_> {
             .then_some(())
     }
 
-    fn tail(&mut self, properties: usize, profile: Profile) -> Option<()> {
+    fn tail(&mut self, properties: usize, profile: Option<Profile>) -> Option<()> {
         // The nested layout has two triples with two bindings per feature.
         // The compact layouts have a single binding, a shared attribute
         // for the three planes and at most one preceding feature. These
         // are feature IDs, not component IDs.
-        let nested = profile == Profile::Nested;
+        let nested = profile == Some(Profile::Nested);
         let extra = match profile {
-            Profile::Nested => 3,
-            Profile::Pair => 1,
-            Profile::Repeated => 0,
+            Some(Profile::Nested) => 3,
+            Some(Profile::Pair) => 1,
+            Some(Profile::Repeated) | None => 0,
         };
         fields(&mut self.data, &[extra + 3])?;
         let mut previous = usize::MAX;
@@ -244,7 +244,7 @@ impl Archive<'_> {
                 self.prefix(&[if nested { flag } else { 0 }])?;
                 self.prefix(&[0; 11])?;
                 self.prefix(&[255; 16])?;
-                self.prefix(&[0; 20])?;
+                self.prefix(if profile.is_some() { &[0; 20] } else { &[0; 8] })?;
                 let id = uint(&mut self.data)?;
                 let stamp = uint(&mut self.data)?;
                 if id == 0 || id >= previous || stamp == 0 {
@@ -346,7 +346,100 @@ pub(super) fn check(
         }
         a.label(depth, groups[i])?;
     }
-    a.tail(properties, profile)
+    a.tail(properties, Some(profile))
+}
+
+// The unlinked 11000 archive has a shorter feature and extension
+// grammar. Reconcile the two opaque fields with CMgr by occurrence ID;
+// they are not visibility bits. Every occurrence must share the same
+// shown attribute, not just a state label or a similar feature name.
+pub(in crate::sldasm::graphics::inline) fn unlinked_state(
+    bytes: &[u8],
+    layout: &super::Layout,
+    tree: &super::Tree,
+    mut bindings: super::super::unlinked::Bindings,
+) -> Option<()> {
+    let owners = super::HashMap::from([(layout.created, layout.file.as_str())]);
+    let mut a = Archive {
+        data: bytes,
+        owners: &owners,
+        slots: vec![Slot::Class("")],
+    };
+    fields(&mut a.data, &[11000, 0])?;
+    a.fresh("visStateKeyData_c")?;
+    fields(&mut a.data, &[5, 0, 1, 0, 1, 1, 1, 1])?;
+    (string(&mut a.data)? == DISPLAY).then_some(())?;
+    fields(&mut a.data, &[0, 0, 0, tree.rows.len()])?;
+    let (mut properties, mut visual, mut label) = (0, 0, 0);
+    let mut handles = None;
+    for i in 0..tree.rows.len() {
+        a.fresh("moContextChainComponent_c")?;
+        a.prefix(&[0, 0])?;
+        a.fresh("moReferenceChain_c")?;
+        a.prefix(&[1, 0])?;
+        a.fresh("moExtFeatureList_c")?;
+        fields(&mut a.data, &[1])?;
+        a.fresh(FEATURE)?;
+        let pair = (a.text()?, a.text()?);
+        if *handles.get_or_insert(pair) != pair
+            || !matches!(&a.slots[pair.0], Slot::Text(s) if s.is_empty())
+            || !matches!(&a.slots[pair.1], Slot::Text(s) if *s == layout.flat.name)
+        {
+            return None;
+        }
+        a.prefix(&[3, 0, 0])?;
+        fields(&mut a.data, &[layout.created])?;
+        for _ in 0..3 {
+            a.prefix(EMPTY)?;
+        }
+        a.prefix(END)?;
+        let byte = *a.data.split_off_first()?;
+        let id = uint(&mut a.data)?;
+        let (expected, extension) = bindings.remove(&id)?;
+        let index = layout.flat.parts.iter().position(|p| p.id as usize == id)?;
+        a.fresh(TEXT)?;
+        if byte != expected || string(&mut a.data)? != tree.rows.get(index)?.name {
+            return None;
+        }
+        a.prefix(&[0; 2])?;
+        a.prefix(END)?;
+        fields(&mut a.data, &[0])?;
+        a.prefix(EMPTY)?;
+        a.prefix(END)?;
+        fields(&mut a.data, &[203])?;
+        a.fresh("moExtObject_c")?;
+        a.reference(pair.0)?;
+        a.reference(pair.1)?;
+        a.prefix(&[3, 0, 0])?;
+        fields(&mut a.data, &[layout.created])?;
+        a.prefix(EMPTY)?;
+        a.prefix(EMPTY)?;
+        a.prefix(&[0])?;
+        super::take(&mut a.data, 8)?; // opaque extension payload
+        fields(&mut a.data, &[1])?;
+        a.prefix(END)?;
+        a.prefix(EMPTY)?;
+        a.prefix(END)?;
+        fields(&mut a.data, &extension)?;
+        fields(&mut a.data, &[1, 1, 3])?;
+        if i == 0 {
+            properties = a.fresh("visStateVisualPropertiesAttribute_c")?;
+            fields(&mut a.data, &[1])?;
+            a.prefix(&[0; 2])?;
+            visual = a.fresh(VISUAL)?;
+            fields(&mut a.data, &[1, 1, 6, 0, 1])?;
+            label = a.fresh(LABEL)?;
+            fields(&mut a.data, &[1])?;
+            (string(&mut a.data)? == PART_DISPLAY).then_some(())?;
+            fields(&mut a.data, &[1])?;
+        } else {
+            a.reference(properties)?;
+            a.reference(visual)?;
+            a.reference(label)?;
+        }
+    }
+    bindings.is_empty().then_some(())?;
+    a.tail(properties, None)
 }
 
 #[cfg(test)]
@@ -418,7 +511,7 @@ mod tests {
                 owners: &super::super::HashMap::new(),
                 slots: vec![Slot::Class(""), Slot::Object("properties")],
             }
-            .tail(1, profile)
+            .tail(1, Some(profile))
         };
         assert_eq!(check(&data, Profile::Repeated), Some(()));
         assert_eq!(check(&data, Profile::Pair), None);

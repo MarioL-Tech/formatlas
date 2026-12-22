@@ -96,16 +96,25 @@ and the packed positions agree exactly. This comparison never moves a
 vertex. Repeated, virtual and nested components aren't supported by
 this layout. No linked part or texture file is opened.
 
-Selected version-11000 flat assemblies can also open in 3D. They need
-one current configuration with one linked, all-visible state. The saved
-display must contain two or three distinct single-body parts before
+Selected version-11000 flat assemblies can also open in 3D. One layout
+requires a single linked, all-visible state in the current configuration.
+Its display must contain two or three distinct single-body parts before
 any repeated placements. The reader matches the XML and display records
 to the model and update stamps, checks face IDs, bounds, edge pairing
 and winding, and verifies that the placed meshes retain their endpoints
 at display precision. Material records are skipped without opening texture
 files. The same overall mesh limits apply, with at most 1,024 faces
-and 100,000 triangles per distinct part. Other layouts, including
-virtual parts, still need STEP for 3D.
+and 100,000 triangles per distinct part. Virtual parts still need STEP
+for 3D.
+
+One version-11000 layout without a display-state link also opens in 3D:
+five distinct single-body parts, one current Default configuration and
+one all-visible saved state. Formatlas checks the configuration and
+visual records (up to 64 KiB each) against the component IDs, names and
+document stamps. It verifies all five placements and checks the shared
+face boundaries against the saved triangles. If those checks fail,
+you can still browse a valid Structure. This displays the assembly's own
+saved mesh, not the current contents of the five part files.
 
 One version-14000 nested layout also opens in 3D. It has six top-level
 occurrences, including three subassemblies, with ten placed parts in

@@ -22,6 +22,13 @@ pub(super) struct Stamps {
     pub modified: usize,
     pub root: usize,
     pub visuals: Option<Visuals>,
+    pub unlinked: Option<Unlinked>,
+}
+
+pub(super) struct Unlinked {
+    pub header: Vec<u8>,
+    pub config: Vec<u8>,
+    pub visual: Vec<u8>,
 }
 
 pub(super) struct Visuals {
@@ -177,6 +184,10 @@ fn members(
     let mut model_stamps = Vec::new();
     let mut headers = Vec::new();
     let mut visuals = Vec::new();
+    let mut configs = Vec::new();
+    let mut config_headers = Vec::new();
+    let mut model_headers = Vec::new();
+    let mut assembly_visuals = Vec::new();
     let mut embedded_part = false;
     let mut display_stamps = Vec::new();
     let mut face_members = Vec::new();
@@ -224,6 +235,14 @@ fn members(
             headers.push((payload, h));
         } else if matches(b"ThirdPtyStore/VisualStates") {
             visuals.push((payload, h));
+        } else if matches(b"Contents/CMgr") {
+            configs.push((payload, h));
+        } else if matches(b"Contents/CMgrHdr2") {
+            config_headers.push((payload, h));
+        } else if matches(b"Contents/Config-0-ModelHeader") {
+            model_headers.push((payload, h));
+        } else if matches(b"_MO_VERSION_11000/AssyVisualData") {
+            assembly_visuals.push((payload, h));
         } else if starts(b"VirtualComp")
             || (check_part.is_some() && (starts(b"ImportedComp") || starts(b"FaceTessellations")))
         {
@@ -324,6 +343,45 @@ fn members(
                 });
             }
         }
+        // Independent of the linked 11000 layout and of standalone parts.
+        // Never substitute an inferred display state when a stream is missing.
+        let unlinked = (|| {
+            if *version != 11000 || !with_image || embedded_part {
+                return None;
+            }
+            let single = |entries: &[(&[u8], &[u8])], limit| {
+                let [(payload, h)] = entries else { return None };
+                inflate(payload, h, limit)
+            };
+            let header = single(&headers, MIB)?;
+            let config_model = single(&model_headers, MIB)?;
+            let manager = single(&config_headers, 1024)?;
+            // The active model header repeats Header2 except for one
+            // layout word. Both also carry the body property timestamp.
+            let properties = header.len().checked_sub(196)?;
+            let tag = header.len() - 120;
+            let suffix = &header[header.len() - 150..];
+            if !header.starts_with(b"\xff\xff\x01\0\x0a\0moHeader_c")
+                || config_model.len() != header.len()
+                || config_model[..tag] != header[..tag]
+                || long(&config_model, tag) != 5
+                || config_model[tag + 4..] != header[tag + 4..]
+                || manager.get(117..121)? != &header[properties..properties + 4]
+                || suffix[..4] != *model.get(8..12)?
+                || suffix[4..12] != [0; 8]
+                || suffix[12..16] != *model.get(..4)?
+                || suffix[16..30] != [0; 14]
+                || long(suffix, 30) != 1
+                || single(&assembly_visuals, 64)? != [0; 4]
+            {
+                return None;
+            }
+            Some(Unlinked {
+                header: manager,
+                config: single(&configs, 64 * 1024)?,
+                visual: single(&visuals, 64 * 1024)?,
+            })
+        })();
         (*version != 0
             && model.len() == 12
             && update.len() == 6
@@ -335,6 +393,7 @@ fn members(
             modified: long(&model, 4),
             root: long(&model, 8),
             visuals: visual_data,
+            unlinked,
         })
     })();
     let part_version = if let Some(check) = check_part {

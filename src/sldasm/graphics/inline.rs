@@ -8,10 +8,12 @@ use crate::sldasm::container::Stamps;
 
 mod nested;
 mod pair;
+mod unlinked;
 
 #[derive(Debug)]
 pub(in crate::sldasm) struct Layout {
     version: u32,
+    unlinked: bool,
     flat: super::Layout,
     file: String,
     created: usize,
@@ -35,10 +37,15 @@ pub(in crate::sldasm) fn layout(
     };
     let version = root.document().root_element().attribute("swVersion")?;
     let link = config.attribute("swLinkDS");
+    let unlinked = version == "11000" && link.is_none();
     let version = match version {
         "9000" if link.is_none() && rows.len() == 2 && files == 3 => 9000,
         "10000" if link.is_none() && (2..=10).contains(&rows.len()) && files == rows.len() + 1 => {
             10000
+        }
+        "11000" if unlinked && files == 6 && rows.len() == 5 => {
+            unlinked::inventory(root, config, objects, rows, state)?;
+            11000
         }
         "11000" if (3..=4).contains(&files) && link?.strip_suffix(',')? == state => 11000,
         _ => return None,
@@ -80,6 +87,7 @@ pub(in crate::sldasm) fn layout(
         && file.rsplit_once('.')?.0 == flat.name)
         .then(|| Layout {
             version,
+            unlinked,
             flat,
             file: file.into(),
             created,
@@ -403,8 +411,16 @@ pub(in crate::sldasm) fn decode(
     if layout.version == 14000 {
         return nested::decode(bytes, tree, layout, stamps.visuals.as_ref()?);
     }
-    let start = find(bytes, GROUP)?;
-    let mut data = bytes.get(start.checked_sub(2)?..)?;
+    let (mut data, stamp) = if layout.unlinked {
+        let stamp = unlinked::check(tree, layout, stamps)?;
+        let mut data = bytes;
+        nested::environment(&mut data, false, tree.rows.len(), true)?;
+        (data, Some(stamp))
+    } else {
+        let start = find(bytes, GROUP)?;
+        (bytes.get(start.checked_sub(2)?..)?, None)
+    };
+    let start = bytes.len() - data.len();
     if word(&mut data)? != flat.parts.len() + 1
         || [LEAF, super::STRIPS, b"\x38\x80\xff\xfe\xff"]
             .iter()
@@ -416,16 +432,20 @@ pub(in crate::sldasm) fn decode(
     if string(&mut data)? != flat.name {
         return None;
     }
-    root_placement(&mut data, flat)?;
-    identity(
-        &mut data,
-        &tree.configuration,
-        &layout.file,
-        stamps.root,
-        4,
-        NONE,
-        false,
-    )?;
+    if layout.unlinked {
+        unlinked::root(&mut data, bytes, layout)?;
+    } else {
+        root_placement(&mut data, flat)?;
+        identity(
+            &mut data,
+            &tree.configuration,
+            &layout.file,
+            stamps.root,
+            4,
+            NONE,
+            false,
+        )?;
+    }
     if word(&mut data)? != 0 {
         return None;
     }
@@ -447,27 +467,35 @@ pub(in crate::sldasm) fn decode(
             return None;
         }
         placement(&mut data, p.rotation, p.translation, p.bounds)?;
-        identity(
-            &mut data,
-            &row.configuration,
-            &row.file,
-            p.stamp,
-            layout.part_times[i],
-            p.id as usize,
-            first,
-        )?;
-        if let Some(&(alias, _)) = prototypes.get(&p.model) {
-            if word(&mut data)? != alias {
+        if let Some(stamp) = stamp {
+            unlinked::leaf(&mut data, row, p, layout.part_times[i], first)?;
+            let mesh = unlinked::prototype(&mut data, &mut prop_class, stamp, p.bounds)?;
+            if prototypes.insert(p.model, (0, mesh)).is_some() {
                 return None;
             }
-            repeated = true;
         } else {
-            if repeated || prototypes.len() >= 3 {
-                return None;
+            identity(
+                &mut data,
+                &row.configuration,
+                &row.file,
+                p.stamp,
+                layout.part_times[i],
+                p.id as usize,
+                first,
+            )?;
+            if let Some(&(alias, _)) = prototypes.get(&p.model) {
+                if word(&mut data)? != alias {
+                    return None;
+                }
+                repeated = true;
+            } else {
+                if repeated || prototypes.len() >= 3 {
+                    return None;
+                }
+                let (mesh, count) = prototype(&mut data, &mut prop_class)?;
+                prototypes.insert(p.model, (object, mesh));
+                object += count + if first { 8 } else { 5 };
             }
-            let (mesh, count) = prototype(&mut data, &mut prop_class)?;
-            prototypes.insert(p.model, (object, mesh));
-            object += count + if first { 8 } else { 5 };
         }
         fields(&mut data, &[NONE, 0, 0, 0, 1, 0])?;
     }
