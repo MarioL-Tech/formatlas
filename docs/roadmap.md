@@ -89,6 +89,10 @@ Keep measurement pins temporary and tab-local by default.
   unsupported: unverified profiles, feature or carrier losses, unequal
   moments or more than 512 faces. Assembly graphics do not establish
   standalone eligibility. These previews have no CAD dimensions.
+  The repository's separate, unreferenced gear shares a creation time
+  with one referenced gear but has 483 rather than 544 faces and a
+  different volume. It reports an unread operand despite successful
+  conversion. Do not substitute it or waive that diagnostic.
 - **CAD-12 — version-10000 virtual parts remain Structure-only:** in
   [CodeStack](https://github.com/xarial/codestack/tree/0cde3849a184cdbbface61238ef431a6ebb9d530)
   the rotated and translated assemblies each embed one visible six-face
@@ -108,6 +112,15 @@ Keep measurement pins temporary and tab-local by default.
   while switching flags on their tubes, braces and skins. The precedence
   of these settings isn't verified. Don't infer leaf visibility from the
   parent columns or the presence of a display record.
+- **CAD-12 — suppression cross-check:** in the version-11000
+  [wood lathe](https://github.com/BootSkiing/Wood-Lathe/tree/a067024748715e590817a7c4bda281398c5dff99)
+  all 27 display columns say Yes and all 27 visual keys have the same
+  state flags. Six references are nevertheless hidden and suppressed.
+  Their empty records have identity placement, inverted bounds (+1 to
+  −1) and radius −2, exactly like the two suppressed ROS braces. The
+  other 21 placements agree with XML. Keep the lathe Structure-only:
+  among 242,498 prototype triangles one opposes all three saved normals,
+  and four other prototypes fail edge pairing.
 
 An isolated Open Cascade XCAF probe resolved a two-level STEP assembly
 with four occurrences of one block. The ordinary mesh reader reproduced
