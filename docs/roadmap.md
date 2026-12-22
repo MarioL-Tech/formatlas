@@ -102,6 +102,17 @@ Keep measurement pins temporary and tab-local by default.
   Rejected 2,167 alterations. Repeated groups and their parts can be
   isolated independently. No linked reads or dimensions. Other nested
   display-state combinations still need separate visibility evidence.
+- **CAD-12 — standalone SOLIDWORKS axle assemblies:** both version-14000
+  axle files from the same toy car open independently. The front has
+  two parts (910 vertices, 698 triangles); the rear has three placements
+  of two parts (5,730 vertices, 4,832 triangles). All 27 prototype face
+  tables match the separate parts and all five local placements agree
+  with the parent assembly. The rear header tag is 4, not the occurrence
+  count of 3. Check each layout's own header, feature bindings, saved
+  state and repeated prototype references. Verified every packed vertex,
+  normal, index and component range. Rejected 1,961 altered inputs.
+  The two rear wheels can be isolated independently. No parent assembly,
+  linked parts or native dimensions are used.
 - **CAD-12 — version-10000 standalone SOLIDWORKS solids:** two of the
   ten referenced servo parts above open independently. The nine-tooth
   gear has 56 faces and 162 edges; the shaft has three faces and three

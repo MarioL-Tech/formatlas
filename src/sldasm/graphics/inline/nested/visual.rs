@@ -1,8 +1,8 @@
-//! Bounded v14000 VisualStates grammar for one all-visible nested display state.
+//! Bounded v14000 VisualStates grammar for one all-visible display state.
 use super::super::super::{fields, string, uint, word};
+use super::Profile;
 
 type Node = (usize, String, usize);
-const ROWS: usize = 13;
 const DISPLAY: &str = "Display State-1";
 const PART_DISPLAY: &str = "<Default>_Display State 1";
 const TEXT: &str = "moCStringHandle_c";
@@ -150,7 +150,7 @@ impl Archive<'_> {
         Some(i)
     }
 
-    fn matches(&self, feature: usize, node: &Node, depth: usize) -> bool {
+    fn matches(&self, feature: usize, node: &Node, root_feature: bool) -> bool {
         let Slot::Feature {
             id,
             name,
@@ -162,7 +162,7 @@ impl Archive<'_> {
         };
         id == node.0
             && stamp == node.2
-            && (depth == 0 || kind == 0)
+            && (root_feature || kind == 0)
             && matches!(&self.slots[name], Slot::Text(text) if *text == node.1)
     }
 
@@ -183,11 +183,14 @@ impl Archive<'_> {
         Some((features, depth))
     }
 
-    fn extension(&mut self, stamp: usize) -> Option<()> {
+    fn extension(&mut self, stamp: usize, profile: Profile) -> Option<()> {
         fields(&mut self.data, &[0])?;
         self.prefix(EMPTY)?;
         self.prefix(END)?;
-        fields(&mut self.data, &[101])?;
+        fields(
+            &mut self.data,
+            &[if profile == Profile::Pair { 203 } else { 101 }],
+        )?;
         self.fresh("moExtObject_c")?;
         (self.document(false)? == stamp).then_some(())?;
         for _ in 0..3 {
@@ -218,20 +221,27 @@ impl Archive<'_> {
             .then_some(())
     }
 
-    fn tail(&mut self, properties: usize) -> Option<()> {
-        // The v14000 tail has six feature records: two triples with distinct
-        // unit flags and one shared visual attribute per triple. As in
-        // part::single_state, these feature IDs are not component swIDs.
-        // Their stamps likewise do not join the instance creation stamps.
-        fields(&mut self.data, &[6])?;
+    fn tail(&mut self, properties: usize, profile: Profile) -> Option<()> {
+        // The nested layout has two triples with two bindings per feature.
+        // The compact layouts have a single binding, a shared attribute
+        // for the three planes and at most one preceding feature. These
+        // are feature IDs, not component IDs.
+        let nested = profile == Profile::Nested;
+        let extra = match profile {
+            Profile::Nested => 3,
+            Profile::Pair => 1,
+            Profile::Repeated => 0,
+        };
+        fields(&mut self.data, &[extra + 3])?;
         let mut previous = usize::MAX;
-        for flag in [1u8, 0] {
+        let mut plane_stamp = None;
+        for (flag, count) in [(1u8, extra), (0, 3)] {
             let mut visual = 0;
-            for j in 0..3 {
+            for j in 0..count {
                 self.fresh("moCompFeature_c")?;
                 self.fresh("moUnitComponent_c")?;
                 self.prefix(&[0; 31])?;
-                self.prefix(&[flag])?;
+                self.prefix(&[if nested { flag } else { 0 }])?;
                 self.prefix(&[0; 11])?;
                 self.prefix(&[255; 16])?;
                 self.prefix(&[0; 20])?;
@@ -240,8 +250,14 @@ impl Archive<'_> {
                 if id == 0 || id >= previous || stamp == 0 {
                     return None;
                 }
+                if !nested
+                    && flag == 0
+                    && (id != 5 - j || stamp != *plane_stamp.get_or_insert(stamp))
+                {
+                    return None;
+                }
                 previous = id;
-                fields(&mut self.data, &[2, 1, 2])?;
+                fields(&mut self.data, &[if nested { 2 } else { 1 }, 1, 2])?;
                 self.reference(properties)?;
                 if j == 0 {
                     visual = self.fresh(VISUAL)?;
@@ -249,9 +265,11 @@ impl Archive<'_> {
                 } else {
                     self.reference(visual)?;
                 }
-                fields(&mut self.data, &[2, 2])?;
-                self.reference(properties)?;
-                self.reference(visual)?;
+                if nested {
+                    fields(&mut self.data, &[2, 2])?;
+                    self.reference(properties)?;
+                    self.reference(visual)?;
+                }
             }
         }
         fields(&mut self.data, &[0, 0])?;
@@ -264,14 +282,20 @@ pub(super) fn check(
     expected: &[Vec<Node>],
     groups: &[bool],
     owners: &super::HashMap<usize, &str>,
+    profile: Profile,
 ) -> Option<()> {
+    let (rows, assembly_count, top) = match profile {
+        Profile::Pair => (2, 0, 2),
+        Profile::Repeated => (3, 0, 3),
+        Profile::Nested => (13, 3, 6),
+    };
     let root_stamp = expected.first()?.first()?.2;
     if bytes.len() > 64 * 1024
         || root_stamp == 0
-        || expected.len() != ROWS
-        || groups.len() != ROWS
-        || groups.iter().filter(|&&group| group).count() != 3
-        || expected.iter().filter(|chain| chain.len() == 1).count() != 6
+        || expected.len() != rows
+        || groups.len() != rows
+        || groups.iter().filter(|&&group| group).count() != assembly_count
+        || expected.iter().filter(|chain| chain.len() == 1).count() != top
         || expected.iter().zip(groups).any(|(chain, &group)| {
             !(1..=2).contains(&chain.len())
                 || chain[0].2 != root_stamp
@@ -294,22 +318,21 @@ pub(super) fn check(
     a.fresh("visStateKeyData_c")?;
     fields(&mut a.data, &[5, 0, 1, 0, 1, 1, 1, 1])?;
     (string(&mut a.data)? == DISPLAY).then_some(())?;
-    fields(&mut a.data, &[0, 0, 0, ROWS])?;
+    fields(&mut a.data, &[0, 0, 0, rows])?;
     let (mut properties, mut visual) = (0, 0);
-    let mut seen = [false; ROWS];
-    for row in 0..ROWS {
+    let mut seen = vec![false; rows];
+    for row in 0..rows {
         let (features, depth) = a.context()?;
         let i = expected.iter().position(|chain| {
             chain.len() == depth
-                && chain
-                    .iter()
-                    .enumerate()
-                    .all(|(j, node)| a.matches(features[j], node, j))
+                && chain.iter().enumerate().all(|(j, node)| {
+                    a.matches(features[j], node, profile == Profile::Nested && j == 0)
+                })
         })?;
         if std::mem::replace(&mut seen[i], true) {
             return None;
         }
-        a.extension(root_stamp)?;
+        a.extension(root_stamp, profile)?;
         fields(&mut a.data, &[1, 1, 3])?;
         if row == 0 {
             properties = a.fresh("visStateVisualPropertiesAttribute_c")?;
@@ -323,7 +346,7 @@ pub(super) fn check(
         }
         a.label(depth, groups[i])?;
     }
-    a.tail(properties)
+    a.tail(properties, profile)
 }
 
 #[cfg(test)]
@@ -361,6 +384,50 @@ mod tests {
         assert_eq!(a.text(), None);
         assert_eq!(a.text(), None);
         assert!(a.data.is_empty());
+    }
+
+    #[test]
+    fn compact_tail_shares_one_plane_attribute_and_stamp() {
+        let mut data = 3u32.to_le_bytes().to_vec();
+        let mut stamps = Vec::new();
+        for id in (3u32..=5).rev() {
+            if id == 5 {
+                definition(&mut data, "moCompFeature_c");
+                definition(&mut data, "moUnitComponent_c");
+            } else {
+                data.extend([2, 128, 4, 128]);
+            }
+            data.extend([0; 43]);
+            data.extend([255; 16]);
+            data.extend([0; 20]);
+            data.extend(id.to_le_bytes());
+            stamps.push(data.len());
+            data.extend([17u32, 1, 1, 2].into_iter().flat_map(u32::to_le_bytes));
+            data.extend([1, 0]);
+            if id == 5 {
+                definition(&mut data, VISUAL);
+                data.extend([1u32, 0, 6, 1, 0].into_iter().flat_map(u32::to_le_bytes));
+            } else {
+                data.extend([7, 0]);
+            }
+        }
+        data.extend([0; 8]);
+        let check = |data: &[u8], profile| {
+            Archive {
+                data,
+                owners: &super::super::HashMap::new(),
+                slots: vec![Slot::Class(""), Slot::Object("properties")],
+            }
+            .tail(1, profile)
+        };
+        assert_eq!(check(&data, Profile::Repeated), Some(()));
+        assert_eq!(check(&data, Profile::Pair), None);
+        assert_eq!(check(&data, Profile::Nested), None);
+        for index in stamps.into_iter().chain([data.len() - 10, data.len() - 1]) {
+            let mut changed = data.clone();
+            changed[index] ^= 1;
+            assert_eq!(check(&changed, Profile::Repeated), None);
+        }
     }
 
     #[test]

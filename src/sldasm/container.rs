@@ -21,7 +21,12 @@ pub(super) struct Stamps {
     pub created: usize,
     pub modified: usize,
     pub root: usize,
-    pub visuals: Option<Vec<u8>>,
+    pub visuals: Option<Visuals>,
+}
+
+pub(super) struct Visuals {
+    pub header_tag: usize,
+    pub data: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,19 +310,18 @@ fn members(
                 return None;
             }
             if *version == 14000 {
-                // This layout has one context chain per placed occurrence
-                // and no separate or embedded graphics.
+                // The header tag is layout-specific, not an occurrence
+                // count. Check it together with the visual-state grammar.
                 let [(payload, h)] = visuals.as_slice() else {
                     return None;
                 };
-                if embedded_part
-                    || !imports.is_empty()
-                    || !face_members.is_empty()
-                    || long(suffix, 30) != 13
-                {
+                if embedded_part || !imports.is_empty() || !face_members.is_empty() {
                     return None;
                 }
-                visual_data = Some(inflate(payload, h, 64 * 1024)?);
+                visual_data = Some(Visuals {
+                    header_tag: long(suffix, 30),
+                    data: inflate(payload, h, 64 * 1024)?,
+                });
             }
         }
         (*version != 0
