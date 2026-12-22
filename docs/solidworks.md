@@ -220,6 +220,25 @@ area and tight bounds. Several hole bottoms can share a plane, but each
 face must match separately. Area and volume must agree within 0.001%,
 bounds within 0.001 mm. The preview has no native CAD measurements.
 
+### Saved solids with incomplete sketch history
+
+Two more single-state layouts can show the saved solid even when a
+sketch or cut cannot be replayed. Formatlas never guesses the operation.
+It checks the current Default configuration, the saved display records
+and their feature references. For version 11000 the main and active
+configuration headers must also agree. The display cache must be
+present and readable, but its triangles do not define the solid.
+
+Unlike the symmetric cases, these conversions require complete mass
+properties. The same solid and individual face checks apply, including
+the 0.001 mm bounds limit. If conversion fails, version 11000 can still
+show an independently checked saved mesh. Version 10000 cannot.
+
+Verified the version-10000 BALL-E servo arm (11 faces) and a version-11000
+robot base (25 faces). The base's stored mesh misses the solid bounds by
+0.216 mm. It still fails the mesh check; the converted solid passes.
+Opening a part does not establish that its assembly can open in 3D.
+
 ## Older part meshes
 
 For selected version-9000 and version-11000 parts the toolbar says **Experimental saved

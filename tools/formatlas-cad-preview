@@ -164,9 +164,8 @@ SOLIDWORKS_EXPORT = {
     ("export", "evaluation.missing", "warning", "parametric_record_omitted"),
 }
 
-# Legacy conversion does not tolerate unknown rollback, suppression,
-# feature operations, geometry or presentation. Only retained history,
-# sketch constraints and unrelated CAM records were observed.
+# Symmetric legacy parts: only retained history, sketch constraints and
+# unrelated CAM records. Never accept unknown rollback or suppression.
 LEGACY_SKETCH = {
     ("sldprt", "design.sketch-helper-left-out", "warning", "decode_diagnostic"),
     ("sldprt", "design.sketch-relation-native", "warning", "decode_diagnostic"),
@@ -177,6 +176,21 @@ LEGACY_SOLID_DECODE = LEGACY_SKETCH | {
 } | {
     ("sldprt", code, "warning", "process_record_omitted")
     for code in ("cam.tools-native", "cam.crib-native", "cam.post-native", "cam.member-unsupported")
+}
+
+# These diagnostics concern replaying a sketch or cut, not reading the
+# saved Parasolid body. Only the separately checked single-state layouts
+# may use them, with complete mass properties and per-face verification.
+SKETCH_SOLID_DECODE = {
+    "10000": LEGACY_SKETCH | {
+        ("sldprt", "feature.extrude-cut-assumed", "warning", "feature_history_retained"),
+    },
+    "11000": LEGACY_SOLID_DECODE | {
+        ("sldprt", "design.sketch-entity-native", "warning", "decode_diagnostic"),
+        ("sldprt", "design.sketch-helper-point-stated", "warning", "decode_diagnostic"),
+        ("sldprt", "design.extrude-profile-unchecked", "info", "decode_diagnostic"),
+        ("sldprt", "sketch.handle-unresolved", "warning", "feature_history_retained"),
+    },
 }
 
 
@@ -314,10 +328,8 @@ def solidworks_part(source, check, losses, *, legacy=False):
     version = primary["declared"]["sw_version"]
     model = check["entity_counts"]
     if legacy:
-        policy = LEGACY_SKETCH if version == "10000" else LEGACY_SOLID_DECODE
         if not (primary["dialect"] == "sldprt:sw-version-pre-12000" and version in ("10000", "11000")
-                and model["bodies"] == 1 and 1 <= model["faces"] <= FACE_LIMIT and check["findings"] == []
-                and allowed(source["losses"], policy, match_kind=True)):
+                and model["bodies"] == 1 and 1 <= model["faces"] <= FACE_LIMIT and check["findings"] == []):
             return False
     elif (primary["dialect"] != "sldprt:sw-version-12000-plus"
           or version not in ("14000", "17000", "19000")):
@@ -430,7 +442,7 @@ def repeated_moment(doc, body):
     return len(missing) == 2 and math.isclose(*missing, rel_tol=1e-12)
 
 
-def display_properties(result, *, legacy_solid=False):
+def display_properties(result, *, legacy_solid=False, sketch=False):
     """Verify the original B-rep independently of the untrusted display mesh."""
     source = result["decode_report"]
     identity = source["identity"]
@@ -460,7 +472,17 @@ def display_properties(result, *, legacy_solid=False):
         raise ValueError(UNSUPPORTED)
 
     body = measured["bodies"][0]
-    if legacy_solid:
+    if sketch:
+        axes = body["principal_axes"]
+        moments = body["principal_moments"]
+        if not (legacy_solid and version in SKETCH_SOLID_DECODE and doc["unavailable"] == {}
+                and allowed(source["losses"], SKETCH_SOLID_DECODE[version], match_kind=True)
+                and body["surface_kinds"].keys() <= {"plane", "cylinder"}
+                and len(axes) == len(moments) == 3
+                and all(a["status"] == "measured" for a in axes)
+                and all(display_quantity(q, "mm5") > 0 for q in moments)):
+            raise ValueError(UNSUPPORTED)
+    elif legacy_solid:
         if version not in ("10000", "11000") or not repeated_moment(doc, body):
             raise ValueError(UNSUPPORTED)
     elif doc["unavailable"] != {}:
@@ -617,7 +639,7 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
     return checks
 
 
-def supported(report, extension="f3d", cache_app=None, *, legacy=False):
+def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=False):
     source = report["decode_report"]
     primary = source["identity"]["dialects"]["primary"]
     check = report["check_report"]
@@ -639,6 +661,10 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False):
         export_losses = [l for l in export_losses
                          if l["code"]["value"]["code"] != "tessellation.requires-ap242"]
         decode_policy, export_policy = SOLIDWORKS_DECODE, SOLIDWORKS_EXPORT
+        if legacy:
+            version = primary["declared"]["sw_version"]
+            decode_policy = (SKETCH_SOLID_DECODE[version] if sketch else
+                             LEGACY_SKETCH if version == "10000" else LEGACY_SOLID_DECODE)
         bodies, poles = model["bodies"], 0
     elif extension == "sc":
         declared = primary.get("declared", {})
@@ -725,7 +751,8 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False):
         and step["EDGE_CURVE"] + poles == model["edges"]
         and step["ORIENTED_EDGE"] + poles == model["coedges"]
         and step["VERTEX_POINT"] == model["vertices"]
-        and allowed(decode_losses, decode_policy) and allowed(export_losses, export_policy)
+        and allowed(decode_losses, decode_policy, match_kind=legacy)
+        and allowed(export_losses, export_policy)
     )
 
 
@@ -745,7 +772,7 @@ def measure(report, extension, *selectors):
     return json.loads(report.read_bytes())
 
 
-def preview(extension, *, legacy_body=None):
+def preview(extension, *, legacy_body=None, sketch=False):
     report = Path("/tmp/report.json")
     step = Path("/tmp/part.step")
     cache_app = solidcraft_cache("/input.sc") if extension == "sc" else None
@@ -761,7 +788,7 @@ def preview(extension, *, legacy_body=None):
         sys.exit(UNSUPPORTED)
     result = json.loads(report.read_bytes())
     legacy = legacy_body is not None
-    if not supported(result, extension, cache_app, legacy=legacy):
+    if not supported(result, extension, cache_app, legacy=legacy, sketch=sketch):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
@@ -798,12 +825,17 @@ def preview(extension, *, legacy_body=None):
             if extension == "ipt" and (normalized_inventor(result) or retained_sketch(result)):
                 body = measured["measure"]["bodies"][0]["body"]
                 args.append(inventor_face_checks(measure(report, extension, "--faces"), result, body))
-    subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL)
+    # Do not mix partial mesh bytes with a display-check reply on failure.
+    output = subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE if sketch else None)
+    if sketch:
+        sys.stdout.buffer.write(output.stdout)
 
 
 # Bind the source measurement to the layout checked by the viewer.
 # The original legacy switch also permits the 11000 display-only reply.
 LEGACY_VERSIONS = {"--legacy-part": "11000", "--legacy-part=10000": "10000"}
+SKETCH_VERSIONS = {"--sketch-part=10000": "10000", "--sketch-part=11000": "11000"}
 
 
 def sandbox(source, flags, check_display, legacy):
@@ -864,7 +896,9 @@ def main(args):
     *flags, operand = args
     mode = flags[1:] if flags[:1] == ["--watch"] else flags
     check_display = mode == ["--check-display"]
-    legacy = LEGACY_VERSIONS.get(mode[0]) if len(mode) == 1 else None
+    flag = mode[0] if len(mode) == 1 else None
+    sketch = SKETCH_VERSIONS.get(flag)
+    legacy = sketch or LEGACY_VERSIONS.get(flag)
     if mode and not (check_display or legacy):
         sys.exit(UNSUPPORTED)
     if __file__ != "/preview.py":
@@ -926,10 +960,18 @@ def main(args):
                 primary = measured["decode_report"]["identity"]["dialects"]["primary"]
                 if primary["declared"]["sw_version"] != legacy:
                     sys.exit(UNSUPPORTED)
-            # Keep the display-only protocol strict. When a repeated mass
-            # moment prevents that check, use the separate solid checks;
-            # no display triangles are used to reconstruct the body.
-            if legacy and measured["measure"]["document"]["unavailable"]:
+            # Keep the existing 11000 paths independent. A failed conversion
+            # can only request the original display checks, not approve a mesh.
+            if sketch and (sketch == "10000" or not measured["measure"]["document"]["unavailable"]):
+                try:
+                    display_properties(measured, legacy_solid=True, sketch=True)
+                    preview(operand, legacy_body=measured, sketch=True)
+                except (ValueError, KeyError, TypeError, IndexError, OverflowError,
+                        FileNotFoundError, subprocess.CalledProcessError, SystemExit):
+                    if sketch != "11000":
+                        raise
+                    print(display_properties(measured))
+            elif legacy and measured["measure"]["document"]["unavailable"]:
                 display_properties(measured, legacy_solid=True)
                 preview(operand, legacy_body=measured)
             else:

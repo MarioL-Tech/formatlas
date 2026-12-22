@@ -1,5 +1,5 @@
 //! Selected older SLDPRT files: independently checked display strips or
-//! a checked single-solid conversion for symmetric parts.
+//! a checked single-solid conversion, never a feature rebuild.
 use std::{path::Path, process::Stdio};
 
 use glam::{DVec3, Vec3};
@@ -18,21 +18,25 @@ pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static 
     let stamp = loaders::source_stamp(path).ok_or(INVALID)?;
     let display =
         container::part_display(&loaders::read_bounded(path, 64 * 1024 * 1024)?, eligible);
-    let Some((version, display)) = display else {
+    let Some((layout, display)) = display else {
         let mesh = step::converted(path, stdin)?;
         let label = Preview::SolidWorks.label(mesh.coarse);
         return Ok((mesh, label));
     };
 
-    let mode = match version {
-        10000 => "--legacy-part=10000",
-        11000 => "--legacy-part",
-        _ => "--check-display",
+    let mode = match layout {
+        container::PartLayout::Sketch(10000) => "--sketch-part=10000",
+        container::PartLayout::Sketch(11000) => "--sketch-part=11000",
+        container::PartLayout::Legacy(10000) => "--legacy-part=10000",
+        container::PartLayout::Legacy(11000) => "--legacy-part",
+        container::PartLayout::Legacy(9000) => "--check-display",
+        _ => return Err(INVALID.into()),
     };
     let reply = loaders::run_with_stdin("formatlas-cad-preview", &["--watch", mode], path, stdin)?;
     if loaders::source_stamp(path).as_ref() != Some(&stamp) {
         return Err("The part changed. Reopen it to see the new version.".into());
     }
+    let (container::PartLayout::Legacy(version) | container::PartLayout::Sketch(version)) = layout;
     preview(&display, &reply, version)
 }
 
@@ -47,11 +51,14 @@ fn preview(display: &[u8], reply: &[u8], version: u32) -> LoadResult<(Geometry, 
     Ok((mesh, "SOLIDWORKS · Experimental saved mesh · Not a solid"))
 }
 
-// Version 10000: one named Default state. The remaining records are
+// One named Default state. The remaining records are
 // appearance and feature references, not extra bodies. Verify the whole
 // list, including repeated object references; never open material paths.
-pub(in crate::sldasm) fn single_state(mut data: &[u8]) -> Option<()> {
-    fields(&mut data, &[10000, 0])?;
+pub(in crate::sldasm) fn single_state(
+    mut data: &[u8],
+    version: u32,
+) -> Option<container::PartLayout> {
+    fields(&mut data, &[version as usize, 0])?;
     data = data.strip_prefix(b"\xff\xff\x01\0\x11\0visStateKeyData_c")?;
     fields(&mut data, &[5, 0, 1, 0, 1, 1, 1, 1])?;
     if string(&mut data)? != "<Default>_Display State 1" {
@@ -59,21 +66,39 @@ pub(in crate::sldasm) fn single_state(mut data: &[u8]) -> Option<()> {
     }
     fields(&mut data, &[0; 4])?;
     let count = uint(&mut data)?;
-    if !matches!(count, 6 | 7) {
-        return None;
-    }
+    let layout = match (version, count) {
+        (10000, 6 | 7) => container::PartLayout::Legacy(version),
+        (10000, 9) | (11000, 11) => container::PartLayout::Sketch(version),
+        _ => return None,
+    };
+    let unit = |input: &mut &[u8]| {
+        *input = input.strip_prefix(&[0; 43])?;
+        if version == 11000 {
+            fields(input, &[u32::MAX as usize; 4])?;
+            fields(input, &[0, 0])?;
+        }
+        Some(())
+    };
     data = data
         .strip_prefix(b"\xff\xff\x01\0\x0e\0moCompHolder_c\xff\xff\x01\0\x11\0moUnitComponent_c")?;
-    data = data.strip_prefix(&[0; 43])?;
+    unit(&mut data)?;
     fields(&mut data, &[1, 1, 2])?;
     data = data.strip_prefix(b"\xff\xff\x01\0\x23\0visStateVisualPropertiesAttribute_c")?;
     data = data.strip_prefix(b"\x01\0\0\0\xff\xff\x01\0\x14\0moVisualProperties_c")?;
-    material_names(&mut data, 12)?;
-    fields(&mut data, &[0, 1, u32::MAX as usize, 0])?;
+    if version == 11000 {
+        for gap in [12, 0, 156, 42, 16, 81, 12, 76, 8, 8] {
+            super::take(&mut data, gap)?;
+            string(&mut data)?;
+        }
+        fields(&mut data, &[0, 0, u32::MAX as usize, 0, 0])?;
+    } else {
+        material_names(&mut data, 12)?;
+        fields(&mut data, &[0, 1, u32::MAX as usize, 0])?;
+    }
     data = data.strip_prefix(b"\xff\xff\x01\0\x1e\0visStateVisualStateAttribute_c")?;
     fields(&mut data, &[1, 1, 6, 1, 0])?;
     data = data.strip_prefix(b"\xff\xff\x01\0\x0f\0moCompFeature_c")?;
-    // One holder, one or two model features, then four references
+    // One holder, the model features, then four references
     // numbered 5 through 2. Only the last model feature defines the
     // second state attribute; later entries refer back to either one.
     let features = count - 5;
@@ -85,7 +110,7 @@ pub(in crate::sldasm) fn single_state(mut data: &[u8]) -> Option<()> {
         if word(&mut data)? != 0x8005 {
             return None;
         }
-        data = data.strip_prefix(&[0; 43])?;
+        unit(&mut data)?;
         let id = uint(&mut data)?;
         if id >= previous || (i >= features && id != count - i) || uint(&mut data)? == 0 {
             return None;
@@ -109,7 +134,7 @@ pub(in crate::sldasm) fn single_state(mut data: &[u8]) -> Option<()> {
             }
         }
     }
-    (data == [0; 8]).then_some(())
+    (data == [0; 8]).then_some(layout)
 }
 
 fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
@@ -155,15 +180,19 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
     let external = sections.next()?;
     let path = file.attribute("swPath")?;
     let name = model.attribute("swName")?;
+    let stem = path
+        .rsplit(['/', '\\'])
+        .next()?
+        .rsplit_once('.')
+        .filter(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case("sldprt"))
+        .map(|(stem, _)| stem);
     let version = match root.attribute("swVersion")? {
         "9000" => 9000,
         "10000" => {
-            let (stem, extension) = path.rsplit(['/', '\\']).next()?.rsplit_once('.')?;
+            let stem = stem?;
             // A short model name may omit the extension, but do not
             // ignore any directory when matching a qualified model path.
-            if stem.is_empty()
-                || !extension.eq_ignore_ascii_case("sldprt")
-                || model.attribute("swConfigurationFlags")? != "-2143288960"
+            if model.attribute("swConfigurationFlags")? != "-2143288960"
                 || state.attribute("swReference")? != stem
                 || (name != path && (path.contains(['/', '\\']) || name != stem))
             {
@@ -198,6 +227,10 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
             version,
             created,
             modified,
+            sketch_candidate: version == 11000
+                && model.attribute("swConfigurationFlags") == Some("-2143289216")
+                && stem.is_some()
+                && state.attribute("swReference") == stem,
         })
 }
 
@@ -366,13 +399,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn single_state_requires_all_feature_links_and_one_default() {
+    fn visual(version: u32, count: u32) -> Vec<u8> {
         fn words(data: &mut Vec<u8>, values: &[u32]) {
             data.extend(values.iter().flat_map(|x| x.to_le_bytes()));
         }
         let mut v = vec![];
-        words(&mut v, &[10000, 0]);
+        let mut unit = vec![0; 43];
+        if version == 11000 {
+            unit.extend([255; 16]);
+            unit.extend([0; 8]);
+        }
+        words(&mut v, &[version, 0]);
         v.extend(b"\xff\xff\x01\0\x11\0visStateKeyData_c");
         words(&mut v, &[5, 0, 1, 0, 1, 1, 1, 1]);
         v.extend(b"\xff\xfe\xff\x19");
@@ -381,41 +418,128 @@ mod tests {
                 .encode_utf16()
                 .flat_map(u16::to_le_bytes),
         );
-        words(&mut v, &[0, 0, 0, 0, 6]);
+        words(&mut v, &[0, 0, 0, 0, count]);
         v.extend(b"\xff\xff\x01\0\x0e\0moCompHolder_c\xff\xff\x01\0\x11\0moUnitComponent_c");
-        v.extend([0; 43]);
+        v.extend(&unit);
         words(&mut v, &[1, 1, 2]);
         v.extend(b"\xff\xff\x01\0\x23\0visStateVisualPropertiesAttribute_c\x01\0\0\0\xff\xff\x01\0\x14\0moVisualProperties_c");
-        for gap in [12, 0, 72, 16, 81, 12, 76, 8, 8] {
+        let gaps: &[usize] = if version == 11000 {
+            &[12, 0, 156, 42, 16, 81, 12, 76, 8, 8]
+        } else {
+            &[12, 0, 72, 16, 81, 12, 76, 8, 8]
+        };
+        for &gap in gaps {
             v.extend(vec![0; gap]);
             v.extend(b"\xff\xfe\xff\0");
         }
-        words(&mut v, &[0, 1, u32::MAX, 0]);
+        if version == 11000 {
+            words(&mut v, &[0, 0, u32::MAX, 0, 0]);
+        } else {
+            words(&mut v, &[0, 1, u32::MAX, 0]);
+        }
         v.extend(b"\xff\xff\x01\0\x1e\0visStateVisualStateAttribute_c");
         words(&mut v, &[1, 1, 6, 1, 0]);
         v.extend(b"\xff\xff\x01\0\x0f\0moCompFeature_c");
-        for id in [25, 5, 4, 3, 2] {
-            if id != 25 {
+        let first = 25 + count - 6;
+        for id in (25..=first).rev().chain((2..=5).rev()) {
+            if id != first {
                 v.extend(b"\x0d\x80");
             }
             v.extend(b"\x05\x80");
-            v.extend([0; 43]);
+            v.extend(&unit);
             words(&mut v, &[id, 123, 1, 1, 2]);
+            if id == first {
+                v.extend(b"\x07\x80\x01\0\0\0\0\0");
+            } else {
+                v.extend([16, 0]);
+            }
             if id == 25 {
-                v.extend(b"\x07\x80\x01\0\0\0\0\0\x0b\x80");
+                v.extend(b"\x0b\x80");
                 words(&mut v, &[1, 0, 6, 1, 0]);
             } else {
-                v.extend([16, 0, if id == 5 { 12 } else { 17 }, 0]);
+                v.extend([if id >= 5 { 12 } else { (5 + 2 * count) as u8 }, 0]);
             }
         }
         v.extend([0; 8]);
-        assert!(single_state(&v).is_some());
+        v
+    }
+
+    #[test]
+    fn single_state_requires_all_feature_links_and_one_default() {
+        let v = visual(10000, 6);
+        assert_eq!(
+            single_state(&v, 10000),
+            Some(container::PartLayout::Legacy(10000))
+        );
         for i in [31, 63, 69, 133, v.len() - 12, v.len() - 10, v.len() - 1] {
             let mut bad = v.clone();
             bad[i] ^= 1;
-            assert!(single_state(&bad).is_none());
+            assert!(single_state(&bad, 10000).is_none());
         }
-        assert!(single_state(&v[..v.len() - 1]).is_none());
+        assert!(single_state(&v[..v.len() - 1], 10000).is_none());
+    }
+
+    #[test]
+    fn sketch_conversion_needs_matching_configuration_headers_and_state() {
+        use container::PartLayout::{Legacy, Sketch};
+        let xml = XML
+            .replace(
+                "swLastModifiedStamp",
+                r#"swConfigurationFlags="-2143289216" swLastModifiedStamp"#,
+            )
+            .replace(
+                "swMostRecentConfiguration",
+                r#"swReference="T" swMostRecentConfiguration"#,
+            );
+        let mut header = b"\xff\xff\x01\0\x0a\0moHeader_c".to_vec();
+        let start = header.len();
+        header.extend([0; 150]);
+        header[start] = 5;
+        header[start + 12] = 11;
+        header[start + 34] = 4;
+        let state = visual(11000, 11);
+        let read = |xml: &str, main: &[u8], config: &[u8], state: &[u8]| {
+            let data = container::tests::package(&[
+                ("swXmlContents/FEATURES", xml.as_bytes()),
+                ("Contents/DisplayLists", b"mesh"),
+                ("ModelStamps", b"\x0b\0\0\0\x2a\0\0\0\x05\0\0\0"),
+                ("_DL_VERSION_11000/DLUpdateStamp", b"\x2a\0\0\0\0\0"),
+                ("Header2", main),
+                ("Contents/Config-0-ModelHeader", config),
+                ("ThirdPtyStore/VisualStates", state),
+            ]);
+            container::part_display(&data, eligible).unwrap().0
+        };
+        assert_eq!(read(&xml, &header, &header, &state), Sketch(11000));
+        assert_eq!(read(XML, &header, &header, &state), Legacy(11000));
+        assert_eq!(
+            read(&xml, &header, &header, &visual(10000, 9)),
+            Legacy(11000)
+        );
+        for i in [0, start, start + 12, start + 34] {
+            let mut bad = header.clone();
+            bad[i] ^= 1;
+            assert_eq!(read(&xml, &header, &bad, &state), Legacy(11000));
+            assert_eq!(read(&xml, &bad, &bad, &state), Legacy(11000));
+        }
+    }
+
+    #[test]
+    fn extended_states_bind_the_layout_and_all_feature_handles() {
+        for (version, count) in [(10000, 9), (11000, 11)] {
+            let v = visual(version, count);
+            assert_eq!(
+                single_state(&v, version),
+                Some(container::PartLayout::Sketch(version))
+            );
+            assert!(single_state(&v, 21000 - version).is_none());
+            assert!(single_state(&visual(version, count - 1), version).is_none());
+            for i in [31, 69, 133, v.len() - 12, v.len() - 10, v.len() - 1] {
+                let mut bad = v.clone();
+                bad[i] ^= 1;
+                assert!(single_state(&bad, version).is_none());
+            }
+        }
     }
 
     #[test]
