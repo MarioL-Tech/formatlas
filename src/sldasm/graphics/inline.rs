@@ -1,13 +1,16 @@
-//! Version 11000 flat assemblies: inline part tables, followed by references
-//! to existing prototypes. Not the older empty-root or split-face layouts.
+//! Flat assemblies with a single all-visible state and checked cache stamps.
+//! Version 11000 allows references after inline parts; 9000 pairs do not.
 use super::{
     DMat3, DVec3, DisplayStates, Geometry, HashMap, HashSet, Mesh, Node, Row, Tree, closed,
     descriptor, face, find, part, place, placement, string, take, uint, vector, word,
 };
 use crate::sldasm::container::Stamps;
 
+mod pair;
+
 #[derive(Debug)]
 pub(in crate::sldasm) struct Layout {
+    version: u32,
     flat: super::Layout,
     file: String,
     created: usize,
@@ -26,8 +29,14 @@ pub(in crate::sldasm) fn layout(
     let [(state, mask)] = flat.states.as_slice() else {
         return None;
     };
+    let version = root.document().root_element().attribute("swVersion")?;
+    let link = config.attribute("swLinkDS");
+    let version = match version {
+        "9000" if link.is_none() && rows.len() == 2 && files == 3 => 9000,
+        "11000" if link?.strip_suffix(',')? == state => 11000,
+        _ => return None,
+    };
     if !mask.iter().all(|&shown| shown)
-        || config.attribute("swLinkDS")?.strip_suffix(',')? != state
         || config.attribute("swReference")? != flat.name
         || config.attribute("swID")? != "0"
         || flat.name.contains('@')
@@ -64,6 +73,7 @@ pub(in crate::sldasm) fn layout(
         && file.rsplit_once('.')?.1.eq_ignore_ascii_case("sldasm")
         && file.rsplit_once('.')?.0 == flat.name)
         .then(|| Layout {
+            version,
             flat,
             file: file.into(),
             created,
@@ -85,14 +95,13 @@ fn fields(data: &mut &[u8], expected: &[usize]) -> Option<()> {
     Some(())
 }
 
-fn identity(
+fn identity_prefix(
     data: &mut &[u8],
     config: &str,
     file: &str,
     stamp: usize,
     time: usize,
     id: usize,
-    first: bool,
 ) -> Option<()> {
     let root = id == NONE;
     let name = file.rsplit_once('.')?.0;
@@ -107,15 +116,24 @@ fn identity(
     }
     fields(data, &[0, 0, 6, 0, 0x408f4000, 1, 0, usize::from(!root)])?;
     fields(data, &[if root { NONE } else { 0 }, 1, 0, 0, id, NONE, 0])?;
-    if !string(data)?.is_empty()
-        || !string(data)?.is_empty()
-        || string(data)? != name
-        || string(data)? != config
-    {
+    (string(data)?.is_empty() && string(data)?.is_empty() && string(data)? == name).then_some(())
+}
+
+fn identity(
+    data: &mut &[u8],
+    config: &str,
+    file: &str,
+    stamp: usize,
+    time: usize,
+    id: usize,
+    first: bool,
+) -> Option<()> {
+    identity_prefix(data, config, file, stamp, time, id)?;
+    if string(data)? != config {
         return None;
     }
     fields(data, &[0, 0, 0, 1, 0, 0, 0, 0])?;
-    let kind = if root {
+    let kind = if id == NONE {
         0
     } else if first {
         4
@@ -126,16 +144,7 @@ fn identity(
     (word(data)? == 0).then_some(())
 }
 
-// Each strip table has its own double-precision enclosure and a counted
-// list of edge references. Walk that list rather than scanning for a tag.
-fn face_record(
-    data: &mut &[u8],
-    mesh: &mut Mesh,
-    ids: &mut HashSet<usize>,
-    keys: &mut HashSet<usize>,
-    body: &mut Option<usize>,
-) -> Option<()> {
-    let start = mesh.vertices.len();
+fn face_box(data: &mut &[u8], mesh: &mut Mesh) -> Option<[DVec3; 2]> {
     face(data, mesh, false)?;
     fields(data, &[0, 0, 1])?;
     let center = vector(data)?;
@@ -151,6 +160,29 @@ fn face_record(
     {
         return None;
     }
+    Some([low, high])
+}
+
+fn empty_arrays(data: &mut &[u8]) -> Option<()> {
+    fields(data, &[1])?;
+    descriptor(data, 8, 100, 0)?;
+    fields(data, &[1])?;
+    descriptor(data, 12, 100, 0)?;
+    descriptor(data, 12, 100, 0)?;
+    Some(())
+}
+
+// Each strip table has its own double-precision enclosure and a counted
+// list of edge references. Walk that list rather than scanning for a tag.
+fn face_record(
+    data: &mut &[u8],
+    mesh: &mut Mesh,
+    ids: &mut HashSet<usize>,
+    keys: &mut HashSet<usize>,
+    body: &mut Option<usize>,
+) -> Option<()> {
+    let start = mesh.vertices.len();
+    let [low, high] = face_box(data, mesh)?;
     for &(p, _) in &mesh.vertices[start..] {
         let p = p.as_dvec3();
         if p.cmplt(low - 1e-8).any() || p.cmpgt(high + 1e-8).any() {
@@ -158,11 +190,7 @@ fn face_record(
         }
     }
     take(data, 28)?;
-    fields(data, &[1])?;
-    descriptor(data, 8, 100, 0)?;
-    fields(data, &[1])?;
-    descriptor(data, 12, 100, 0)?;
-    descriptor(data, 12, 100, 0)?;
+    empty_arrays(data)?;
     fields(data, &[0; 4])?;
     let key = uint(data)?;
     take(data, 92)?;
@@ -219,27 +247,37 @@ fn prototype(data: &mut &[u8], prop_class: &mut Option<usize>) -> Option<(Mesh, 
     } else if word(data)? != 0x8000 + (*prop_class)? {
         return None;
     }
-    // Walk the framed body, material and texture strings. Ignore their
-    // appearance values; never treat the strings as paths to open.
     if word(data)? != 0 {
         return None;
     }
     fields(data, &[1, 6, 0, 1, 0])?;
-    if string(data)?.is_empty() {
-        return None;
-    }
-    for gap in [26, 0, 72, 16, 81, 12, 76, 8, 8] {
-        take(data, gap)?;
-        string(data)?;
-    }
+    property_names(data, 26)?;
     fields(data, &[0, 1, NONE, 0, 0])?;
     take(data, 4)?;
     fields(data, &[1, owner, 0, 0, 1, 0])?;
+    check_surface(&mesh)?;
+    Some((mesh, count))
+}
+
+// Walk the framed body, material and texture strings. Ignore their
+// appearance values; never treat the strings as paths to open.
+fn property_names(data: &mut &[u8], first_gap: usize) -> Option<()> {
+    if string(data)?.is_empty() {
+        return None;
+    }
+    for gap in [first_gap, 0, 72, 16, 81, 12, 76, 8, 8] {
+        take(data, gap)?;
+        string(data)?;
+    }
+    Some(())
+}
+
+fn check_surface(mesh: &Mesh) -> Option<()> {
     if mesh.indices.len() > 300_000 {
         return None;
     }
     let endpoints: Vec<_> = mesh.vertices.iter().map(|&(v, _)| part::key(v)).collect();
-    closed(&mesh, &endpoints)?;
+    closed(mesh, &endpoints)?;
     let mut volume = 0.;
     let origin = mesh.vertices.first()?.0.as_dvec3();
     for t in mesh.indices.chunks_exact(3) {
@@ -252,15 +290,15 @@ fn prototype(data: &mut &[u8], prop_class: &mut Option<usize>) -> Option<(Mesh, 
         }
         volume += (a - origin).dot(normal);
     }
-    (volume > 0.).then_some((mesh, count))
+    (volume > 0.).then_some(())
 }
 
 // The assembly box can include extra space. The saved radius must match
 // either its half-diagonal or the furthest placed part-box corner.
 fn root_placement(data: &mut &[u8], flat: &super::Layout) -> Option<()> {
-    let radius = super::placement_record(data, DMat3::IDENTITY, DVec3::ZERO, flat.bounds)?;
     let [low, high] = flat.bounds;
     let center = (low + high) * 0.5;
+    let radius = super::placement_record(data, DMat3::IDENTITY, DVec3::ZERO, flat.bounds, center)?;
     let mut furthest = 0_f64;
     for part in &flat.parts {
         let b = part.bounds;
@@ -320,12 +358,15 @@ pub(in crate::sldasm) fn decode(
     stamps: &Stamps,
 ) -> Option<(Geometry, DisplayStates)> {
     let flat = &layout.flat;
-    if stamps.version != 11000
+    if stamps.version != layout.version
         || stamps.created != layout.created
         || stamps.modified != layout.modified
         || stamps.root == 0
     {
         return None;
+    }
+    if layout.version == 9000 {
+        return pair::decode(bytes, tree, layout);
     }
     let start = find(bytes, GROUP)?;
     let mut data = bytes.get(start.checked_sub(2)?..)?;

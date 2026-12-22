@@ -39,8 +39,15 @@ fn words(b: &mut Vec<u8>, values: &[u32]) {
 
 const NONE: u32 = u32::MAX;
 
-fn tetra(b: &mut Vec<u8>, first: bool) {
-    if first {
+fn tetra(b: &mut Vec<u8>, first: bool, compact: bool) {
+    if compact {
+        b.extend(b"\x37\x80\x01\0");
+        if first {
+            b.extend(b"\xff\xff\x01\0\x14\0uoTempBodyTessData_c\x04\0");
+        } else {
+            b.extend(b"\x3b\x80\x04\0");
+        }
+    } else if first {
         b.extend(b"\xff\xff\x01\0\x14\0uoTempPartTessData_c\x01\0\xff\xff\x01\0\x14\0uoTempBodyTessData_c\x04\0");
     } else {
         b.extend(b"\x3a\x80\x01\0\x3c\x80\x04\0");
@@ -52,6 +59,8 @@ fn tetra(b: &mut Vec<u8>, first: bool) {
     {
         if i == 0 && first {
             b.extend(b"\xff\xff\x01\0\x14\0uoTempFaceTessData_c");
+        } else if compact {
+            b.extend(b"\x3d\x80");
         } else {
             b.extend(b"\x3e\x80");
         }
@@ -76,6 +85,19 @@ fn tetra(b: &mut Vec<u8>, first: bool) {
         }
         b.extend((high.length() * 0.5).to_le_bytes());
         words(b, &[0, 1]);
+        if compact {
+            words(b, &[1 | (key << 16)]);
+            b.extend([0; 24]);
+            words(
+                b,
+                &[
+                    1, 8, 100, 2, 0, 1, 12, 100, 2, 0, 12, 100, 2, 0, 0, 0, 0, 1, NONE,
+                ],
+            );
+            b.extend([0; 2]);
+            words(b, &[key, 23, 0, key + 10]);
+            continue;
+        }
         b.extend([0; 28]);
         words(
             b,
@@ -91,6 +113,8 @@ fn tetra(b: &mut Vec<u8>, first: bool) {
     words(b, &[0, 102, 0, 1, NONE]);
     if first {
         b.extend(b"\xff\xff\x01\0\x10\0uoBodyPropInfo_c");
+    } else if compact {
+        b.extend(b"\x42\x80");
     } else {
         b.extend(b"\x43\x80");
     }
@@ -98,7 +122,7 @@ fn tetra(b: &mut Vec<u8>, first: bool) {
     words(b, &[1, 6, 0, 1, 0]);
     text(b, "Extrude");
     for (gap, value) in [
-        (26, ""),
+        (if compact { 22 } else { 26 }, ""),
         (0, "Metal"),
         (72, ""),
         (16, "Blue"),
@@ -111,7 +135,11 @@ fn tetra(b: &mut Vec<u8>, first: bool) {
         b.extend(vec![0; gap]);
         text(b, value);
     }
-    words(b, &[0, 1, NONE, 0, 0, 12, 1, 102, 0, 0, 1, 0]);
+    words(b, &[0, 1, NONE]);
+    if !compact {
+        words(b, &[0, 0]);
+    }
+    words(b, &[12, 1, 102, 0, 0, 1, 0]);
 }
 
 fn fixture() -> Vec<u8> {
@@ -185,7 +213,7 @@ fn fixture() -> Vec<u8> {
             if i == 3 {
                 b.extend(71u16.to_le_bytes());
             } else {
-                tetra(&mut b, i == 1);
+                tetra(&mut b, i == 1, false);
             }
             words(&mut b, &[NONE, 0, 0, 0, 1, 0]);
         }
@@ -201,6 +229,74 @@ fn stamps() -> Stamps {
         modified: 41,
         root: 15,
     }
+}
+
+#[test]
+fn compact_pair_requires_placed_spheres_and_counted_property_class() {
+    let mut source = xml();
+    let start = source.find(r#"<swReference id="23""#).unwrap();
+    source.replace_range(start..source.find("</swModel>").unwrap(), "");
+    let source = source
+        .replace("11000", "9000")
+        .replace("3 1 1\"", "2 1 1\"")
+        .replace("2,3,1,", "2,1,")
+        .replace("Yes,Yes,Yes,", "Yes,Yes,")
+        .replace(r#"swLinkDS="View,""#, "");
+    let tree = parse(source.as_bytes()).unwrap();
+    let layout = tree.inline.as_ref().unwrap();
+    let saved = Stamps {
+        version: 9000,
+        ..stamps()
+    };
+    let mut b = b"\x03\0\xff\xff\x01\0\x17\0uoTempAssemblySHDData_c".to_vec();
+    pose(&mut b, "Grid", 0., 2.);
+    let radius = b.len() - 10;
+    b[radius..radius + 8].copy_from_slice(&((1. + 3f64.sqrt()) * 0.5).to_le_bytes());
+    const E: u32 = 0xfffeff;
+    words(
+        &mut b,
+        &[
+            E, 0, 15, 4, E, E, 0, 0, 6, 0, 0x408f4000, 1, 0, 1, NONE, 1, 0, 0, NONE, NONE, 0, E, E,
+            E, 0, 0, 0, 1, 0, 0,
+        ],
+    );
+    b.extend(b"\xff\xff\x01\0\x14\0uoTempPartTessData_c\0\0");
+    words(
+        &mut b,
+        &[0, 631170000, 0, 0, NONE, 0, NONE, 0, 0, 0, NONE, 0],
+    );
+    for (name, id) in [("Base", 1), ("Tip", 2)] {
+        b.extend(b"\x35\x80");
+        pose(&mut b, &format!("{name}-1@Grid"), f64::from(id - 1), 1.);
+        text(&mut b, "Main");
+        words(&mut b, &[0, 41 + id, 8 + id]);
+        text(&mut b, name);
+        text(&mut b, &format!("{name}.sldprt"));
+        words(
+            &mut b,
+            &[
+                0, 0, 6, 0, 0x408f4000, 1, 0, 1, 0, 1, 0, 0, id, NONE, 0, E, E,
+            ],
+        );
+        text(&mut b, name);
+        words(&mut b, &[0, 0, 0, 1, 0, 0]);
+        tetra(&mut b, id == 1, true);
+        words(&mut b, &[NONE, 0, 0, 0, 1, 0]);
+    }
+    words(&mut b, &[0, 0, 0, 0, 8, 0]);
+    let (mesh, states) = decode(&b, &tree, layout, &saved).unwrap();
+    assert_eq!(mesh.components[2].indices, 12..24);
+    assert!(mesh.measure_source.is_none());
+    assert_eq!(states, [("View".to_owned(), vec![true, true])]);
+    let class = super::find(&b, b"\x42\x80\0\0\x01\0").unwrap();
+    for pos in [radius + 6, radius - 72 + 6, class, b.len() - 8] {
+        let mut bad = b.clone();
+        bad[pos] ^= 1;
+        assert!(decode(&bad, &tree, layout, &saved).is_none());
+    }
+    assert!(decode(&b, &tree, layout, &stamps()).is_none());
+    let hidden = parse(source.replace("Yes,Yes,", "Yes,No,").as_bytes()).unwrap();
+    assert!(hidden.inline.is_none());
 }
 
 #[test]

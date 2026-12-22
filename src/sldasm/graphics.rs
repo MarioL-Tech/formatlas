@@ -217,7 +217,13 @@ fn placement(
     translation: DVec3,
     bounds: [DVec3; 2],
 ) -> Option<()> {
-    let radius = placement_record(input, rotation, translation, bounds)?;
+    let radius = placement_record(
+        input,
+        rotation,
+        translation,
+        bounds,
+        (bounds[0] + bounds[1]) * 0.5,
+    )?;
     ((radius - (bounds[1] - bounds[0]).length() * 0.5).abs() <= 1e-9).then_some(())
 }
 
@@ -226,6 +232,7 @@ fn placement_record(
     rotation: DMat3,
     translation: DVec3,
     [low, high]: [DVec3; 2],
+    center: DVec3,
 ) -> Option<f64> {
     let axes = match input.split_off_first()? {
         0 => DMat3::IDENTITY,
@@ -236,7 +243,7 @@ fn placement_record(
         || !vector(input)?.abs_diff_eq(translation, 1e-9)
         || take(input, 8)? != 1f64.to_le_bytes()
         || *input.split_off_first()? != 0
-        || !vector(input)?.abs_diff_eq((low + high) * 0.5, 1e-9)
+        || !vector(input)?.abs_diff_eq(center, 1e-9)
         || !vector(input)?.abs_diff_eq(high, 1e-9)
         || !vector(input)?.abs_diff_eq(low, 1e-9)
     {
