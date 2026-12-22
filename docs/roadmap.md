@@ -64,6 +64,20 @@ Keep measurement pins temporary and tab-local by default.
   Independently checked both placements, all 1,800 indices and 800
   vertex slots, with maximum packed position error below 0.000012 mm.
   Rejected 526 altered cases. This is a saved display, not a solid.
+- **CAD-12 — version-10000 flat SOLIDWORKS assemblies:** the
+  [servo motor](https://github.com/GD55/servo/tree/fec010071e4e1c3964dd2fd0ceb71ed03af5116e)
+  opens with ten distinct selectable parts. All 1,570 strip tables,
+  including the three faces with additional paired attribute arrays,
+  match the standalone displays. Checked 24,188 triangles, 36,278
+  vertex slots and all placements independently. The stored sphere
+  matches processing the parts in order, expanding only for geometry
+  outside the running sphere. Placed face boxes and sampled vertices
+  give the same expansion decisions. The final sphere encloses every
+  part sphere. Merging all spheres unconditionally gives the wrong center.
+  On one gear, four unmatched edges traced to a single native corner
+  shared by three faces. Two copies differ by 8.88e-16 m, and the same
+  corner lies 6.99e-10 m outside one rounded face box. Both copies pack
+  identically. Larger gaps remain unsupported. No linked files at runtime.
 - **CAD-12 — version-10000 virtual parts remain Structure-only:** in
   [CodeStack](https://github.com/xarial/codestack/tree/0cde3849a184cdbbface61238ef431a6ebb9d530)
   the rotated and translated assemblies each embed one visible six-face
