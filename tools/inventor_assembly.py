@@ -204,6 +204,18 @@ def record_payloads(storage, native, kind):
             and hashlib.sha256(data).hexdigest() == bulk["expanded_sha256"])
     rows = unique([r for r in native["rse_records"] if r["token"] == token], "ordinal")
     require(len(rows) == bulk["record_count"])
+    if kind == "design_view":
+        # Account for the whole arena, not just projected visibility records.
+        require(meta["version"] == 8 and meta["block_count"] == len(rows) == 4)
+        pos = 0
+        for i in range(4):
+            row = rows[i]
+            require(row["payload_offset"] == pos+4 and 0 < row["payload_len"] <= 119
+                    and struct.unpack_from("<I", data, pos) == (0x100+row["type_index"],))
+            pos += 4+row["payload_len"]
+            require(data[pos:pos+5] == struct.pack("<IB", row["payload_len"], 0))
+            pos += 5
+        require(data[pos:] == bytes.fromhex("ffffffff01000100000000000000"))
 
     def payload(row, size):
         start = row["payload_offset"]
@@ -677,12 +689,20 @@ def occurrences(doc, report, member_offset=None, keys=(), source_id=None):
     return result
 
 
-def streams(data, names, limit):
+def streams(data, names, limit, *, optional_texture=False):
     decoder = bz2.BZ2Decompressor()
     raw = decoder.decompress(data, limit + 1)
     require(decoder.eof and not decoder.unused_data and len(raw) <= limit)
     offset = 0
     values = []
+    if optional_texture:
+        # A compact scene can start with one embedded material frame.
+        # Never retry malformed texture data as an untextured scene.
+        first = names[0].encode("utf-16le")
+        if raw.startswith(struct.pack("<I", len(first))+first):
+            values.append(None)
+        else:
+            names = (None, *names)
     for name in names:
         if name is None:
             # Embedded DDS key, never a filesystem path. Keep only the key
@@ -746,6 +766,105 @@ def tag(name):
     return struct.pack("<I", len(name)) + name.encode("utf-16le")
 
 
+def compact_view(storage, native):
+    """One selected Default view, with just a camera and empty settings."""
+    view, = native["design_view_representations"]
+    state, = native["ufrx"]
+    require(state["legacy_active_design_view"] == view["name"] == "Default"
+            and not state.get("levels_of_detail") and not native["design_view_visibility"]
+            and view["record_ordinal"] == 1 and view["member_references"] == [0x80000003, 0x80000004])
+    rows, payload = record_payloads(storage, native, "design_view")
+    require(rows.keys() == {0, 1, 2, 3} and rows[0]["token"] == view["segment_token"])
+    for i, kind in enumerate(("eac28f32d144c53ef05abeb87d4aabca", "41a2c29dd211cc99a0002aa976d456c9",
+                              "21368208d211c6b7a0003ba976d456c9", "2e1ea3ebd2113ae86000f09af1bc87b0")):
+        require(rows[i]["type_id"] == kind)
+    root = struct.pack("<IH5I", 0, 1, 0x30000002, 1, 1, 0, 0x80000002)+tag("Default")
+    selected = struct.pack("<IH", 0, 2)+tag("Default")
+    selected += struct.pack("<6I", 0x30000002, 2, 2, 0, *view["member_references"])
+    selected += bytes.fromhex("0035000009040200003000000000")
+    require(payload(rows[0], len(root)) == root and payload(rows[1], len(selected)) == selected)
+    camera = payload(rows[2], 119)
+    require(camera[:6] == struct.pack("<IH", 0, 3) and camera[-1] == 1
+            and all(math.isfinite(x) for x in struct.unpack_from("<14d", camera, 6)))
+    size = rows[3]["payload_len"]
+    require(size in (26, 28))
+    count = (size-14)//2
+    settings = struct.pack("<IHIIH", 0, 4, 1, count, 0x8000+count-1)+bytes(size-16)
+    require(payload(rows[3], size) == settings)
+
+
+def compact_inserts(native, parts):
+    # These are fully transferred placements, not the insert-only fallback.
+    # Corroborate centres and opposed axes; the two rim radii can differ.
+    joints = native["am_dc_constraints"]
+    grounds = unique(native["assembly_groundings"], "record_ordinal")
+    require(len(joints)+1 == len(grounds) == len(parts)
+            and sum(g["flags"] == 0x2000200 for g in grounds.values()) == 1)
+    linked = {}
+    for joint in joints:
+        offset, = joint["holders"]
+        require(joint["kind"] == 5 and joint["flags"] in (0x1c00200, 0x800200)
+                and joint["suppressed"] is False and joint["status"] == joint["bits"] == 0
+                and offset["role"] == 3 and offset["value"] == offset["nominal"] == 0)
+        axes = {}
+        for side in joint["sides"]:
+            key, = side["path"]
+            ordinal = side["occurrence_ordinal"]
+            require(grounds[ordinal]["segment_token"] == joint["segment_token"]
+                    and side["occurrence_reference"] == 0x80000001+ordinal
+                    and linked.setdefault(ordinal, key) == key)
+            circle = side["geometry"]
+            require(key not in axes and circle["kind"] == "circle"
+                    and 1e-4 < circle["radius"] < 1e5
+                    and len(circle["centre"]) == len(circle["normal"]) == 3
+                    and abs(math.hypot(*circle["normal"])-1) < 1e-8)
+            axes[key] = placed(circle["centre"]+circle["normal"], parts[key][2])
+        a, b = axes.values()
+        require(math.dist(a[:3], b[:3]) < 1e-8 and math.dist(a[3:], [-v for v in b[3:]]) < 1e-8)
+    require(set(linked.values()) == parts.keys())
+
+
+def compact_overlay(storage, native, parts, data):
+    """Match the flat cache's prototype keys to the separate AmRx roster."""
+    refs = native["external_references"]
+    require(2 <= len(parts) == len(refs) <= 3
+            and len(unique(refs, "database_id")) == len(unique(refs, "document_id")) == len(parts)
+            and all(r["flags"] == 1 and r["state"] == [0, 0] and not r["state_groups"]
+                    and r["occurrence_count"] == 1 for r in refs)
+            and not any(native[k] for k in ("segment_meta_issues", "segment_bulk_issues",
+                                            "unpaired_segments", "presentation_record_issues")))
+    compact_view(storage, native)
+    compact_inserts(native, parts)
+    rows, payload = record_payloads(storage, native, "am_rx")
+    prototypes = {}
+    for row in rows.values():
+        if row["type_id"] != "fe32cdfdfc4349240b596b8ccc01f1ad":
+            continue
+        size = row["payload_len"]
+        require(size in (212, 236))
+        record = payload(row, size)
+        key, = struct.unpack_from("<I", record, 8)
+        require(key in parts and key not in prototypes and record[6:8] == b"\0\2"
+                and record[12:26] == tag("AmRx")+b"\1\0")
+        prototypes[key] = record[30:46]
+    require(prototypes.keys() == parts.keys() and len(set(prototypes.values())) == len(parts))
+    require(struct.unpack_from("<HII", data) == (3, 5, len(parts)+1))
+    pos = 10
+    for key in (None, *parts):
+        label = tag("" if key is None else str(key))
+        require(data.startswith(label, pos))
+        pos += len(label)
+        record = data[pos:pos+269]
+        require(len(record) == 269 and record[:22] == struct.pack("<II", 9, 35)+bytes(13)+b"\x11"
+                and record[22:38] != bytes(16))
+        if key is None:
+            require(record[22:38] != record[38:54])
+        else:
+            require(record[22:38] == record[38:54] == prototypes[key])
+        pos += 269
+    require(data[pos:] == b"\0")
+
+
 SUB = "OGSBridge::SubRenderNode"
 NESTED = "OGSBridge::NestedSubNode"
 NESTED_END = "InvNSNSrlEM"
@@ -764,7 +883,7 @@ class Scene:
         self.data = data
         self.buffer = buffer
         self.extended = extended
-        self.effect_padding = 6 if extended or patterned else 5
+        self.effect_padding = 6 if extended or patterned or texture else 5
         self.texture = texture
         self.overlay = False
         self.pos = self.used = self.items = 0
@@ -852,7 +971,7 @@ class Scene:
         indices = struct.unpack_from(f"<{length//2}H", self.buffer, offset)
         # A UV seam can leave a redundant copy of a position/normal unused.
         require(max(indices) < len(vertices))
-        if not self.texture or lines:
+        if not self.texture or not self.extended or lines:
             require(set(vertices) == {vertices[i] for i in indices})
         for axis in range(3):
             values = [v[axis] for v in vertices]
@@ -1042,9 +1161,10 @@ def placed(vertex, matrix):
     return tuple(dot(r, p)+r[3] for r in rows) + tuple(dot(r, normal) for r in rows)
 
 
-def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None):
+def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=False):
     ids, extended = metadata(aux, meta, parts, pattern)
-    require(not texture or (not pattern and extended and ids == list(parts)))
+    require(not compact or (texture and not extended and 2 <= len(ids) <= 3))
+    require(not texture or (not pattern and (extended or compact) and ids == list(parts)))
     scene = Scene(world, buffer, extended, bool(pattern), texture)
     vertices, indices = [], []
     slivers = {}
@@ -1056,6 +1176,8 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None):
         faces = scene.group(matrix, prototype, False)
         lines = scene.group(matrix, prototype, True)
         scene.expect(b"\0" + tag("InvRNSrlEM"))
+        if compact:
+            require(len(lines) == 1)
         require(faces and prototypes.setdefault(prototype, (faces, lines)) == (faces, lines))
         local, cells = [], []
         for face in faces:
@@ -1118,7 +1240,8 @@ def preview():
             offset, keys = radial_members(storage, native)
         elif count == 4 and len(native["ufrx_occurrences"]) == 6:
             source_id, keys = radial_factory(storage, native)
-        parts = occurrences(document, json.loads(report.read_bytes()), offset, keys, source_id)
+        result = json.loads(report.read_bytes())
+        parts = occurrences(document, result, offset, keys, source_id)
         if not count:
             insert_states(storage, native)
 
@@ -1129,8 +1252,16 @@ def preview():
         data = read("OGSCache/OGS/DefaultScene")
         names = ("stream_mesh_000", "world")
         texture = None
+        compact = False
         if not count and directional(native):
             texture, buffer, world = streams(data, (None, *names), 24*MIB)
+        elif 2 <= count <= 3 and not keys:
+            texture, buffer, world = streams(data, names, 24*MIB, optional_texture=True)
+            if texture:
+                require(result["decode_report"]["coverage"]["assembly_feature_items"] == 0)
+                links, = streams(read("LWUFRx"), ("LWUFRx",), MIB)
+                compact_overlay(storage, native, parts, links)
+                compact = True
         else:
             buffer, world = streams(data, names, 24*MIB)
-    return mesh(parts, aux, meta, buffer, world, keys[1:], texture)
+    return mesh(parts, aux, meta, buffer, world, keys[1:], texture, compact=compact)

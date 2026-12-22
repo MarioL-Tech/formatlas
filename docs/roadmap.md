@@ -271,6 +271,24 @@ passed 103 Rust, 20 Python and 23 native tests.
   Neither the active list nor the effect of those flags is established.
   Keep the prototype out of the reader until controlled saves with
   known visibility and level-of-detail changes resolve both questions.
+- **CAD-03 — Additional Inventor assemblies.** Of 35 further public
+  samples, three already opened. Two more now open with compact texture
+  overlays: the back and handle covers of a fishing reel. Verified all
+  11,970 oriented triangles against separate part graphics, all five
+  placements and every packed index. The back cover preserves two narrow
+  facets that disagree with the saved assembly's smooth normals.
+  Rejected 744 altered cases. The original eight of 17 outputs are
+  unchanged. None of these five additional previews is a nested assembly.
+- **CAD-03 — Nested [WaterWatcher](https://github.com/nkinar/WaterWatcher/tree/7ffcc9825d358225382f1c14b59b87c47c6caf2a)
+  remains blocked.** The side clips have 20 direct leaves and 13 under
+  the rudder. All 13 match the separate rudder's face and outline buffers.
+  The sensor's 66 unpaired edges trace two circular seams with 24 versus
+  nine segments, not missing faces: all 214 triangles match the part
+  display and both original 0.25 mm circular edges are present. The
+  meshes are still not watertight. A nested Default-view reference
+  carries a flag on path 1:3 matching the separate rudder's flag on
+  path 3; its visibility meaning remains unverified. Three near-identity
+  placements and two nut facets also fail the current display checks.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,
