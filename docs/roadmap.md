@@ -325,6 +325,15 @@ STEP reader and matches local placements against the original transfer.
 
 ## Merged
 
+- **CAD-14 — [Exploded assembly views](https://github.com/MarioL-Tech/formatlas/pull/107):**
+  tested nested STEP, FreeCAD, SOLIDWORKS and Inventor. All three FreeCAD
+  fixture boxes projected within 1.3 pixels of the reference in assembled,
+  radial and Z views. An 8 mm STEP pin disappeared during inspection and
+  returned unchanged. Repeated axle groups and servo spacers remained
+  independently selectable. The NIST MTC mock print kept the exploded
+  positions without selection tint. This is a display layout, not a saved
+  disassembly sequence. Radial centers can overlap; at 100% the axis
+  layouts separate the component bounds along the chosen model axis.
 - **CAD-13 — [3D display styles](https://github.com/MarioL-Tech/formatlas/pull/106):**
   match exact display mesh endpoints per occurrence, including across normal
   seams. Outline borders, non-manifold edges and bends over 30°. CAD
