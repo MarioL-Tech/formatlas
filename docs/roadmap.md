@@ -191,9 +191,20 @@ STEP reader and matches local placements against the original transfer.
   [panel](https://github.com/temisAP/PBL_paneles/tree/07ef71bb2f4a2e7874bf0c120b3a9b9f679a66de/48/484)
   four references to two filenames carry four different IDs. All three
   contain 130 × 110 JPEG previews but no nested part display. A list of
-  document references is not an occurrence tree. Verify placement
-  conventions and effective visibility independently; never open a
-  stored path or substitute a similarly named file.
+  document references is not an occurrence tree. Never open a stored
+  path or substitute a similarly named file.
+- **CAD-12 — CATProduct placement evidence:** in the first two products
+  the root component list joins to three instance rows, each with a
+  representation bag and shape. All three rows in each group refer to
+  the same external document identity. Keep both Part2 instances; the
+  cotter occurrence Part1.1 actually refers to the spigot. The cable
+  placements seat the repeated blocks against opposite channel faces
+  (1,350 mm² each). On the cotter, taking the first three position
+  triples as local axes in assembly coordinates put 21 transverse sample
+  points inside the key and outside both other exported meshes.
+  Transposing the rotation missed 20 of them and put the key inside
+  the socket wall at a control point. These checks support the pose
+  convention, not effective visibility or a collision guarantee.
 - **CAD-08 — JT:** [jcadlib](https://github.com/liamsi/jcadlib/tree/27a12d1970e7684ef369d0a815aee0b7a194b02b)
   read both [example blocks](https://github.com/bitbybit3d/dxjt_toolkit/tree/ba79776d9fac1fe174b44270455cfb2c336b8307/samples)
   as 12 triangles with bounds 100 × 80 × 60 in source units. All JT 9.5
@@ -568,7 +579,11 @@ passed 103 Rust, 20 Python and 23 native tests.
   the packed display remains closed with all 56 original positions.
   The socket and spigot also match their separate STL exports (640
   and 400 triangles), but both have packed normal errors up to 0.0001195
-  against the cylinder normals, above the 0.0001 limit. The spigot also
+  against the cylinder normals, above the 0.0001 limit. All 132 socket
+  and 73 spigot face, edge and vertex IDs match their CGM record types.
+  On each part the eight failing handles are the four diagonal pairs
+  on a 22 mm radius cylinder. Their encoded X magnitude is 23167;
+  other diagonals at identical X/Y positions use 23168. The spigot also
   repeats four directed edges at its end cut. Don't raise the threshold,
   merge cuts or substitute an exported mesh. Both remain unsupported.
 
