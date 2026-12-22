@@ -360,6 +360,77 @@ class ConversionTests(unittest.TestCase):
             kernel_unknown_records=0, kernel_unknown_surface_faces=0,
         )
 
+    def test_only_parameter_display_units_can_request_extra_scale_checks(self):
+        self.inventor()
+        self.model["design.parameters"] = 12
+        self.step.update(PLANE=4, CYLINDRICAL_SURFACE=2)
+        item = loss("inventor", "parameter.display-unit-assumed")
+        code = item["code"]["value"]
+        code["kind"] = "parametric_record_omitted"
+        message = ("Transferred 10 Inventor parameter(s) and 0 expression literal(s) "
+                   "in an assumed display unit: the model-information property set states no unit code "
+                   "for the dimension, a code no rule maps, or a code whose unit is not settled.")
+        item["message"] = message
+        self.source["losses"] = [item]
+        self.assertTrue(supported(self.report, "ipt"))
+        assumption = loss("inventor", "feature.result-body-assumed")
+        assumption["code"]["value"]["kind"] = "feature_history_retained"
+        for record, changes in [(item, dict(message=message.replace("0 expression", "1 expression"))),
+                                (item, dict(message=message + " Extra assumption.")),
+                                (code, dict(kind="geometry_not_transferred")),
+                                (code, dict(code="parameter.display-unit-conflict")),
+                                (self.model, {"design.parameters": 9}),
+                                (self.source, dict(losses=[item, item])),
+                                (self.source, dict(losses=[item, assumption]))]:
+            with self.subTest(changes=changes), patch.dict(record, changes):
+                self.assertFalse(supported(self.report, "ipt"))
+
+    def test_inventor_scale_needs_unique_face_keys_and_centimetre_bounds(self):
+        box = dict(status="measured", unit="mm", kind="tight",
+                   min=dict(x=0, y=0, z=0), max=dict(x=10, y=20, z=30))
+        shell = dict(shell="outer", open_edges=[], open_edge_count=0, natural_edge_faces=[])
+        body = dict(body="part", faces=2, bbox=box, shells=[shell], placement=dict(space="model"), caveats=[])
+        measured = dict(bodies=[body], caveats=[], document=dict(bbox=box, work=dict(exhausted=False),
+                                                                unavailable={}))
+        active = dict(enabled=True, family="asm", state="selected", segment_version_major=24,
+                      schema=43, segment_token="one", record_ordinal=6, selected_key=0x80000007)
+        graphics = [dict(key=i, segment_token="graphics", parent_reference=3, surface_reference=10+i,
+                         parent_reference_qualified=True, segment_version_major=24, flags=1178599424,
+                         state=0, visibility_state=0, bounds=[0, 0, 0, 1, 2, 3]) for i in (1, 2)]
+        native = dict(active_carrier=[active], body_native_keys=[dict(body="part", source_brep="Bone:record:6")],
+                      face_native_keys=[dict(face=i, asm_face_key=i) for i in (1, 2)], pm_graphics_faces=graphics)
+        carrier = dict(kind="cylinder", surface="shaft", placement={"class": "identity"}, analytic=True)
+        entities = dict(faces=[dict(face=i, carrier=carrier, body="part", status="measured", caveats=[],
+                                    orientation=dict(consistent=True), measures=dict(
+                                        bbox=box, area=dict(status="measured", unit="mm2", value=15)))
+                               for i in (1, 2)])
+        geometry = dict(bodies=[dict(id="part", kind="solid")],
+                        surfaces=[dict(id="shaft", geometry=dict(kind="solved", value=dict(kind="cylinder")))],
+                        faces=[dict(id=i, shell="outer", surface="shaft") for i in (1, 2)])
+        doc = dict(ir_version="11", fragment=False, source=dict(identity=self.source["identity"]),
+                   units=dict(length="millimeter"), native=dict(inventor=native), geometry=geometry,
+                   model=dict(product_definitions=[dict(kind="part", bodies=["part"])]))
+        self.model["faces"] = 2
+        self.step.update(PLANE=0, CYLINDRICAL_SURFACE=1)
+
+        def verify():
+            blends["verify_scale"](doc, self.report, measured, entities, helper["tight_bounds"])
+
+        verify()
+        args = (dict(measure=entities), self.report, "part", {}, False)
+        with self.assertRaises(ValueError):
+            helper["face_checks"](*args)
+        self.assertEqual(helper["face_checks"](*args, shared_cylinders=True).count("cylinder"), 2)
+        for record, change in [(active, dict(selected_key=0)), (doc["units"], dict(length="inch")),
+                               (graphics[1], dict(bounds=[0, 0, 0, 10, 20, 30])),
+                               (graphics[1], dict(parent_reference=4)), (graphics[1], dict(visibility_state=1)),
+                               (graphics[1], dict(key=1)), (graphics[1], dict(surface_reference=11)),
+                               (native, dict(pm_graphics_faces=graphics[:1])),
+                               (native, dict(pm_graphics_faces=graphics + [graphics[0]])),
+                               (self.step, dict(CYLINDRICAL_SURFACE=2))]:
+            with self.subTest(change=change), patch.dict(record, change), self.assertRaises(ValueError):
+                verify()
+
     def test_inventor_saved_sheet_metal_is_not_a_feature_rebuild(self):
         self.inventor()
         self.source["losses"].extend([

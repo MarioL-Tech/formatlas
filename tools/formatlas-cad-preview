@@ -84,6 +84,10 @@ INVENTOR_DECODE = {
     ("inventor", "feature.sheet-metal-relief-native", "warning"),
     ("inventor", "feature.sheet-metal-style-forms-native", "warning"),
 }
+INVENTOR_RSE = {
+    ("inventor", code, "warning", "record_not_typed")
+    for code in ("rse.auxiliary-section-untyped", "rse.segment-pair-untyped")
+}
 INVENTOR_EXPORT = EXPORT | {
     ("step", "pmi.annotation-not-written", "warning"),
     ("step", "asset.document-omitted", "info"),
@@ -547,6 +551,34 @@ def retained_sketch(report):
                for loss in report["decode_report"]["losses"])
 
 
+def parameter_units(report):
+    return [loss for loss in report["decode_report"]["losses"]
+            if loss["code"]["value"]["code"] == "parameter.display-unit-assumed"]
+
+
+def parameter_display_only(report, warnings):
+    # This warning concerns parameter text. Never accept unknown geometry
+    # units, display-unit conflicts, or assumptions about expression values.
+    if len(warnings) != 1:
+        return False
+    warning, = warnings
+    match = re.fullmatch(
+        r"Transferred ([1-9][0-9]{0,5}) Inventor parameter\(s\) and 0 expression literal\(s\) "
+        r"in an assumed display unit: the model-information property set states no unit code "
+        r"for the dimension, a code no rule maps, or a code whose unit is not settled\.",
+        warning.get("message", ""))
+    source = report["decode_report"]
+    model = report["check_report"]["entity_counts"]
+    step = report["export"]["census"]["counts"]
+    return (match is not None and int(match[1]) <= model["design.parameters"]
+            and warning["severity"] == "warning"
+            and warning["code"]["value"]["namespace"] == "inventor"
+            and warning["code"]["value"]["kind"] == "parametric_record_omitted"
+            and allowed([l for l in source["losses"] if l is not warning], INVENTOR_RSE, match_kind=True)
+            and 0 < step.get("PLANE", 0) < model["faces"] <= FACE_LIMIT
+            and 0 < step.get("CYLINDRICAL_SURFACE", 0) <= model["faces"] - step["PLANE"])
+
+
 def sketch_warning(loss):
     """A retained sketch isn't a missing source record or a guessed result body."""
     code = loss["code"]["value"]
@@ -573,7 +605,7 @@ def inventor_face_checks(result, report, body, blends=None):
     return face_checks(result, report, body, blends, normalized_inventor(report))
 
 
-def face_checks(result, report, body, blends, normalized, *, shared_planes=False):
+def face_checks(result, report, body, blends, normalized, *, shared_planes=False, shared_cylinders=False):
     faces = result["measure"]["faces"]
     if not 1 <= len(faces) == report["check_report"]["entity_counts"]["faces"] <= FACE_LIMIT:
         raise ValueError(UNSUPPORTED)
@@ -581,6 +613,7 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
     seen = set()
     rings = 0
     cylinders = 0
+    cylinder_ids = set()
     step = report["export"]["census"]["counts"]
     for face in faces:
         carrier = face["carrier"]
@@ -604,6 +637,8 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
             raise ValueError(UNSUPPORTED)
         if kind == "cylinder":
             cylinders += 1
+            if shared_cylinders:
+                cylinder_ids.add(carrier["surface"])
         elif kind == "torus":
             params = carrier["parameters"]
             major, minor = params["major_radius"], params["minor_radius"]
@@ -624,7 +659,7 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
     if normalized:
         if not rings or rings != step.get("TOROIDAL_SURFACE", 0):
             raise ValueError(UNSUPPORTED)
-    elif cylinders != step.get("CYLINDRICAL_SURFACE", 0):
+    elif (len(cylinder_ids) if shared_cylinders else cylinders) != step.get("CYLINDRICAL_SURFACE", 0):
         raise ValueError(UNSUPPORTED)
     elif shared_planes:
         # Multiple coplanar hole bottoms may share a STEP plane. OCCT
@@ -708,6 +743,12 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
                 decode_policy = INVENTOR_ANALYTIC
         elif blends:
             return False
+        elif warnings := parameter_units(report):
+            if not parameter_display_only(report, warnings):
+                return False
+            # Provisional: corroborate all saved face boxes before conversion
+            # output is passed to the native reader.
+            decode_losses = [l for l in decode_losses if l is not warnings[0]]
         elif retained_sketch(report):
             # Only the saved solid is displayed, never a sketch rebuild.
             if (not 1 <= model["faces"] <= FACE_LIMIT
@@ -796,19 +837,27 @@ def preview(extension, *, legacy_body=None, sketch=False):
     if extension in volume_formats:
         measured = legacy_body if legacy else measure(report, extension)
         args.append(str(saved_volume(measured, result, volume_formats[extension])))
-        if legacy:
+        if legacy or (extension == "ipt" and parameter_units(result)):
             body, = measured["measure"]["bodies"]
             entities = measure(report, extension, "--faces")
             faces = entities["measure"]
-            if (not original_geometry(entities, result, "sldprt")
+            if (not original_geometry(entities, result, volume_formats[extension])
                     or entities["decode_report"] != measured["decode_report"]
                     or faces["caveats"] != [] or faces["document"]["unavailable"] != {}
                     or faces["document"]["work"]["exhausted"] is not False
                     or faces["document"]["faces"] != body["faces"]
                     or any(faces["document"]["orientation"].values())):
                 sys.exit(UNSUPPORTED)
+            if extension == "ipt":
+                sys.path.insert(0, "/reader")
+                import inventor_blends
+                if not allowed(entities["decode_report"]["losses"], INVENTOR_RSE, match_kind=True):
+                    sys.exit(UNSUPPORTED)
+                inventor_blends.verify_scale(inventor_blends.read_geometry(result), result,
+                                             measured["measure"], faces, tight_bounds)
             args.append(body_checks([body]))
-            args.append(face_checks(entities, result, body["body"], {}, False, shared_planes=True))
+            args.append(face_checks(entities, result, body["body"], {}, False,
+                                    shared_planes=legacy, shared_cylinders=extension == "ipt"))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends

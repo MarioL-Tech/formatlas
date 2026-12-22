@@ -36,6 +36,26 @@ compares cone half-angles and sphere radii within 0.001%. Missing or
 ambiguous measurements block the preview. These checks are internal,
 not dimensions available in the viewer.
 
+### Parameter display units
+
+Some Inventor parts lack a known unit for displaying parameter text.
+Formatlas can still preview selected planar and cylindrical solids if
+the saved geometry has an independently verifiable scale. It does not
+interpret the parameter values, evaluate formulas or guess units from
+the filename.
+
+The reader checks the selected ASM solid and links each original face
+to exactly one saved graphics record by its native key. All six face
+bounds in the graphics (centimetres) must match the measured face
+(millimetres) within 0.000001 mm. The rendered solid comes from the
+conversion, not those graphics. Two holes on opposite walls can share
+a cylindrical surface; Open Cascade still checks both trimmed faces
+separately. Ambiguous graphics, conflicting units, assumed expression
+literals or a missing face block this path.
+
+This was verified on six [shelving parts](https://github.com/autodesk-platform-services/aps-inventor-configurator/tree/732cf787d220f22b3758f578a05a5d67d7f56ef8/UpdateIPTParam/Shelving)
+with 104 faces and 46 holes. It does not enable the shelving assembly.
+
 ### Saved blends
 
 Selected Inventor 2021 parts also have up to four internal circular

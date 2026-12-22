@@ -1,4 +1,4 @@
-"""Check the saved, solved carriers of a narrow Inventor blend layout."""
+"""Corroborate saved Inventor geometry for unit and blend checks."""
 
 from bisect import bisect_right
 import json
@@ -9,7 +9,7 @@ import subprocess
 
 def require(condition):
     if not condition:
-        raise ValueError("Unverified saved Inventor blend.")
+        raise ValueError("Unverified saved Inventor geometry.")
 
 
 def indexed(rows, key="id"):
@@ -203,24 +203,79 @@ def check_curves(geometry, curves, edges, tight_bounds):
         require(0 < cache["fit_tolerance"] <= 0.01)
 
 
-def verify(doc, report, body, entities, tight_bounds):
+def checked_part(doc, report, body, entities, version):
     counts = report["check_report"]["entity_counts"]
     require(doc["ir_version"] == "11" and doc["fragment"] is False
             and doc["source"]["identity"] == report["decode_report"]["identity"]
             and doc["units"]["length"] == "millimeter"
-            and len(entities["faces"]) == body["faces"] == counts["faces"]
-            and len(entities["edges"]) == counts["edges"])
+            and len(entities["faces"]) == body["faces"] == counts["faces"])
     g = doc["geometry"]
     solid, = g["bodies"]
     product, = doc["model"]["product_definitions"]
     active, = doc["native"]["inventor"]["active_carrier"]
     link, = doc["native"]["inventor"]["body_native_keys"]
     require(active["enabled"] is True and active["family"] == "asm" and active["state"] == "selected"
-            and active["segment_version_major"] == 25 and active["schema"] == 43
+            and active["segment_version_major"] == version and active["schema"] == 43
             and link["source_brep"] == f'B{active["segment_token"]}:record:{active["record_ordinal"]}'
             and link["body"] == solid["id"] == body["body"] and solid["kind"] == "solid"
             and product["kind"] == "part" and product["bodies"] == [solid["id"]]
             and body["placement"]["space"] == "model" and body["caveats"] == [])
+    return g
+
+
+def verify_scale(doc, report, measured, entities, tight_bounds):
+    """Match the selected ASM trims (mm) to their saved PmGraphics boxes (cm)."""
+    body, = measured["bodies"]
+    summary = measured["document"]
+    # Long, thin parts can have unresolved principal directions. None of
+    # these axes supply the part placement, scale, or a displayed dimension.
+    require(measured["caveats"] == [] and summary["work"]["exhausted"] is False
+            and summary["unavailable"] in ({}, {"undefined": {"mass.principal-axes-degenerate": 2}})
+            and tight_bounds(summary["bbox"]) == tight_bounds(body["bbox"]))
+    geometry = checked_part(doc, report, body, entities, 24)
+    native = doc["native"]["inventor"]
+    active, = native["active_carrier"]
+    require(active["selected_key"] == 0x80000001 + active["record_ordinal"])
+    shell, = body["shells"]
+    require(shell["open_edges"] == [] and shell["open_edge_count"] == 0
+            and shell["natural_edge_faces"] == [])
+    faces = indexed(geometry["faces"])
+    surfaces = indexed(geometry["surfaces"])
+    links = indexed(native["face_native_keys"], "face")
+    keys = indexed(native["face_native_keys"], "asm_face_key")
+    # Other graphics can belong to history. Never choose between duplicate
+    # allocations of a current face or use the graphics as the rendered solid.
+    graphics = indexed([x for x in native["pm_graphics_faces"] if x["key"] in keys], "key")
+    require(faces.keys() == links.keys() == indexed(entities["faces"], "face").keys()
+            and graphics.keys() == keys.keys()
+            and len({(g["segment_token"], g["parent_reference"]) for g in graphics.values()}) == 1
+            and len({g["surface_reference"] for g in graphics.values()}) == len(faces))
+    kinds = {"plane": 1161822208, "cylinder": 1178599424}
+    for face in entities["faces"]:
+        name, carrier = face["face"], face["carrier"]
+        g = graphics[links[name]["asm_face_key"]]
+        surface = surfaces[carrier["surface"]]["geometry"]
+        require(faces[name]["shell"] == shell["shell"]
+                and faces[name]["surface"] == carrier["surface"]
+                and surface["kind"] == "solved" and carrier["placement"] == {"class": "identity"}
+                and surface["value"]["kind"] == carrier["kind"] in kinds
+                and g["segment_version_major"] == 24 and g["parent_reference_qualified"] is True
+                and g["parent_reference"] > 0 and g["surface_reference"] > 0
+                and g["state"] == g["visibility_state"] == 0 and g["flags"] == kinds[carrier["kind"]])
+        bounds = tight_bounds(face["measures"]["bbox"])
+        require(len(g["bounds"]) == 6 and all(abs(10*x-y) <= 1e-6 for x, y in zip(g["bounds"], bounds)))
+    # Two distinct trimmed faces can occupy the same cylinder. Count the
+    # source carriers, then let OCCT verify each of the trims individually.
+    step = report["export"]["census"]["counts"]
+    require(surfaces.keys() == {f["surface"] for f in faces.values()})
+    for kind, entity in (("plane", "PLANE"), ("cylinder", "CYLINDRICAL_SURFACE")):
+        require(sum(s["geometry"]["value"]["kind"] == kind for s in surfaces.values()) == step[entity])
+
+
+def verify(doc, report, body, entities, tight_bounds):
+    g = checked_part(doc, report, body, entities, 25)
+    counts = report["check_report"]["entity_counts"]
+    require(len(entities["edges"]) == counts["edges"])
     geometry = {k: indexed(g[k]) for k in ("faces", "surfaces", "loops", "coedges", "pcurves",
                                           "edges", "curves")}
     blends = indexed(g["procedural_surfaces"], "surface")
