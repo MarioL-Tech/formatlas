@@ -205,6 +205,21 @@ STEP reader and matches local placements against the original transfer.
   Transposing the rotation missed 20 of them and put the key inside
   the socket wall at a control point. These checks support the pose
   convention, not effective visibility or a collision guarantee.
+- **CAD-12 — CATProduct reference counts and poses:** the cable,
+  cotter and [gear](https://github.com/parthkonde1273/Gear-Assembly-Design-in-CATIA-V5/tree/3de277b348351c15d1275a3fb41a5afb2fdd2600)
+  examples have nine occurrences of seven part documents. Counted
+  document records distinguish one instance (three graph uses) from
+  two instances (six uses). All 768 single-bit identity controls were
+  refused, including changes to the octet framing. The gear's two
+  named instances have the same internal part label and different
+  user-assigned names, neither of which follows the default numbered
+  naming rule. Keep names separate from external IDs.
+  All 72 bore samples from both placed gears lie on the two 12.5 mm
+  radius support shafts within 0.000004 mm, at axial coordinates
+  35 and 85 mm on shafts spanning 35–90 mm. Transposing the rotation
+  misses the radii by up to 160 mm. The three compact products have
+  only an `IsRoot` visual property; the separate camera table has no
+  visual overrides. This is not proof of effective visibility.
 - **CAD-08 — JT:** [jcadlib](https://github.com/liamsi/jcadlib/tree/27a12d1970e7684ef369d0a815aee0b7a194b02b)
   read both [example blocks](https://github.com/bitbybit3d/dxjt_toolkit/tree/ba79776d9fac1fe174b44270455cfb2c336b8307/samples)
   as 12 triangles with bounds 100 × 80 × 60 in source units. All JT 9.5
