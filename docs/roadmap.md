@@ -48,6 +48,14 @@ Keep measurement pins temporary and tab-local by default.
   identity placements. Verify nontrivial parent and world placements,
   suppression, flexible and virtual components separately. Never follow
   stored paths automatically.
+- **CAD-12 — older SOLIDWORKS assemblies:** 19 previously unreadable
+  compound files (4100, 5000 and 6000) now open in Structure. Verified
+  266 occurrences and 15 static PNGs against an independent reader.
+  The MecanumBot assembly expands to 159 rows including 149 placed
+  part references. Repeated subassemblies stay distinct. Version 5000
+  can include trailing color properties; those aren't extra components.
+  Rejected 475 damaged containers or inventory frames. This does not
+  establish 3D placement or effective visibility for the older caches.
 - **CAD-12 — version-10000 virtual parts remain Structure-only:** in
   [CodeStack](https://github.com/xarial/codestack/tree/0cde3849a184cdbbface61238ef431a6ebb9d530)
   the rotated and translated assemblies each embed one visible six-face

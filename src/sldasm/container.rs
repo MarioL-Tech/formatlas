@@ -1,8 +1,9 @@
-//! Read selected named members of a version-4 SOLIDWORKS block container.
+//! Read selected named members of SOLIDWORKS block or compound containers.
 //! Layout: cadmpeg project, docs/formats/sldprt.md §§1.1–1.4 (CC BY 4.0).
 //! Cache cells resemble ZIP headers, so never scan for payloads by name.
 
 use flate2::{Crc, Decompress, FlushDecompress, Status};
+use std::io::{Cursor, Read};
 
 const MIB: usize = 1024 * 1024;
 
@@ -49,13 +50,12 @@ fn long(bytes: &[u8], at: usize) -> usize {
     word(bytes, at) | word(bytes, at + 2) << 16
 }
 
-fn inflate(payload: &[u8], header: &[u8], limit: usize) -> Option<Vec<u8>> {
-    let size = long(header, 24);
+fn expand(payload: &[u8], size: usize, limit: usize, zlib: bool) -> Option<Vec<u8>> {
     if size == 0 || size > limit || payload.len() > limit {
         return None;
     }
     let mut output = vec![0; size + 1];
-    let mut decoder = Decompress::new(false);
+    let mut decoder = Decompress::new(zlib);
     if decoder
         .decompress(payload, &mut output, FlushDecompress::Finish)
         .ok()?
@@ -66,13 +66,64 @@ fn inflate(payload: &[u8], header: &[u8], limit: usize) -> Option<Vec<u8>> {
         return None;
     }
     output.truncate(size);
+    Some(output)
+}
+
+fn inflate(payload: &[u8], header: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let output = expand(payload, long(header, 24), limit, false)?;
     let mut crc = Crc::new();
     crc.update(&output);
     (crc.sum() as usize == long(header, 16)).then_some(output)
 }
 
 pub(super) fn read(bytes: &[u8]) -> Option<Members> {
+    if bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
+        return compound(bytes);
+    }
     members(bytes, b"swXmlContents/COMPINSTANCETREE", true, None)
+}
+
+// Older assemblies store their inventory in a single ZLB-wrapped stream.
+// Do not interpret the separate legacy display cache as block-format graphics.
+const ZLB: &[u8] = b"\x23\x1d\xd5\x71\xda\x81\x48\xa2\xa8\x58\x98\xb2\x1b\x89\xef\x99";
+
+fn compound(bytes: &[u8]) -> Option<Members> {
+    if bytes.len() > 16 * MIB || !bytes.len().is_multiple_of(512) {
+        return None;
+    }
+    let mut file = cfb::CompoundFile::open_strict(Cursor::new(bytes)).ok()?;
+    if file.version() != cfb::Version::V3
+        || file
+            .walk()
+            .enumerate()
+            .any(|(i, e)| i >= 4096 || e.path().components().count() > 32)
+        || file.exists("/swXmlContents/COMPINSTANCETREE")
+    {
+        return None;
+    }
+    let mut stream = |path: &str, limit: u64| {
+        let mut reader = file.open_stream(path).ok()?;
+        if reader.is_empty() || reader.len() > limit {
+            return None;
+        }
+        let mut data = vec![0; reader.len() as usize];
+        reader.read_exact(&mut data).ok()?;
+        Some(data)
+    };
+    let data = stream("/swXmlContents/COMPINSTANCETREE__ZLB", 4 * MIB as u64)?;
+    let frame = data.strip_prefix(ZLB)?.strip_suffix(&[0; 8])?;
+    let payload = frame.get(8..)?;
+    if payload.len() != long(frame, 4) {
+        return None;
+    }
+    Some(Members {
+        xml: expand(payload, long(frame, 0), 4 * MIB, true)?,
+        png: stream("/PreviewPNG", 8 * MIB as u64),
+        display: None,
+        split: None,
+        stamps: None,
+        part_version: None,
+    })
 }
 
 pub(super) fn part_display(bytes: &[u8], check: PartCheck) -> Option<(u32, Vec<u8>)> {
@@ -291,6 +342,62 @@ mod tests {
     use std::io::Write;
 
     const TREE: &str = "swXmlContents/COMPINSTANCETREE";
+
+    fn legacy(frame: &[u8], duplicate: bool) -> Vec<u8> {
+        let mut file =
+            cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new()))
+                .unwrap();
+        file.create_storage("swXmlContents").unwrap();
+        file.create_stream(format!("{TREE}__ZLB"))
+            .unwrap()
+            .write_all(frame)
+            .unwrap();
+        if duplicate {
+            file.create_stream(TREE)
+                .unwrap()
+                .write_all(b"second tree")
+                .unwrap();
+        }
+        file.create_stream("PreviewPNG")
+            .unwrap()
+            .write_all(&[1; 8192])
+            .unwrap();
+        file.create_storage("Contents").unwrap();
+        file.create_stream("Contents/DisplayLists")
+            .unwrap()
+            .write_all(b"not block graphics")
+            .unwrap();
+        file.into_inner().into_inner()
+    }
+
+    #[test]
+    fn compound_structure_requires_one_exact_zlib_member_and_no_graphics() {
+        use flate2::write::ZlibEncoder;
+        let xml = b"<swSolidWorks/>";
+        let mut zlib = ZlibEncoder::new(Vec::new(), Compression::default());
+        zlib.write_all(xml).unwrap();
+        let data = zlib.finish().unwrap();
+        let mut frame = ZLB.to_vec();
+        frame.extend((xml.len() as u32).to_le_bytes());
+        frame.extend((data.len() as u32).to_le_bytes());
+        frame.extend(&data);
+        frame.extend([0; 8]);
+        let original = legacy(&frame, false);
+        let m = read(&original).unwrap();
+        assert_eq!(m.xml, xml);
+        assert_eq!(m.png.unwrap(), vec![1; 8192]);
+        assert!(m.display.is_none() && m.split.is_none() && m.stamps.is_none());
+        assert!(read(&original[..original.len() - 1]).is_none());
+        assert!(read(&legacy(&frame, true)).is_none());
+        for offset in [0, 16, 19, 20, 24, frame.len() - 9, frame.len() - 1] {
+            let mut bad = frame.clone();
+            bad[offset] ^= 1;
+            assert!(read(&legacy(&bad, false)).is_none(), "{offset}");
+        }
+        frame.insert(frame.len() - 8, 0);
+        frame[20] += 1;
+        assert!(read(&legacy(&frame, false)).is_none());
+    }
 
     // Root-only layout with a substituted ZIP signature for each record type.
     fn package(parts: &[(&str, &[u8])]) -> Vec<u8> {
