@@ -296,6 +296,8 @@ the converter outside the sandbox.
 
 NX previews need the same cadmpeg, Python 3 and Bubblewrap, plus
 `tools/nx_display.py` next to the preview helper. No STEP helper is used.
+For Inventor `.ipt` parts, keep `tools/inventor_blends.py` next to the
+preview helper for the extra blend and scale checks.
 For `.iam`, also install Python `olefile` (tested with 0.47) for the
 helper's interpreter and keep `tools/inventor_assembly.py` and
 `tools/inventor_nested.py` next to `tools/formatlas-cad-preview`.
