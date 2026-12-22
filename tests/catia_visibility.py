@@ -29,10 +29,10 @@ def sel(name, *, wide=False, one_based=False, names=NAMES):
     return b'\x32' + word(idx + one_based) if wide else bytes((0x34 + idx,))
 
 
-def entity(identity, name, suffix=b'', wide=False, names=NAMES):
+def entity(identity, name, suffix=b'', wide=False, names=NAMES, trailer=b''):
     tag = sel(name, wide=wide, one_based=True, names=names)
     definition = b'\0\x04' + tag + tag + b'\xea' + word(identity) + suffix
-    return frame(5, b'\0' + frame(6, definition) + frame(7, b'\xfe'))
+    return frame(5, b'\0' + frame(6, definition) + frame(7, b'\xfe') + trailer)
 
 
 def property_packet(flags, *, wide=False):
@@ -203,7 +203,7 @@ def history_builder(names):
         return sel(name, names=names)
 
     def ref(i):
-        return bytes([0x81+i])
+        return bytes([0x81+i]) if i < 80 else b'\x80' + word(i)
 
     def members(*ids, role='_FtrList'):
         return key(role) + ref(len(ids)) + b'\x81' + b''.join(ref(i)+b'\x81' for i in ids)
@@ -419,6 +419,99 @@ class PlacedVisibility(unittest.TestCase):
                        b'\x82' + sel('DisplayField') + b'\x81'):
             with self.assertRaises(ValueError):
                 self.check(packet=packet)
+
+
+def tool_fixture(*, current=10, output=64, prior=52, storage=2000, final=66,
+                 first_axis=17, target=0, flags=9, base=1):
+    """Pad, pocket, four linked user features and seven grouped triads."""
+    names = NAMES + ('GSMPlane', 'MechanicalPartProperties', 'TTRSSet', 'CATTPSSet',
+                     'DefaultValuesBag', 'AxisSystem', 'GSMProject', 'GSMIntersect',
+                     'CurrentFeature', '_ReferencePlanes', '_PartProperties', '_DefaultValuesObject',
+                     'ResultIN', 'ResultOUT', 'ToolList', 'Pocket', 'UdfFeature', 'UdfShapeIn',
+                     'UdfInputSpec1', 'UdfInputSpec2', 'UdfInputSpec3', '_Elts', 'Support',
+                     'ToIntersect2', 'UdfComponents', 'UdfActivity', 'UdfParameters', 'UdfOutputs',
+                     'Assemble', 'Boolean', 'LENGTH', 'Real', '_Coord')
+    entities, objects, key, ref, members, node = history_builder(names)
+
+    def field(i, name):
+        return b'\xfd' + ref(i) + key(name)
+
+    node('MechanicalPart', None, key('MainTool') + ref(5) + key('CurrentFeature') + ref(current)
+         + key('_PartProperties') + ref(11) + key('_DefaultValuesObject') + ref(16)
+         + members(*range(2, 16)) + members(2, 3, 4, role='_ReferencePlanes'))
+    for _ in range(3):
+        node('GSMPlane', 1)
+    node('MechanicalTool', 1, members(24, 26, 28, 40, 52, 64) + key('ResultOUT') + ref(output))
+    for values in ((), (first_axis, 18, 19, 20, 21), (), (), ()):
+        node('GSMTool', 1, members(*values) if values else b'')
+    node('MechanicalPartProperties', 1, key('ResultIN') + field(5, 'ResultOUT'))
+    node('GSMTool', 1, members(22, 23))
+    node('GSMTool', 1)
+    node('TTRSSet', 1)
+    entities.append(frame(5, b'\x03' + key('CATTPSSet')*2 + b'\xea' + word(15)))
+    objects.append(frame(9, b'\x10'))
+    node('DefaultValuesBag', None)
+    for i in range(7):
+        values = range(76+12*i, 88+12*i)
+        node('AxisSystem', 7 if i < 5 else 12, members(*values) + members(*values, role='_Coord'))
+    node('Pad', 5, members(25) + key('ResultOUT') + ref(25))
+    node('Solid', 24)
+    node('Pocket', 5, members(27) + key('ResultIN') + field(24, 'ResultOUT') + key('ResultOUT') + ref(27))
+    node('Solid', 26)
+    for i in (28, 40, 52, 64):
+        source = field(26, 'ResultOUT') if i == 28 else ref(prior if i == 64 else i-12)
+        component = ref(1) + b'\x81' + ref(i+1) + ref(storage)
+        node('UdfFeature', 5, key('UdfShapeIn') + source
+             + key('UdfInputSpec1') + field(i+4, '_Elts') + key('UdfInputSpec2') + field(i+5, 'Support')
+             + key('UdfInputSpec3') + field(i+6, 'ToIntersect2') + key('UdfComponents') + component
+             + key('UdfActivity') + ref(i+7) + key('UdfParameters') + ref(4) + b'\x81'
+             + b''.join(b'\x05' + ref(i+j) + ref(0) for j in range(8, 12)) + key('UdfOutputs') + component)
+        node('Assemble', i, members(i+2, i+3) + members(i+3, role='ToolList')
+             + key('ResultIN') + field(i, 'UdfShapeIn') + key('ResultOUT') + ref(final if i == 64 else i+2))
+        entities[-1] = entity(i+1, 'Assemble', bytes(7) + ref(2000) + b'\x03\x82', names=names)
+        node('Solid', i+1)
+        node('HybridBody', i+1, members(i+4, i+5, i+6))
+        for kind in ('AxisSystem', 'GSMProject', 'GSMIntersect'):
+            node(kind, i+3)
+        node('Boolean', i)
+        entities[-1] = entity(i+7, 'Boolean', b'\x03\x82', names=names,
+                              trailer=b'\x84\x92\x81\x32\xe1\0\0\0\x81\x81\xdb')
+        for _ in range(4):
+            node('LENGTH', i+3)
+    for axis in range(17, 24):
+        for kind in ['LENGTH']*3 + ['Real']*9:
+            node(kind, axis)
+    groups = [b'\x81']*len(objects)
+    visible = {5: 1, 6: 9, 7: 1, 8: 9, 9: 1, 10: 9, 12: 1, 13: 9, 64: 0xc4, 65: 1}
+    visible.update({i: 0xc4 if i == 21 else 0xc5 for i in range(17, 24)})
+    if target:
+        visible[target] = flags
+    for ident, value in visible.items():
+        groups[ident-1] = b'\x82\x32' + word(names.index('VPGlobal')+base) + b'\x8e\xe9\x84' + bytes([value, 0])
+    body = (frame(12, b'') + b'\x80' + word(len(objects)) + frame(4, b''.join(entities) + b'\xde')
+            + frame(8, b''.join(objects)) + frame(11, b''.join(groups)) + b'\xfe')
+    return _PLACED_HEADER + word(len(_PLACED_HEADER)+4+len(body)) + body + catalog(names)
+
+
+class ToolVisibility(unittest.TestCase):
+    def check(self, **changes):
+        check_visibility(tool_fixture(**changes), [1, 5, 64], mixed=True,
+                         datums=(7, 17, 18, 19, 20, 21, 9, 12, 22, 23))
+
+    def test_selected_mechanical_tool_is_not_the_current_construction_set(self):
+        self.check()
+        self.check(current=13)
+        for bad in (dict(current=5), dict(output=52), dict(prior=40), dict(storage=2001),
+                    dict(final=54), dict(first_axis=22), dict(base=0)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.check(**bad)
+
+    def test_tool_checks_all_three_construction_sets_and_wrapped_result(self):
+        for ident in (1, 5, 7, 9, 12, *range(17, 24), 64, 65, 66):
+            with self.subTest(hidden=ident), self.assertRaises(ValueError):
+                self.check(target=ident)
+        with self.assertRaises(ValueError):
+            self.check(target=10, flags=1)
 
 
 class SplitVisibility(unittest.TestCase):

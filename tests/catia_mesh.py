@@ -350,6 +350,63 @@ class SavedDisplay(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(torus(), False)
 
+    def test_only_tool_display_checks_sphere_radius_orientation_and_samples(self):
+        points = [(1., 0., 0.), (0., 1., 0.), (0., 0., 1.)]
+
+        def sphere(radius=1, sense=1):
+            return (pack("<I", 7) + b"\x12\0\x33\x35" + pack(">4f", 0, 0, 0, radius)
+                    + pack("<10fB", .5, .5, .5, .5, .5, .5, 0, 0, 0, 1, sense))
+
+        def check(data, layout=reader.TOOL):
+            return reader.check_face(data, 0, [(0, 1, 2)], None, points, False, layout)
+
+        for sense, sign in ((1, 1), (255, -1)):
+            data = sphere(sense=sense)
+            self.assertEqual(check(data), 65)
+            self.assertEqual(reader.Sphere(data, 0).normal(points[2]), (0, 0, sign))
+        for bad in (sphere(.99), sphere(0), sphere(-1), sphere(math.inf), sphere(sense=0)):
+            with self.assertRaises(ValueError):
+                check(bad)
+        with self.assertRaises(ValueError):
+            check(sphere(), reader.DRILLED)
+
+    def test_independent_rounding_is_bounded_along_the_actual_radius(self):
+        # Rounding on two axes can exceed a single coordinate spacing;
+        # a large unrelated coordinate cannot excuse a radial mismatch.
+        center = (133.35000610351562, 19.049999237060547, -184.14999389648438)
+        point = (138.32928466796875, center[1], -177.96853637695312)
+        self.assertTrue(reader.rounded_distance(point, center, 7.9375))
+        self.assertFalse(reader.rounded_distance(point, center, 7.93751))
+        self.assertFalse(reader.rounded_distance((1.00001, 200., 0.), (0., 200., 0.), 1.))
+        self.assertFalse(reader.rounded_distance((500.99994, 0., 0.), (500., 0., 0.), 1.))
+
+    def test_tool_requires_extended_vertex_count_and_all_native_endpoints(self):
+        points = [(float(i), 0., 0.) for i in range(256)]
+        edges = list(zip(range(256), [*range(1, 256), 0]))
+        incidence = {(points[a], points[b]): 0 for a, b in edges}
+        incidence.update({(b, a): 1 for a, b in list(incidence)})
+        rep = b"\1\1\xff" + pack("<I", 255)
+        surf = b""
+        for i, (a, b) in enumerate(edges):
+            if i == 255:
+                rep += reader.DELIMITER + b"\1\2\1"
+            rep += b"\2\2" + pack(">2H", a, b)
+            surf += pack("<BIH", 0x60, i+1, 2) + b"\x33\x36\0\1"
+        rep += reader.DELIMITER + b"\1\6"
+        tail = b"".join(b"\5\x08\1" + pack("<3f", *p) for p in points) + reader.DELIMITER + b"\0"
+        surf += b"".join(pack("<BIH", 0x54, i+1, 0) for i in range(256))
+
+        def verify(n, layout=reader.TOOL):
+            data = rep + b"\xff" + pack("<I", n) + tail
+            return reader.check_edges(data, 0, points, incidence.copy(), surf, 0, 2, layout)
+
+        self.assertEqual(verify(256), {})
+        for n in (0, 254, 255, 257, 1025):
+            with self.assertRaises(ValueError):
+                verify(n)
+        with self.assertRaises(ValueError):
+            verify(256, reader.PLACED)
+
     def test_second_allocation_is_a_complete_axis_system(self):
         def record(kind, tag, body):
             return pack("<BIH", kind, tag, 0) + body + b"\0\x14\x04" + b"\xff"*5
