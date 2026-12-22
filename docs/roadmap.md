@@ -56,6 +56,14 @@ Keep measurement pins temporary and tab-local by default.
   can include trailing color properties; those aren't extra components.
   Rejected 475 damaged containers or inventory frames. This does not
   establish 3D placement or effective visibility for the older caches.
+- **CAD-12 — compact version-9000 SOLIDWORKS pair:** the
+  [robot arm](https://github.com/Jesse-Redford/SolidWorks_Pybullet_Integration/tree/68adebb31dc0695fc324409955812eaae3ca0821)
+  opens in 3D. Its root sphere encloses both placed part spheres and
+  is not centered on the assembly box. The two prototypes have 10 and
+  8 faces. All 18 strip tables match the separate parts byte for byte.
+  Independently checked both placements, all 1,800 indices and 800
+  vertex slots, with maximum packed position error below 0.000012 mm.
+  Rejected 526 altered cases. This is a saved display, not a solid.
 - **CAD-12 — version-10000 virtual parts remain Structure-only:** in
   [CodeStack](https://github.com/xarial/codestack/tree/0cde3849a184cdbbface61238ef431a6ebb9d530)
   the rotated and translated assemblies each embed one visible six-face

@@ -65,6 +65,14 @@ state hides it. Repeated occurrences reuse a model's checked mesh.
 Limits: 32 MiB display stream, 1,024 occurrences, 16 states, one million
 placed triangles and 1.5 million placed vertices.
 
+A second version-9000 layout holds two different single-body parts
+in one all-visible state. The saved assembly box must match the union
+of the placed part boxes. Its enclosing sphere is checked against the
+two placed part spheres, not the midpoint of the assembly box. Formatlas
+also checks the cache stamps, face enclosures, closed surfaces, winding
+and packed endpoints. Each part is limited to 1,024 faces and 100,000
+triangles. The original part files are not needed.
+
 Selected version-11000 flat assemblies can also open in 3D. They need
 one current configuration with one linked, all-visible state. The saved
 display must contain two or three distinct single-body parts before
