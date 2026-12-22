@@ -69,7 +69,7 @@ No companion files are opened. The cache can be stale and coarser than
 the original surfaces. It is not a bill of materials, a check of the
 current suppression state, or a source for dimensions.
 
-This preview requires a flat, populated OGS DefaultScene and matching
+This preview requires a populated OGS DefaultScene and matching
 schema-12 UFRx records in the tested CFB3 dialect. It reconciles the
 part references, occurrence IDs and graphics placements with the cache
 metadata and each render transform. Only a single Default design view
@@ -78,8 +78,8 @@ to a texture path; the reader skips material data and never opens it.
 It checks mesh buffer ranges, local bounds, triangle orientation and
 connected closure per body. Geometry stays in the saved triangle
 order. Limits: 64 MiB input, 24 MiB expanded scene, 256 occurrences,
-300,000 placed vertices and 300,000 triangles. Other layouts, nested
-assemblies, incomplete caches and uncertain placements are refused.
+300,000 placed vertices and 300,000 triangles. Other layouts,
+incomplete caches and uncertain placements are refused.
 
 The reader uses cadmpeg 0.7.11 only for assembly metadata. Its CADIR
 design checks report unresolved work planes and feature properties,
@@ -189,7 +189,21 @@ edges of the separate part. The viewer keeps each file's own mesh.
 The standalone [HaptHexa mirrored servo](https://github.com/tmcit-caolab/hapthexa_hardware/blob/f3c2eb3ed8b34da0b37aa20f55f0ef3abed68e67/2019_R1/Inventor/X430/XL-430_mir.iam)
 has 13 placements of six parts, including eight spacers. All 17,454
 triangles in its 14 body meshes matched the separate part displays.
-The parent yaw assembly lacks the same body list and remains unsupported.
+
+The [mirrored yaw unit](https://github.com/tmcit-caolab/hapthexa_hardware/blob/f3c2eb3ed8b34da0b37aa20f55f0ef3abed68e67/2019_R1/Inventor/Thorax/yaw_unit/yaw_unit_mir.iam)
+is the first supported **nested** layout. Open the group in Components
+to select the servo's 13 children, or isolate the whole group. Children
+use saved occurrence paths such as `Part · 1:3`, not guessed filenames.
+Two other parts sit beside the group. The first child owns two bodies,
+so 15 selectable parts account for 16 meshes and 20,982 triangles.
+
+The parent's AmRx entry contains no child body list. Instead Formatlas
+checks the independent AmDc path, body ID, placement and box records
+against the parent's own display. Each child placement is the parent
+transform multiplied by its local transform. All 13 appearance records
+belong to the selected Default view's group. They aren't a body count or
+visibility switches. Other nested assemblies, additional view overrides
+and alternate levels of detail are not supported.
 
 ## Part verification
 

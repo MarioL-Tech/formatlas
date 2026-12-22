@@ -17,7 +17,7 @@ The prototype changes tools with the active file:
 | --- | --- | --- |
 | Fusion (`.f3d`, experimental) | [Preview single- or multi-body parts](docs/fusion.md) converted locally. Hidden bodies may appear. No measurements, assemblies, history or `.f3z`. Export STEP from Fusion if a file is refused. | Read-only |
 | Inventor parts (`.ipt`, experimental) | [View a single saved solid](docs/inventor.md), including selected formed sheet-metal parts. No drawings, flat pattern generation, model-state switching, annotations, history or measurements. | Read-only |
-| Inventor assemblies (`.iam`, experimental) | [View a saved assembly mesh](docs/inventor.md#saved-assembly-mesh) in selected flat assemblies. Select, hide or isolate placed parts. No linked file access, solid reconstruction or measurements. | Read-only |
+| Inventor assemblies (`.iam`, experimental) | [View a saved assembly mesh](docs/inventor.md#saved-assembly-mesh) in selected flat assemblies and one nested layout. Select, hide or isolate placed parts and groups. No linked file access, solid reconstruction or measurements. | Read-only |
 | Alibre (`.AD_PRT`, experimental) | [Preview one saved solid](docs/alibre.md) from selected Alibre Design parts. No assemblies, sheet metal, history or measurements. | Read-only |
 | SOLIDWORKS parts (`.sldprt`, experimental) | [Preview saved solids](docs/solidworks.md#saved-part-solids) and isolate individual bodies. Selected older parts show a [checked saved mesh](docs/solidworks.md#older-part-meshes) instead. No drawings, history, PMI or measurements. | Read-only |
 | SOLIDWORKS assemblies (`.sldasm`, experimental) | [Inspect saved 3D meshes](docs/solidworks.md#saved-assembly-mesh) in selected flat and nested assemblies. Choose **Structure** to search components and zoom the saved image. No external file access or measurements. | Read-only |
@@ -297,8 +297,9 @@ the converter outside the sandbox.
 NX previews need the same cadmpeg, Python 3 and Bubblewrap, plus
 `tools/nx_display.py` next to the preview helper. No STEP helper is used.
 For `.iam`, also install Python `olefile` (tested with 0.47) for the
-helper's interpreter and keep `tools/inventor_assembly.py` next to
-`tools/formatlas-cad-preview`. The Nix package includes both.
+helper's interpreter and keep `tools/inventor_assembly.py` and
+`tools/inventor_nested.py` next to `tools/formatlas-cad-preview`.
+The Nix package includes them.
 
 On Linux, **Files → Open** uses your desktop's XDG file chooser portal.
 Without a portal, you can still open files from the sidebar or pass paths

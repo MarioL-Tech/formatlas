@@ -12,6 +12,7 @@ import zlib
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import inventor_assembly as iam
+import inventor_nested as nested
 
 
 def ints(*values):
@@ -622,6 +623,132 @@ class AssemblyTests(unittest.TestCase):
         rows[18]["data"] = rows[18]["data"][:-32]+rows[17]["data"][-32:]
         with self.assertRaises(ValueError):
             iam.appearance_paths(rows, read)
+
+    def test_nested_metadata_composes_parent_before_child(self):
+        parent = (0., -1., 0., 4., 1., 0., 0., 1., 0., 0., 1., 0., 0., 0., 0., 1.)
+        local = list(iam.IDENTITY)
+        local[3] = 2.
+        parts = {k: ("Part", k, parent if k == 1 else iam.IDENTITY, ()) for k in (1, 2, 3)}
+
+        def record(path, matrix):
+            return (ints(len(path), 0, *(path or (0,)))+struct.pack("<16d", *matrix)
+                    +ints(0, 0, 0, 0, 2 if path else 1, 0))
+
+        prefix = ints(17)+record((), iam.IDENTITY)+record((1,), parent)
+        suffix = b"".join(record((1, k), local) for k in range(2, 14))
+        suffix += record((2,), iam.IDENTITY)+record((3,), iam.IDENTITY)
+        data = prefix+record((1, 1), local)+suffix
+        placed = nested.placements(bytes(17), data, parts)
+        self.assertEqual(placed["1:1"][3:12:4], (4., 3., 0.))
+        for bad in (data[:-1], data+b"!", prefix+suffix, prefix+record((1, 2), local)+suffix,
+                    prefix+record((1, 1), [-1., *local[1:]])+suffix):
+            with self.assertRaises(ValueError):
+                nested.placements(bytes(17), bad, parts)
+
+    def test_nested_view_binds_each_style_to_a_child_of_the_selected_group(self):
+        rows = {}
+
+        def add(i, kind, number, value):
+            rows[i] = dict(type_id=kind, data=struct.pack("<IH", 0, number)+value)
+
+        add(4, "f5e1ddd4814ccefc2195bbb6b3e3e2cf", 8, ints(0x80000006)+iam.tag("既定")
+            +ints(0x30000002, 13, 13, 0, *range(0x80000007, 0x80000014))+b"\1")
+        add(5, nested.PATH, 9, ints(0x30000002, 1, 1, 0, 1, 515, 0x7bde8421, 0, 0)+ints(99)*8)
+        for k in range(1, 14):
+            add(5+k, "2133049bd21187a9a0002ea976d456c9", 13+k,
+                ints(0x80000013+k)+iam.tag("滑らか - 黒")+ints(0))
+            add(18+k, nested.PATH, 26+k, ints(0x30000002, 2, 2, 0, 1, k, 0x7bde8421, 0, 0)+ints(k)*8)
+
+        def verify():
+            iam.appearance_paths(rows, lambda row, size: row["data"], nested=True)
+
+        verify()
+        for i, index in ((4, 6), (4, -1), (5, 22), (6, 6), (19, 22), (20, 26), (31, -1)):
+            original = rows[i]["data"]
+            bad = bytearray(original)
+            bad[index] ^= 1
+            rows[i]["data"] = bytes(bad)
+            with self.assertRaises(ValueError):
+                verify()
+            rows[i]["data"] = original
+
+    def test_nested_body_inventory_rejects_lost_solid_even_with_every_path_present(self):
+        rows, links, direct = {}, {}, {}
+        box = struct.pack("<6d", -1, -2, -3, 1, 2, 3)
+        frames = dict.fromkeys(nested.PATHS, iam.IDENTITY)
+        ids = [struct.pack("<IHHB7x", j, 0, 0x4000, 0x80) for j in range(4)]
+
+        def add(t, data):
+            rows[len(rows)] = dict(type_id=t, data=struct.pack("<IH", 0, 1+len(rows))+data)
+
+        for i, key in enumerate(nested.PATHS, 1):
+            path = list(map(int, key.split(":")))
+            depth = len(path)
+            encoded = bytes(76 if i == 1 else 92)
+            name = "" if i == 1 else "滑らか - 濃い海緑"
+            if depth == 2:
+                encoded = struct.pack("<HH12d", 0x8000, 0x7000, *iam.IDENTITY[:12])
+                name = "既定"
+            else:
+                direct[key] = encoded, box
+            prefix = ints(0x30000002, depth, depth, 0, *path)+encoded
+            links[key] = bytes([i])*269
+            owner = bytes([i])*32
+            suffix = owner[:16]+ids[3] if i == 1 else owner
+            add(nested.PATH, prefix+ints(0)+iam.tag(name)+suffix)
+            if i != 1:
+                for body in ((2, 26) if i == 2 else (2,)):
+                    add(nested.BODY, prefix+ints(0x2000000, 0)+owner+ints(body, body)+box+owner[:16])
+
+        def parse():
+            return nested.bodies(rows, lambda row, size: row["data"], frames, links, direct, ids[:3])
+
+        roster = parse()
+        self.assertEqual(len(roster), 15)
+        self.assertEqual(list(roster["1:1"]), [2, 26])
+        initial = ids[0]
+        for bad in (bytes(16), ids[1], ids[3]):
+            ids[0] = bad
+            with self.assertRaises(ValueError):
+                parse()
+        ids[0] = initial
+        second = rows.pop(3)
+        with self.assertRaises(ValueError):
+            parse()
+        rows[3] = rows[2]
+        with self.assertRaises(ValueError):
+            parse()
+        rows[3] = second
+        for offset in (-104, -72, -68, -16):
+            raw = bytearray(second["data"])
+            raw[offset] ^= 1
+            rows[3] = dict(second, data=raw)
+            with self.assertRaises(ValueError):
+                parse()
+
+    def test_nested_component_group_keeps_separate_placed_ranges(self):
+        parts, aux, meta, buff, world = scene()
+        old = ints(1, 1)+"1".encode("utf-16le")+ints(2, 3, 0)
+        new = ints(3, 3)+"1:1".encode("utf-16le")+ints(2, 3, 0)
+        world = world.replace(old, new, 1)
+        # Both occurrences reuse the same edge mesh as well as the same faces.
+        buff += struct.pack("<6f2H", -1, -1, -1, 1, 1, 1, 0, 1)
+        for i in (1, 2):
+            transform = matrix(parts[i][2])
+            draw = node(iam.SUB, 100*i+5)+b"\1"+transform+bytes(5)+b"\1"
+            draw += iam.tag("RenderItem")+transform+b"\1"+node("SimpleMesh", 7)
+            if i == 1:
+                draw += struct.pack("<6f", -1, -1, -1, 1, 1, 1)+b"\1"+node("VertexFormat", 8)
+                draw += ints(1, 2, 0, 0, 0, 0, 0, 2)+b"\1"+node("VertexBuffer", 9)+b"\0\1"
+                draw += node("VertexFormat", 8)+ints(1, 0, 152, 24, 1)+b"\1"
+                draw += node("AIndexBuffer", 10)+bytes(5)+ints(176, 4, 1)
+            draw += b"\1"+node("InventorAdvancedEffectInstance", 11)+bytes(80)+b"\1"+bytes(5)
+            both = iam.tag(iam.EDGES)+iam.tag(iam.END)
+            world = world.replace(both, iam.tag(iam.EDGES)+draw+iam.tag(iam.END), 1)
+        leaves = {"1:1": parts[1], "2": parts[2]}
+        roster = {key: {2: (-1, -1, -1, 1, 1, 1)} for key in leaves}
+        data = iam.mesh(leaves, aux, meta, buff, world, roster=roster, group="Group")
+        self.assertTrue(data.endswith("1\t0\tGroup · 1\n2\t4\tOne · 1:1\n1\t4\tTwo · 2\n".encode()))
 
     def test_shared_local_mesh_is_placed_twice(self):
         _, header, data = iam.mesh(*scene()).split(b"\n", 2)

@@ -206,7 +206,7 @@ def record_payloads(storage, native, kind):
     require(len(rows) == bulk["record_count"])
     if kind == "design_view":
         # Account for the whole arena, not just projected visibility records.
-        require(meta["version"] == 8 and meta["block_count"] == len(rows) and len(rows) in (4, 30))
+        require(meta["version"] == 8 and meta["block_count"] == len(rows) and len(rows) in (4, 30, 32))
         pos = 0
         for i in range(len(rows)):
             row = rows[i]
@@ -610,7 +610,8 @@ def check_rotation(matrices):
             require(math.hypot(c*x-s*y+u-b[j], s*x+c*y+v-b[j+4]) < 1e-8)
 
 
-def occurrences(doc, report, member_offset=None, keys=(), source_id=None, *, planar=False, mirrored=False):
+def occurrences(doc, report, member_offset=None, keys=(), source_id=None, *,
+                planar=False, mirrored=False, nested=False):
     """Match the UFRx roster to the AmDc and AmGraphics records."""
     factory = source_id is not None
     require(int(bool(keys)) == int(member_offset is not None)+int(factory))
@@ -621,7 +622,8 @@ def occurrences(doc, report, member_offset=None, keys=(), source_id=None, *, pla
     total = len(native["ufrx_occurrences"])
     n = total-int(factory)
     transferred = len(model["occurrences"])
-    default = "既定" if planar or mirrored else "Default"
+    default = "既定" if planar or mirrored or nested else "Default"
+    require(not nested or (not keys and n == transferred == 3))
     require(not planar or (not keys and n == transferred == 4))
     require(not mirrored or (not keys and n == transferred == 13))
     require(1 <= n <= 256 and state["schema"] == 12 and state["occurrence_count"] == total
@@ -681,7 +683,8 @@ def occurrences(doc, report, member_offset=None, keys=(), source_id=None, *, pla
                 and not item["overrides"] and "suppressed" not in item and "visible" not in item
                 and instances[key]["flags"] == 512 and instances[key]["state"] == [-1, -1]
                 and item["prototype"] == f'inventor:assembly:document#{ref["ordinal"]}'
-                and storage["kind"] == "external" and storage["path"].lower().endswith(".ipt")
+                and storage["kind"] == "external"
+                and storage["path"].lower().endswith(".iam" if nested and key == 1 else ".ipt")
                 and not part["occurrences"] and not part["bodies"] and not part["instance_bodies"]
                 and storage["document_id"] == ref["document_id"] == link["prototype_document_id"]
                 and ref["occurrence_count"] == counts[link["reference_id"]])
@@ -776,57 +779,76 @@ def tag(name):
     return struct.pack("<I", len(name)) + name.encode("utf-16le")
 
 
-def compact_view(storage, native, *, planar=False, mirrored=False):
+def compact_view(storage, native, *, planar=False, mirrored=False, nested=False):
     """One Default view, camera, empty settings and optionally per-part appearances."""
     view, = native["design_view_representations"]
     state, = native["ufrx"]
-    default = "既定" if planar or mirrored else "Default"
-    count = 15 if mirrored else 2
+    default = "既定" if planar or mirrored or nested else "Default"
+    count = 15 if mirrored else 3 if nested else 2
     members = list(range(0x80000003, 0x80000003+count))
     require(state["legacy_active_design_view"] == view["name"] == default
             and not state.get("levels_of_detail") and not native["design_view_visibility"]
             and view["record_ordinal"] == 1 and view["member_references"] == members)
     rows, payload = record_payloads(storage, native, "design_view")
-    require(rows.keys() == set(range(30 if mirrored else 4)) and rows[0]["token"] == view["segment_token"])
+    require(rows.keys() == set(range(30 if mirrored else 32 if nested else 4))
+            and rows[0]["token"] == view["segment_token"])
     for i, kind in enumerate(("eac28f32d144c53ef05abeb87d4aabca", "41a2c29dd211cc99a0002aa976d456c9",
                               "21368208d211c6b7a0003ba976d456c9", "2e1ea3ebd2113ae86000f09af1bc87b0")):
         require(rows[i]["type_id"] == kind)
     root = struct.pack("<IH5I", 0, 1, 0x30000002, 1, 1, 0, 0x80000002)+tag(default)
-    first = 5 if mirrored else 2
+    first = 5 if mirrored or nested else 2
     selected = struct.pack("<IH", 0, first)+tag(default)
     selected += struct.pack(f"<4I{count}I", 0x30000002, count, 19 if mirrored else count, 0, *members)
-    selected += bytes.fromhex("0015000011040200003000000000" if planar or mirrored else "0035000009040200003000000000")
+    selected += bytes.fromhex("0015000011040200003000000000" if default == "既定" else "0035000009040200003000000000")
+    if nested:
+        require(view["suffix_len"] == 14 and view["suffix_sha256"] == hashlib.sha256(selected[-14:]).hexdigest())
     require(payload(rows[0], len(root)) == root and payload(rows[1], len(selected)) == selected)
     camera = payload(rows[2], 119)
     require(camera[:6] == struct.pack("<IH", 0, first+1) and camera[-1] == 1
             and all(math.isfinite(x) for x in struct.unpack_from("<14d", camera, 6)))
     size = rows[3]["payload_len"]
-    require(size in ((48,) if mirrored else (30,) if planar else (26, 28)))
+    require(size in ((48,) if mirrored else (30,) if planar else (28,) if nested else (26, 28)))
     count = (size-14)//2
     settings = struct.pack("<IHIIH", 0, first+2, 1, count, 0x8000+count-1)+bytes(size-16)
     require(payload(rows[3], size) == settings)
-    if mirrored:
-        appearance_paths(rows, payload)
+    if mirrored or nested:
+        appearance_paths(rows, payload, nested=nested)
 
 
-def appearance_paths(rows, payload):
-    # Each selected style owns a one-key occurrence path, not a body.
+def appearance_paths(rows, payload, *, nested=False):
+    # Each style owns a placed occurrence path, not an individual body.
     seen = set()
-    for key in range(1, 14):
-        style, path = rows[3+key], rows[16+key]
-        require(style["type_id"] == "2133049bd21187a9a0002ea976d456c9"
-                and path["type_id"] == "553a6b21d31123656000f587346bfbb0")
-        number = 8+2*key
-        expected = struct.pack("<IHI", 0, number, 0x80000011+key)+tag("滑らか - 黒")+bytes(4)
-        require(payload(style, len(expected)) == expected)
-        prefix = struct.pack("<IH5I", 0, number+1, 0x30000002, 1, 1, 0, key)
-        if key == 1:
+
+    def path(index, number, keys, extra=False):
+        row = rows[index]
+        require(row["type_id"] == "553a6b21d31123656000f587346bfbb0")
+        prefix = struct.pack(f"<IH{4+len(keys)}I", 0, number, 0x30000002, len(keys), len(keys), 0, *keys)
+        if extra:
             prefix += struct.pack("<I", 515)
         prefix += struct.pack("<3I", 0x7bde8421, 0, 0)
-        value = payload(path, len(prefix)+32)
+        value = payload(row, len(prefix)+32)
         identity = value[-16:]
         require(identity != bytes(16) and identity not in seen and value == prefix+identity*2)
         seen.add(identity)
+
+    if nested:
+        group = rows[4]
+        expected = struct.pack("<IHI", 0, 8, 0x80000006)+tag("既定")
+        expected += struct.pack("<17I", 0x30000002, 13, 13, 0, *range(0x80000007, 0x80000014))+b"\1"
+        require(group["type_id"] == "f5e1ddd4814ccefc2195bbb6b3e3e2cf"
+                and payload(group, len(expected)) == expected)
+        path(5, 9, (1,), extra=True)
+    for key in range(1, 14):
+        style = rows[(5 if nested else 3)+key]
+        target = (18 if nested else 16)+key
+        number = 13+key if nested else 8+2*key
+        expected = struct.pack("<IHI", 0, number, 0x80000001+target)+tag("滑らか - 黒")+bytes(4)
+        require(style["type_id"] == "2133049bd21187a9a0002ea976d456c9"
+                and payload(style, len(expected)) == expected)
+        if nested:
+            path(target, 26+key, (1, key))
+        else:
+            path(target, number+1, (key,), extra=key == 1)
 
 
 def compact_inserts(native, parts):
@@ -939,7 +961,7 @@ def compact_links(storage, native, parts, data, *, planar=False):
         require(record[22:38] == prototypes[key])
 
 
-def cache_links(data, labels):
+def cache_links(data, labels, *, nested=False):
     require(struct.unpack_from("<HII", data) == (3, 5, len(labels)+1))
     result = {}
     pos = 10
@@ -950,10 +972,11 @@ def cache_links(data, labels):
         record = data[pos:pos+269]
         require(len(record) == 269 and record[:22] == struct.pack("<II", 9, 35)+bytes(13)+b"\x11"
                 and record[22:38] != bytes(16))
-        if key is None:
+        if key is None or (nested and key == "1"):
             require(record[22:38] != record[38:54])
         else:
             require(record[22:38] == record[38:54])
+        if key is not None or nested:
             result[key] = record
         pos += 269
     require(data[pos:] == b"\0")
@@ -977,7 +1000,7 @@ def body_boxes(record):
     return bodies
 
 
-def mirrored_records(storage, native):
+def derived_records(storage, native, *, nested=False):
     """Reconcile the raw view catalog and the counted UFRx occurrence records."""
     state, = native["ufrx"]
     source = storage.openstream("UFRxDoc").read(MIB+1)
@@ -987,24 +1010,27 @@ def mirrored_records(storage, native):
     original = state["original_file_name"]
     require(0 < len(original) <= 512)
     catalog = tag(original)+bytes(6)+struct.pack("<I", 1)+tag("既定")+tag("DesignView")
-    catalog += struct.pack("<I", 2)+tag("既定")+struct.pack("<IHIHHII", 2, 29, 13, 0, 1, 6, 1)
-    catalog += bytes.fromhex("e1810fe6d011b349077ec39300000006")*2+struct.pack("<II", 0, 6)
+    count, refs = (3, 3) if nested else (13, 6)
+    catalog += struct.pack("<I", 2)+tag("既定")+struct.pack("<IHIHHII", 2, 29, count, 0, 1, refs, int(not nested))
+    catalog += bytes.fromhex("e1810fe6d011b349077ec39300000006")*2+struct.pack("<II", 0, refs)
     require(source.startswith(catalog, start))
     # One OLE Package attachment, outside the occurrence table. Check only
     # the reference and storage class; never open its contents or its paths.
-    attachment, = native["embedded_references"]
-    package = struct.pack("<IQ3I", 0, 0, 1, 0, 0)+tag("Embedding 1\\")+b"\xff"*4+bytes(18)
-    require(attachment["record_len"] == len(package)
-            and attachment["record_sha256"] == hashlib.sha256(package).hexdigest()
-            and storage.getclsid(["RSeStorage", "RSeEmbeddings", "Embedding 1"])
-            == "0003000C-0000-0000-C000-000000000046")
+    package = b""
+    if not nested:
+        attachment, = native["embedded_references"]
+        package = struct.pack("<IQ3I", 0, 0, 1, 0, 0)+tag("Embedding 1\\")+b"\xff"*4+bytes(18)
+        require(attachment["record_len"] == len(package)
+                and attachment["record_sha256"] == hashlib.sha256(package).hexdigest()
+                and storage.getclsid(["RSeStorage", "RSeEmbeddings", "Embedding 1"])
+                == "0003000C-0000-0000-C000-000000000046")
     occurrences = unique(native["ufrx_occurrences"], "occurrence_id")
     end = len(source)-state["tail_len"]
     pos = end-sum(x["record_len"] for x in occurrences.values())
-    prefix = struct.pack("<I", 1)+package+struct.pack("<BI", 0, len(occurrences))
+    prefix = struct.pack("<I", int(not nested))+package+struct.pack("<BI", 0, count)
     require(start+len(catalog)+len(prefix) <= pos <= end <= len(source) and source[pos-len(prefix):pos] == prefix)
     records = {}
-    for k in range(1, 14):
+    for k in range(1, count+1):
         occ = occurrences[k]
         raw = source[pos:pos+occ["record_len"]]
         pos += len(raw)
@@ -1013,14 +1039,14 @@ def mirrored_records(storage, native):
                 and struct.unpack_from("<4I", raw) == (0, occ["reference_id"], k, k))
         records[k] = raw
     require(pos == end)
-    return records
+    return records, source[end:]
 
 
 def mirrored_links(storage, native, parts, data):
     """A flat assembly of derived IPTs. The :1 links are sources, not placements."""
     require(flat_references(native, parts) == [1, 1, 1, 1, 1, 8] and set(parts) == set(range(1, 14)))
     compact_view(storage, native, mirrored=True)
-    records = mirrored_records(storage, native)
+    records, _ = derived_records(storage, native)
     keys = sorted(parts)
     cache = cache_links(data, [s for k in keys for s in (str(k), f"{k}:1")])
     rows, read = record_payloads(storage, native, "am_rx")
@@ -1369,8 +1395,14 @@ def placed(vertex, matrix):
     return tuple(dot(r, p)+r[3] for r in rows) + tuple(dot(r, normal) for r in rows)
 
 
-def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=False, roster=None):
-    ids, extended = metadata(aux, meta, parts, pattern)
+def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=False, roster=None,
+         group=None):
+    if group is None:
+        ids, extended = metadata(aux, meta, parts, pattern)
+    else:
+        # Nested metadata has already been checked and composed into world space.
+        require(roster is not None)
+        ids, extended = list(parts), False
     if roster is not None:
         require(not (extended or pattern or texture) and list(roster) == ids)
     require(not compact or (texture and not extended and 2 <= len(ids) <= 3))
@@ -1387,10 +1419,10 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
         bounds = scene.occurrence(key, body)
         draw = matrix
         if roster is not None:
-            require(bounds == box)
+            require(bounds == box or (group is not None and math.dist(bounds, box) < 1e-12))
             # AmRx and Meta agree with the original placement. For the
             # first two parts OGS writes exact identity on every draw.
-            if key <= 2:
+            if group is None and key <= 2:
                 require(math.dist(matrix, IDENTITY) < 1e-15)
                 draw = IDENTITY
         faces = scene.group(draw, prototype, False)
@@ -1417,6 +1449,8 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
         vertices.extend(placed(v, matrix) for v in local)
 
     nodes = 0
+    if group is not None:
+        table.append(f"1\t0\t{group} · 1")
     for key in ids:
         start = len(indices)
         bodies = roster[key] if roster is not None else {2: None}
@@ -1424,7 +1458,8 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
         for body, box in bodies.items():
             append_body(key, body, box)
         nodes += len(bodies)
-        table.append(f"1\t{(len(indices)-start)//3}\t{parts[key][0]} · {key}")
+        depth = 2 if group is not None and key.startswith("1:") else 1
+        table.append(f"{depth}\t{(len(indices)-start)//3}\t{parts[key][0]} · {key}")
     scene.finish(nodes)
     axes = [[v[i] for v in vertices] for i in range(3)]
     center = tuple((min(a)+max(a))/2 for a in axes)
@@ -1473,7 +1508,9 @@ def preview():
         localized = native["ufrx"][0]["legacy_active_design_view"] == "既定"
         planar = count == 4 and not keys and localized
         mirrored = count == 13 and localized
-        parts = occurrences(document, result, offset, keys, source_id, planar=planar, mirrored=mirrored)
+        nested = count == 3 and not keys and localized
+        parts = occurrences(document, result, offset, keys, source_id,
+                            planar=planar, mirrored=mirrored, nested=nested)
         if not count:
             insert_states(storage, native)
 
@@ -1487,19 +1524,23 @@ def preview():
         compact = False
         if not count and directional(native):
             texture, buffer, world = streams(data, (None, *names), 24*MIB)
-        elif 2 <= count <= 3 and not keys:
+        elif 2 <= count <= 3 and not keys and not nested:
             texture, buffer, world = streams(data, names, 24*MIB, optional_texture=True)
             compact = bool(texture)
         else:
             buffer, world = streams(data, names, 24*MIB)
-        roster = None
-        if compact or planar or mirrored:
+        roster = group = None
+        if compact or planar or mirrored or nested:
             require(result["decode_report"]["coverage"]["assembly_feature_items"] == 0)
             links, = streams(read("LWUFRx"), ("LWUFRx",), MIB)
-            if mirrored:
+            if nested:
+                import inventor_nested
+                group = parts[1][0]
+                parts, roster = inventor_nested.assembly(storage, native, parts, links, aux, meta)
+            elif mirrored:
                 roster = mirrored_links(storage, native, parts, links)
             else:
                 compact_links(storage, native, parts, links, planar=planar)
             if planar:
                 require(len(meta) == 4+164*(len(parts)+1))
-    return mesh(parts, aux, meta, buffer, world, keys[1:], texture, compact=compact, roster=roster)
+    return mesh(parts, aux, meta, buffer, world, keys[1:], texture, compact=compact, roster=roster, group=group)
