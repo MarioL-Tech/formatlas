@@ -810,7 +810,7 @@ def sandbox(source, flags, check_display, legacy):
     extension = source.suffix.lower().removeprefix(".")
     if extension == "solidcraft":
         extension = "sc"
-    if (extension not in ("f3d", "ipt", "iam", "sc", "sldprt", "ad_prt", "catpart", "prt")
+    if (extension not in ("f3d", "ipt", "iam", "sc", "sldprt", "ad_prt", "catpart", "catproduct", "prt")
             or ((check_display or legacy) and extension != "sldprt")):
         sys.exit(UNSUPPORTED)
     if not source.is_file() or source.stat().st_size > 64 * MIB:
@@ -822,10 +822,14 @@ def sandbox(source, flags, check_display, legacy):
             "--chdir", "/tmp", "--setenv", "HOME", "/tmp", "--setenv", "RAYON_NUM_THREADS", "2"]
     for path in ("/nix/store", "/usr", "/lib", "/lib64", "/etc/ld.so.cache"):
         args.extend(["--ro-bind-try", path, path])
-    if extension == "catpart":
-        if source.stat().st_size > 16 * MIB:
-            sys.exit("CATPart mesh previews are limited to 16 MiB.")
-        for module in ("catia_mesh.py", "catia_visibility.py", "catia_cgm.py"):
+    if extension in ("catpart", "catproduct"):
+        limit = 1 if extension == "catproduct" else 16
+        if source.stat().st_size > limit * MIB:
+            sys.exit(f"{extension.upper()} previews are limited to {limit} MiB.")
+        modules = ["catia_mesh.py", "catia_visibility.py", "catia_cgm.py"]
+        if extension == "catproduct":
+            modules.append("catia_product.py")
+        for module in modules:
             args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
         programs = []
     else:
@@ -868,7 +872,7 @@ def main(args):
             sys.exit(UNSUPPORTED)
         resolved = source.resolve(strict=True)
         if (source.suffix.lower() != resolved.suffix.lower()
-                and {source.suffix.lower(), resolved.suffix.lower()} & {".catpart", ".iam", ".prt"}):
+                and {source.suffix.lower(), resolved.suffix.lower()} & {".catpart", ".catproduct", ".iam", ".prt"}):
             sys.exit(UNSUPPORTED)
         sandbox(resolved, flags, check_display, legacy)
     else:
@@ -876,7 +880,16 @@ def main(args):
             sys.exit(UNSUPPORTED)
         if "--watch" in flags:
             threading.Thread(target=watch_tab, daemon=True).start()
-        if operand == "catpart":
+        if operand == "catproduct":
+            sys.path.insert(0, "/reader")
+            import catia_product
+            try:
+                with open("/input.catproduct", "rb") as stream:
+                    output = catia_product.preview(stream.read(catia_product.LIMIT + 1))
+            except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError, struct.error):
+                sys.exit(catia_product.ERROR)
+            sys.stdout.buffer.write(output)
+        elif operand == "catpart":
             # Only the installed reader modules are mounted here, never a
             # source directory. No converter, CAD code or external links.
             sys.path.insert(0, "/reader")

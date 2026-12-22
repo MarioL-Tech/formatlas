@@ -166,6 +166,24 @@ pub fn pdf_page(path: &Path, page: usize) -> LoadResult<egui::ColorImage> {
     ))
 }
 
+pub fn embedded_image(
+    bytes: &[u8],
+    format: image::ImageFormat,
+    side: u32,
+) -> Option<egui::ColorImage> {
+    let mut reader = image::ImageReader::with_format(io::Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?.into_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ))
+}
+
 pub fn image(path: &Path) -> LoadResult<(egui::ColorImage, String)> {
     let mut reader = image::ImageReader::open(path)
         .and_then(image::ImageReader::with_guessed_format)

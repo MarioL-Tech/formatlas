@@ -5,7 +5,7 @@ mod tree;
 
 pub(crate) use graphics::part::open as open_part;
 
-use std::{collections::HashSet, io::Cursor, path::Path};
+use std::{collections::HashSet, path::Path};
 
 use eframe::egui::{self, RichText};
 
@@ -27,17 +27,7 @@ pub struct Saved {
 }
 
 fn preview(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
-    limits.max_alloc = Some(32 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode().ok()?.into_rgba8();
-    Some(egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    ))
+    loaders::embedded_image(bytes, image::ImageFormat::Png, 2048)
 }
 
 pub fn open(path: &Path) -> LoadResult<Saved> {
