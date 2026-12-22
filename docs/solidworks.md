@@ -4,11 +4,17 @@
 
 Open a supported `.sldasm` to browse the last saved configuration.
 **Components** lists occurrences, including repeated parts and subassemblies.
-Filter by instance name or filename. Matching children keep their parent
-rows. Select a row to see the referenced filename, configuration and saved
-flags. Hidden rows are dimmed and suppressed rows struck through, including
-children of hidden or suppressed parents. These flags describe the saved
-references, not display-state overrides or a bill of materials.
+Use **−** and **+** to fold or expand each copy of a subassembly separately.
+Search by instance name or filename. When present, **Hidden** and
+**Suppressed** filter the saved references. Counts cover the whole tree
+and can overlap. Filters work together with search and keep the parents of
+matches in view. Clearing both restores the previous folds.
+
+Select a row to see its instance name, referenced filename, configuration
+and saved flags. Hidden rows are dimmed and suppressed rows struck through.
+The details say **by parent** when a flag comes only from an ancestor.
+These flags describe the saved references, not display-state overrides
+or a bill of materials. Folding or filtering never changes 3D visibility.
 
 The image, if present, is a **static PNG saved by SOLIDWORKS**. Pan and
 zoom it like a picture. It may be out of date or show a different display

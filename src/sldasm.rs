@@ -5,12 +5,13 @@ mod tree;
 
 pub(crate) use graphics::part::open as open_part;
 
-use std::{io::Cursor, path::Path};
+use std::{collections::HashSet, io::Cursor, path::Path};
 
 use eframe::egui::{self, RichText};
 
 use crate::{
     cad_renderer::CadMesh,
+    component_tree,
     loaders::{self, LoadResult},
     model::Model,
     picture::Picture,
@@ -69,8 +70,41 @@ pub struct Assembly {
     picture: Option<Picture>,
     selected: Option<usize>,
     scroll_to_selection: bool,
-    query: String,
+    browse: Browse,
     mesh: Option<SavedMesh>,
+}
+
+#[derive(Default)]
+struct Browse {
+    query: String,
+    filter: tree::Filter,
+    collapsed: HashSet<usize>,
+}
+
+impl Browse {
+    fn filtering(&self) -> bool {
+        self.filter != tree::Filter::All || !self.query.trim().is_empty()
+    }
+
+    fn indices(&self, tree: &tree::Tree) -> Vec<usize> {
+        // Search temporarily opens the matching paths without changing
+        // the branch choices for the unfiltered tree.
+        if self.filtering() {
+            tree.matching_rows(&self.query, self.filter)
+        } else {
+            component_tree::visible_rows(tree.rows.iter().map(|r| r.depth), &self.collapsed)
+        }
+    }
+
+    fn reveal(&mut self, tree: &tree::Tree, i: usize) {
+        if self.filtering() && !self.indices(tree).contains(&i) {
+            self.query.clear();
+            self.filter = tree::Filter::All;
+        }
+        if !self.filtering() {
+            component_tree::reveal(i, |j| tree.rows[j].depth, &mut self.collapsed);
+        }
+    }
 }
 
 struct SavedMesh {
@@ -82,12 +116,10 @@ struct SavedMesh {
 impl SavedMesh {
     // Both decoders preserve the inventory's depth-first occurrence order.
     // Only the 3D tree includes the document root.
-    fn enter_structure(&mut self, tree: &tree::Tree, query: &mut String) -> Option<usize> {
+    fn enter_structure(&mut self, tree: &tree::Tree, browse: &mut Browse) -> Option<usize> {
         self.showing = false;
         let i = self.model.selected_component()?.checked_sub(1)?;
-        if !query.is_empty() && !tree.matching_rows(query).contains(&i) {
-            query.clear();
-        }
+        browse.reveal(tree, i);
         Some(i)
     }
 
@@ -110,7 +142,7 @@ impl Saved {
                 .map(|image| Picture::new(ctx, image, "Embedded image · Not 3D".into(), false)),
             selected: None,
             scroll_to_selection: false,
-            query: String::new(),
+            browse: Browse::default(),
             mesh: self
                 .mesh
                 .filter(|_| renderer_available)
@@ -156,7 +188,7 @@ impl Assembly {
                     )
                     .clicked()
             {
-                self.selected = mesh.enter_structure(&self.tree, &mut self.query);
+                self.selected = mesh.enter_structure(&self.tree, &mut self.browse);
                 self.scroll_to_selection = self.selected.is_some();
             }
             ui.menu_button("3D mesh", |ui| {
@@ -190,11 +222,11 @@ impl Assembly {
                 .default_width(310.0)
                 .width_range(180.0..=(width * 0.6).clamp(180.0, 600.0))
                 .show_inside(ui, |ui| {
-                    components(ui, &self.tree, &mut self.selected, &mut self.query, reveal)
+                    components(ui, &self.tree, &mut self.selected, &mut self.browse, reveal)
                 });
             picture.show(ui, path);
         } else {
-            components(ui, &self.tree, &mut self.selected, &mut self.query, reveal);
+            components(ui, &self.tree, &mut self.selected, &mut self.browse, reveal);
         }
     }
 }
@@ -203,7 +235,7 @@ fn components(
     ui: &mut egui::Ui,
     tree: &tree::Tree,
     selected: &mut Option<usize>,
-    query: &mut String,
+    browse: &mut Browse,
     reveal: bool,
 ) {
     let rows = &tree.rows;
@@ -219,7 +251,7 @@ fn components(
     ui.separator();
     if ui
         .add(
-            egui::TextEdit::singleline(query)
+            egui::TextEdit::singleline(&mut browse.query)
                 .hint_text("Filter components")
                 .char_limit(256)
                 .desired_width(f32::INFINITY),
@@ -227,6 +259,24 @@ fn components(
         .changed()
     {
         *selected = None;
+    }
+    if rows.iter().any(|r| r.hidden || r.suppressed) {
+        ui.horizontal_wrapped(|ui| {
+            use tree::Filter;
+            for (filter, name) in [
+                (Filter::All, "All"),
+                (Filter::Hidden, "Hidden"),
+                (Filter::Suppressed, "Suppressed"),
+            ] {
+                let count = rows.iter().filter(|row| filter.matches(row)).count();
+                if count > 0 && ui.selectable_value(&mut browse.filter, filter, format!("{name} {count}"))
+                    .on_hover_text("Saved reference flags, including inherited flags. Not display-state visibility.")
+                    .changed()
+                {
+                    *selected = None;
+                }
+            }
+        });
     }
     if let Some(i) = *selected {
         let row = &rows[i];
@@ -240,14 +290,30 @@ fn components(
                     *selected = None;
                 }
                 ui.strong(if row.assembly { "Subassembly" } else { "Part" });
+                ui.add(egui::Label::new(&row.name).truncate())
+                    .on_hover_text(&row.name);
             });
             ui.add(egui::Label::new(&row.file).truncate())
                 .on_hover_text(&row.file);
             ui.add(egui::Label::new(format!("Configuration: {}", row.configuration)).truncate());
             let mut flags = Vec::new();
             for (active, label) in [
-                (row.hidden, "Hidden"),
-                (row.suppressed, "Suppressed"),
+                (
+                    row.hidden,
+                    if row.inherited_hidden {
+                        "Hidden by parent"
+                    } else {
+                        "Hidden"
+                    },
+                ),
+                (
+                    row.suppressed,
+                    if row.inherited_suppression {
+                        "Suppressed by parent"
+                    } else {
+                        "Suppressed"
+                    },
+                ),
                 (row.excluded, "Excluded from BOM"),
                 (row.virtual_part, "Virtual"),
                 (row.flexible, "Flexible"),
@@ -261,7 +327,7 @@ fn components(
             }
         });
     }
-    let indices = tree.matching_rows(query);
+    let indices = browse.indices(tree);
     if indices.is_empty() {
         ui.weak("No matching components");
     }
@@ -275,6 +341,7 @@ fn components(
             (y - ui.available_height() * 0.5).max(0.0),
         ));
     }
+    let folding = !browse.filtering() && rows.iter().any(|r| r.depth > 0);
     scroll.show_rows(ui, height, indices.len(), |ui, range| {
         for &i in &indices[range] {
             let row = &rows[i];
@@ -288,15 +355,24 @@ fn components(
             if row.suppressed {
                 text = text.strikethrough();
             }
-            ui.horizontal(|ui| {
-                ui.add_space(row.depth as f32 * 14.0);
-                if ui
-                    .add(egui::Button::selectable(*selected == Some(i), text))
-                    .on_hover_text(format!("{}\n{}", row.name, row.file))
-                    .clicked()
-                {
-                    *selected = Some(i);
-                }
+            ui.push_id(i, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(row.depth as f32 * 14.0);
+                    if folding {
+                        if rows.get(i + 1).is_some_and(|next| next.depth > row.depth) {
+                            component_tree::toggle(ui, i, &mut browse.collapsed);
+                        } else {
+                            ui.add_space(22.0 + ui.spacing().item_spacing.x);
+                        }
+                    }
+                    if ui
+                        .add(egui::Button::selectable(*selected == Some(i), text))
+                        .on_hover_text(format!("{}\n{}", row.name, row.file))
+                        .clicked()
+                    {
+                        *selected = Some(i);
+                    }
+                })
             });
         }
     });
