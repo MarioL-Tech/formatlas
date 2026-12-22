@@ -78,6 +78,24 @@ Keep measurement pins temporary and tab-local by default.
   shared by three faces. Two copies differ by 8.88e-16 m, and the same
   corner lies 6.99e-10 m outside one rounded face box. Both copies pack
   identically. Larger gaps remain unsupported. No linked files at runtime.
+- **CAD-12 — version-10000 SOLIDWORKS inventory:** the
+  [BALL-E assembly](https://github.com/raphaelchang/ball-e-hardware/tree/cedf47a6719a6922c10beec57a240e8f39b65dcf)
+  opens in Structure. Its 52 occurrences reference ten parts. The
+  trailing color property targets Cover-1, not a 53rd occurrence.
+  Verified all 52 rows and the 35,241-byte PNG independently and
+  rejected 116 altered inventories. No appearance or mesh inference.
+- **CAD-12 — nested SOLIDWORKS evidence:** the version-14000
+  [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
+  has 13 saved occurrence paths, including two copies of the front
+  axle assembly. All 13 visual keys match full reference chains by
+  ID, occurrence name and owning file creation time. The three
+  assembly files each have one all-Yes display state. All eight
+  creation/modification pairs and 67 prototype face tables match
+  the independently opened samples. The 13 binary transforms match
+  composed XML placements within 6e-16; ten leaves give 11,860
+  triangles. The root sphere doesn't match a simple in-order merge
+  of all six child spheres. Keep Structure only pending a checked
+  reader for the nested display framing, spheres and visibility.
 - **CAD-12 — version-10000 standalone SOLIDWORKS solids:** two of the
   ten referenced servo parts above open independently. The nine-tooth
   gear has 56 faces and 162 edges; the shaft has three faces and three

@@ -30,6 +30,12 @@ The compound reader uses strict directory parsing and requires a single
 ZLB-wrapped component inventory with exact compressed and expanded sizes.
 It does not load the legacy 3D display cache.
 
+Some assemblies end the occurrence list with saved color properties.
+These are not additional parts. For version 10000, the reader accepts
+one such record on the root model when its target identifies exactly
+one direct occurrence and its nine numeric fields are valid. These
+assemblies open in **Structure only**; the color isn't applied.
+
 Both routes allow up to 4,096 directory entries, 4 MiB of component XML
 (4,096 nodes, no DTD) and 8 MiB of PNG data (up to 2,048 × 2,048).
 The tree requires one active configuration, unambiguous IDs, consistent

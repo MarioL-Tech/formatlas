@@ -210,6 +210,7 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
     let root_file = root_file.ok_or(INVALID)?;
 
     let mut models = HashMap::new();
+    let mut has_colors = false;
     for node in elements(section("swModelList")?, &["swModel"])? {
         let id = id_attr(node, "id")?;
         let file = id_attr(node, "swFileRef")?;
@@ -220,10 +221,9 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
             if !assembly {
                 return Err(INVALID.into());
             }
-            // Version 5000 may end an assembly model with saved color
-            // overrides. They have object IDs, but are not occurrences.
+            // Saved colors have object IDs, but are not occurrences.
             if occurrence.has_tag_name("swPropertyList") {
-                if root.attribute("swVersion") != Some("5000")
+                if !matches!(root.attribute("swVersion"), Some("5000" | "10000"))
                     || occurrence.next_sibling_element().is_some()
                     || occurrences.is_empty()
                     || occurrence.attributes().len() != 1
@@ -231,6 +231,7 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
                 {
                     return Err(INVALID.into());
                 }
+                has_colors = true;
                 id_attr(occurrence, "id")?;
                 for property in elements(occurrence, &["swProperty"])? {
                     leaf(property)?;
@@ -240,6 +241,12 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
                         || attr(property, "swColor")?.is_empty()
                     {
                         return Err(INVALID.into());
+                    }
+                    if root.attribute("swVersion") == Some("10000") {
+                        if file != root_file || property.next_sibling_element().is_some() {
+                            return Err(INVALID.into());
+                        }
+                        check_color(node, property, &occurrences)?;
                     }
                 }
                 continue;
@@ -325,6 +332,7 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
         };
     Ok(Tree {
         inline: if !stale
+            && !has_colors
             && configurations.len() == 1
             && (matches!(root.attribute("swVersion"), Some("10000" | "11000"))
                 || (root.attribute("swVersion") == Some("9000")
@@ -433,6 +441,43 @@ fn expand(
             files,
             rows,
         )?;
+    }
+    Ok(())
+}
+
+// The observed version-10000 record names one direct occurrence of the
+// root assembly. Check its target and numeric fields without applying it.
+fn check_color(
+    model: Node<'_, '_>,
+    property: Node<'_, '_>,
+    occurrences: &[Occurrence<'_>],
+) -> LoadResult<()> {
+    let target = attr(property, "swReference")?;
+    let parent = label(attr(model, "swName")?)?;
+    let mut matches = occurrences
+        .iter()
+        .filter(|row| target == format!("{}-{}@{parent}", row.name, row.number));
+    if matches.next().is_none() || matches.next().is_some() {
+        return Err(INVALID.into());
+    }
+    let mut fields = attr(property, "swColor")?.split_ascii_whitespace();
+    for _ in 0..3 {
+        if decimal(fields.next().ok_or(INVALID)?)? > 0xffffff {
+            return Err(INVALID.into());
+        }
+    }
+    for _ in 0..6 {
+        let value = fields
+            .next()
+            .ok_or(INVALID)?
+            .parse::<f64>()
+            .map_err(|_| INVALID)?;
+        if !(0.0..=1.0).contains(&value) {
+            return Err(INVALID.into());
+        }
+    }
+    if fields.next().is_some() {
+        return Err(INVALID.into());
     }
     Ok(())
 }
@@ -555,6 +600,34 @@ mod tests {
                 "/></swPropertyList>",
                 "><child/></swProperty></swPropertyList>",
             ),
+        ] {
+            assert!(parse(bad.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn indexed_color_needs_one_direct_reference_and_valid_fields() {
+        let props = r#"<swPropertyList id="30"><swProperty id="31" swReference="Pin-5@Top"
+            swColor="15651274 0 12632256 1 1 0.5 0.4 0.75 0"/></swPropertyList>"#;
+        let models = MODELS
+            .replace(r#"id="10" swFileRef"#, r#"id="10" swName="Top" swFileRef"#)
+            .replacen("</swModel>", &format!("{props}</swModel>"), 1);
+        let text = document(&models, CONFIGS)
+            .replace("<swSolidWorks ", r#"<swSolidWorks swVersion="10000" "#);
+        let tree = parse(text.as_bytes()).unwrap();
+        assert_eq!(tree.rows.len(), 5);
+        assert_eq!(tree.rows[4].name, "Pin-5");
+        assert!(tree.inline.is_none());
+        for bad in [
+            text.replace("Pin-5@Top", "Pin-3@Top"),
+            text.replace("Pin-5@Top", "Pin-5@Sub"),
+            text.replace("15651274", "16777216"),
+            text.replace("0.75", "NaN"),
+            text.replace("0.75", "-0.5"),
+            text.replace("0.75", "0 1"),
+            text.replace("0.75", ""),
+            text.replace("swColor", "swHidden"),
+            text.replace("10000", "11000"),
         ] {
             assert!(parse(bad.as_bytes()).is_err());
         }
