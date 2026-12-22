@@ -685,5 +685,6 @@ fn geometry(
         length_unit: LengthUnit::Meters,
         units_per_normalized: scale,
         measure_source: None,
+        colors: Vec::new(),
     })
 }

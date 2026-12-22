@@ -94,6 +94,7 @@ mod tests {
             units_per_normalized: 100.0,
             length_unit: LengthUnit::Millimeters,
             measure_source: None,
+            colors: Vec::new(),
             components,
         }
     }

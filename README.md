@@ -64,6 +64,14 @@ the nearest visible surface, even in wireframe. Changing the style keeps
 your camera position and measurement tools. Print snapshots use the chosen
 style. Large models may take a moment to prepare lines the first time.
 
+Shaded STEP views use saved opaque RGB fills on supported solids and
+faces, including explicit face overrides. Repeated parts share their
+definition's colors. Choose **Uniform blue** in the display menu to hide
+the colors for this tab, including in printed views. Unstyled faces use
+blue. If styles conflict or require unsupported features such as
+per-occurrence overrides, materials or transparency, Formatlas uses
+blue for the model instead.
+
 Use **Section** to look inside a 3D model. Choose X, Y or Z and drag the
 slider along that axis. **Flip** keeps the opposite side and **Center**
 returns to 50%. The cut stays fixed to the model as you orbit and is
@@ -187,8 +195,9 @@ The first opening of a complex STEP file can take time while Open Cascade
 translates and repairs its geometry. Formatlas caches up to 16 recent STEP
 meshes or 512 MiB, whichever limit is reached first. Unchanged files reopen
 from the cache, even after opening another model or restarting Formatlas.
-The least recently used meshes are removed first. Formatlas caches the mesh and component names,
-not a copy of the STEP source. To clear it, close Formatlas and delete the
+The least recently used meshes are removed first. Formatlas caches the mesh,
+surface colors and component names, not a copy of the STEP source.
+To clear it, close Formatlas and delete the
 `step-v*.cache` files in `$XDG_CACHE_HOME/formatlas` (default:
 `~/.cache/formatlas`).
 
