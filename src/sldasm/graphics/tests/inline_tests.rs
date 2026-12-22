@@ -239,6 +239,7 @@ fn stamps() -> Stamps {
         modified: 41,
         root: 15,
         visuals: None,
+        unlinked: None,
     }
 }
 

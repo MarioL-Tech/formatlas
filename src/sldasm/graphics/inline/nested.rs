@@ -11,6 +11,7 @@ mod body;
 #[cfg(test)]
 mod tests;
 mod visual;
+pub(super) use visual::unlinked_state;
 
 const STATE: &str = "Display State-1";
 const CONFIG: &str = "Default";
@@ -174,6 +175,7 @@ pub(super) fn layout(
     }
     Some(Layout {
         version: 14000,
+        unlinked: false,
         file: file.into(),
         created,
         modified,
@@ -324,7 +326,12 @@ fn details(data: &mut &[u8], kind: usize) -> Option<()> {
 // Walk the environment before accepting the first assembly class. Its
 // objects occupy archive slots too: 40 line fonts, one ambient light,
 // three directional lights and a material. Ignore appearance values.
-fn environment(data: &mut &[u8], nested: bool, rows: usize) -> Option<()> {
+pub(super) fn environment(
+    data: &mut &[u8],
+    nested: bool,
+    rows: usize,
+    unlinked: bool,
+) -> Option<()> {
     fields(data, &[1, 1])?;
     take(data, 80)?; // checked against the root placement below
     if take(data, 8)? != 1000_f64.to_le_bytes() {
@@ -350,7 +357,7 @@ fn environment(data: &mut &[u8], nested: bool, rows: usize) -> Option<()> {
         string(data)?;
         take(data, 8)?;
     }
-    take(data, 50)?;
+    take(data, if unlinked { 42 } else { 50 })?;
     if uint(data)? != if nested { 2 } else { 1 } {
         return None;
     }
@@ -364,16 +371,23 @@ fn environment(data: &mut &[u8], nested: bool, rows: usize) -> Option<()> {
         string(data)?;
     }
     fields(data, &[1, 3, 1])?;
-    if word(data)? != 0 || word(data)? != rows + 1 {
+    if word(data)? != 0 {
         return None;
     }
-    // One fixed style record per occurrence including the root.
-    for _ in 0..=rows {
-        fields(data, &[60, 9, 15, 15, 0, 0, 0])?;
-        if word(data)? != 0xbf80 {
+    if unlinked {
+        super::unlinked::styles(data, rows)?;
+    } else {
+        if word(data)? != rows + 1 {
             return None;
         }
-        fields(data, &[99, 0, 0])?;
+        // One fixed style record per occurrence including the root.
+        for _ in 0..=rows {
+            fields(data, &[60, 9, 15, 15, 0, 0, 0])?;
+            if word(data)? != 0xbf80 {
+                return None;
+            }
+            fields(data, &[99, 0, 0])?;
+        }
     }
     fields(data, &[1, 1])?;
     if word(data)? != 4 {
@@ -392,7 +406,12 @@ fn environment(data: &mut &[u8], nested: bool, rows: usize) -> Option<()> {
         take(data, if light == 0 { 40 } else { 72 })?;
     }
     *data = data.strip_prefix(b"\xff\xff\x01\0\x14\0moVisualProperties_c")?;
-    for gap in [12, 0, 72, 8, 4, 8] {
+    let gaps: &[usize] = if unlinked {
+        &[12, 0, 72, 12, 8]
+    } else {
+        &[12, 0, 72, 8, 4, 8]
+    };
+    for &gap in gaps {
         take(data, gap)?;
         string(data)?;
     }
@@ -471,7 +490,7 @@ pub(super) fn decode(
     visual::check(&visuals.data, &chains, &groups, &owners, profile)?;
     let root = enclosure(local.bounds, &top)?;
     let mut data = bytes;
-    environment(&mut data, nested, rows.len())?;
+    environment(&mut data, nested, rows.len(), false)?;
     let start = bytes.len() - data.len();
     if word(&mut data)? != rows.len() + 1
         || [LEAF, STRIPS, b"\x38\x80\xff\xfe\xff"]
