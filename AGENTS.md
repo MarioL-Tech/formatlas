@@ -6,6 +6,8 @@
   verifiable task at a time. Start with CAD formats. Continue to the next
   unblocked task without asking for permission at each step. Record blockers
   and evidence in the roadmap, not here.
+- Finish CAD before starting the general interface redesign. Begin the
+  redesign immediately after CAD, before other roadmap work.
 - Documentation-only changes, including `AGENTS.md`, `README.md`, and
   files under `docs/`, may be committed and pushed directly to `main`
   without review. All other changes require a pull request.

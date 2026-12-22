@@ -29,24 +29,21 @@ against a known reference, not just a successful parser exit. Only original
 CAD curves and surfaces may supply native dimensions. Separate mesh
 measurements, converted previews and embedded thumbnails in the UI.
 
-After CAD, work through document layouts and links, searchable structured
-text, media tracks and subtitles, and Linux packaging. Verify each on
-ordinary Linux as well as NixOS before claiming distribution support.
+**Immediately after CAD is complete, start the general interface redesign.**
+Check the CAD acceptance criteria and outstanding blockers first. Reader
+evaluations and individual preview or display features do not finish CAD.
+
+After the redesign, work through document layouts and links, searchable
+structured text, media tracks and subtitles, and Linux packaging. Verify
+each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## Next and blocked
 
 **Next: CAD-12, major native CAD formats.** Prioritize SOLIDWORKS parts
 and assemblies, Inventor and CATIA. CAD-01–08 evaluated readers; that
-did not finish CAD support. Continue CAD before document layout work.
+did not finish CAD support.
 Keep measurement pins temporary and tab-local by default.
 
-- **CAD-13 — display lines:** use the display mesh, not native curve
-  extraction. Match exact endpoints per occurrence, including across normal
-  seams. Outline borders, non-manifold edges and bends over 30°. CAD
-  wireframe also shows shallow bends but skips two-face joins within
-  0.01° of flat; triangle files retain their diagonals. These are display
-  thresholds only. Any future native curve overlay needs separate topology
-  and visibility checks, not a change to measurement tolerances.
 - **CAD-12 — SOLIDWORKS assembly solids and nested graphics:** the saved
   mesh below does not reconstruct solids. For the NIST MTC Rev-D assembly,
   cadmpeg 0.7.11 did not transfer assembly geometry. All eight companion
@@ -327,6 +324,14 @@ STEP reader and matches local placements against the original transfer.
 
 ## Merged
 
+- **CAD-13 — [3D display styles](https://github.com/MarioL-Tech/formatlas/pull/106):**
+  match exact display mesh endpoints per occurrence, including across normal
+  seams. Outline borders, non-manifold edges and bends over 30°. CAD
+  wireframe also shows shallow bends but skips two-face joins within
+  0.01° of flat; triangle files retain their diagonals. These are display
+  thresholds only. Verified a 4 mm native STEP hole measurement in wireframe,
+  both NIST MTC display states, independent repeated placements and sectioned
+  print snapshots through a mock portal. No native curve extraction.
 - [#41](https://github.com/MarioL-Tech/formatlas/pull/41) includes
   [#39](https://github.com/MarioL-Tech/formatlas/pull/39) and
   [#40](https://github.com/MarioL-Tech/formatlas/pull/40): pinned
