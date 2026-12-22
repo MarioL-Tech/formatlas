@@ -169,6 +169,7 @@ fn members(
     let mut display = None;
     let mut seen_display = false;
     let mut model_stamps = Vec::new();
+    let mut headers = Vec::new();
     let mut display_stamps = Vec::new();
     let mut face_members = Vec::new();
     let mut imports = Vec::new();
@@ -211,10 +212,14 @@ fn members(
             xml = Some(inflate(payload, h, 4 * MIB)?);
         } else if matches(b"ModelStamps") {
             model_stamps.push((payload, h));
+        } else if with_image && matches(b"Header2") {
+            headers.push((payload, h));
         } else if starts(b"_DL_VERSION_") {
             // A second versioned cache makes the display selection ambiguous.
             let version = if matches(b"_DL_VERSION_9000/DLUpdateStamp") {
                 9000
+            } else if with_image && matches(b"_DL_VERSION_10000/DLUpdateStamp") {
+                10000
             } else if matches(b"_DL_VERSION_11000/DLUpdateStamp") {
                 11000
             } else {
@@ -270,6 +275,23 @@ fn members(
         };
         let model = inflate(model, mh, 64)?;
         let update = inflate(update, uh, 64)?;
+        // The empty version-10000 root part has a placeholder, not the
+        // root stamp. Header2 repeats that stamp and the creation time.
+        if *version == 10000 {
+            let [(payload, h)] = headers.as_slice() else {
+                return None;
+            };
+            let header = inflate(payload, h, MIB)?;
+            let suffix = header.get(header.len().checked_sub(138)?..)?;
+            if !header.starts_with(b"\xff\xff\x01\0\x0a\0moHeader_c")
+                || suffix[..4] != *model.get(8..12)?
+                || suffix[4..12] != [0; 8]
+                || suffix[12..16] != *model.get(..4)?
+                || suffix[16..30] != [0; 14]
+            {
+                return None;
+            }
+        }
         (*version != 0
             && model.len() == 12
             && update.len() == 6
@@ -499,6 +521,30 @@ mod tests {
             entries.pop();
         }
         entries[2].1 = b"\x29\0\0\0\0\0";
+        assert!(read(&package(&entries)).unwrap().stamps.is_none());
+    }
+
+    #[test]
+    fn flat_list_requires_root_stamp_and_creation_time_in_header() {
+        let model = ("ModelStamps", &b"\x0b\0\0\0\x2a\0\0\0\x05\0\0\0"[..]);
+        let update = ("_DL_VERSION_10000/DLUpdateStamp", &b"\x2a\0\0\0\0\0"[..]);
+        let mut header = b"\xff\xff\x01\0\x0a\0moHeader_c".to_vec();
+        let pos = header.len();
+        header.extend([0; 138]);
+        header[pos] = 5;
+        header[pos + 12] = 11;
+        let mut entries = vec![(TREE, &b"xml"[..]), model, update];
+        assert!(read(&package(&entries)).unwrap().stamps.is_none());
+        entries.push(("Header2", &header));
+        assert_eq!(read(&package(&entries)).unwrap().stamps.unwrap().root, 5);
+        for i in [0, pos, pos + 12] {
+            let mut bad = header.clone();
+            bad[i] ^= 1;
+            let mut altered = entries.clone();
+            altered[3].1 = &bad;
+            assert!(read(&package(&altered)).unwrap().stamps.is_none());
+        }
+        entries.push(("Header2", &header));
         assert!(read(&package(&entries)).unwrap().stamps.is_none());
     }
 

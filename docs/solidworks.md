@@ -73,6 +73,17 @@ also checks the cache stamps, face enclosures, closed surfaces, winding
 and packed endpoints. Each part is limited to 1,024 faces and 100,000
 triangles. The original part files are not needed.
 
+Selected version-10000 flat assemblies open with **2–10 distinct
+single-body parts** and one current, all-visible state. The same per-part
+limits apply. Formatlas checks the header and cache stamps, placed boxes,
+enclosing sphere, face identifiers and optional per-vertex arrays. It
+checks the closed surface of each part before and after placement. For
+one three-face corner per part, two copies can differ by up to two
+binary32 steps on one axis (at most 1e-15 m) if the edges pair uniquely
+and the packed positions agree exactly. This comparison never moves a
+vertex. Repeated, virtual and nested components aren't supported by
+this layout. No linked part or texture file is opened.
+
 Selected version-11000 flat assemblies can also open in 3D. They need
 one current configuration with one linked, all-visible state. The saved
 display must contain two or three distinct single-body parts before

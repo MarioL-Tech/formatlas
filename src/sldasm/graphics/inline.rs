@@ -1,5 +1,5 @@
 //! Flat assemblies with a single all-visible state and checked cache stamps.
-//! Version 11000 allows references after inline parts; 9000 pairs do not.
+//! Version 11000 allows repeated parts; compact 9000 and 10000 do not.
 use super::{
     DMat3, DVec3, DisplayStates, Geometry, HashMap, HashSet, Mesh, Node, Row, Tree, closed,
     descriptor, face, find, part, place, placement, string, take, uint, vector, word,
@@ -33,14 +33,16 @@ pub(in crate::sldasm) fn layout(
     let link = config.attribute("swLinkDS");
     let version = match version {
         "9000" if link.is_none() && rows.len() == 2 && files == 3 => 9000,
-        "11000" if link?.strip_suffix(',')? == state => 11000,
+        "10000" if link.is_none() && (2..=10).contains(&rows.len()) && files == rows.len() + 1 => {
+            10000
+        }
+        "11000" if (3..=4).contains(&files) && link?.strip_suffix(',')? == state => 11000,
         _ => return None,
     };
     if !mask.iter().all(|&shown| shown)
         || config.attribute("swReference")? != flat.name
         || config.attribute("swID")? != "0"
         || flat.name.contains('@')
-        || !(3..=4).contains(&files)
     {
         return None;
     }
@@ -155,8 +157,6 @@ fn face_box(data: &mut &[u8], mesh: &mut Mesh) -> Option<[DVec3; 2]> {
         || !center.abs_diff_eq((low + high) * 0.5, 1e-9)
         || !radius.is_finite()
         || (radius - (high - low).length() * 0.5).abs() > 1e-9
-        || uint(data)? > 1
-        || uint(data)? != 1
     {
         return None;
     }
@@ -183,6 +183,9 @@ fn face_record(
 ) -> Option<()> {
     let start = mesh.vertices.len();
     let [low, high] = face_box(data, mesh)?;
+    if uint(data)? > 1 || uint(data)? != 1 {
+        return None;
+    }
     for &(p, _) in &mesh.vertices[start..] {
         let p = p.as_dvec3();
         if p.cmplt(low - 1e-8).any() || p.cmpgt(high + 1e-8).any() {
@@ -255,7 +258,7 @@ fn prototype(data: &mut &[u8], prop_class: &mut Option<usize>) -> Option<(Mesh, 
     fields(data, &[0, 1, NONE, 0, 0])?;
     take(data, 4)?;
     fields(data, &[1, owner, 0, 0, 1, 0])?;
-    check_surface(&mesh)?;
+    check_surface(&mesh, None)?;
     Some((mesh, count))
 }
 
@@ -272,11 +275,26 @@ fn property_names(data: &mut &[u8], first_gap: usize) -> Option<()> {
     Some(())
 }
 
-fn check_surface(mesh: &Mesh) -> Option<()> {
+type Endpoint = [u32; 3];
+type Join = (Endpoint, Endpoint);
+
+fn endpoint(point: glam::Vec3, join: Option<Join>) -> Endpoint {
+    let key = part::key(point);
+    match join {
+        Some((a, b)) if key == a => b,
+        _ => key,
+    }
+}
+
+fn check_surface(mesh: &Mesh, join: Option<Join>) -> Option<()> {
     if mesh.indices.len() > 300_000 {
         return None;
     }
-    let endpoints: Vec<_> = mesh.vertices.iter().map(|&(v, _)| part::key(v)).collect();
+    let endpoints: Vec<_> = mesh
+        .vertices
+        .iter()
+        .map(|&(v, _)| endpoint(v, join))
+        .collect();
     closed(mesh, &endpoints)?;
     let mut volume = 0.;
     let origin = mesh.vertices.first()?.0.as_dvec3();
@@ -322,14 +340,22 @@ fn packed(
     geometry: &Geometry,
     flat: &super::Layout,
     prototypes: &HashMap<u64, (usize, Mesh)>,
+    joins: &HashMap<u64, Join>,
 ) -> Option<()> {
     let mut placed = geometry.vertices.iter();
     for p in &flat.parts {
+        let join = joins.get(&p.model).copied();
+        let mut corner = None;
         let mut forward = HashMap::new();
         let mut reverse = HashMap::new();
         for &(point, _) in &prototypes.get(&p.model)?.1.vertices {
-            let local = part::key(point);
-            let world = part::key(glam::Vec3::from_slice(placed.next()?));
+            let local = endpoint(point, join);
+            let position = glam::Vec3::from_slice(placed.next()?);
+            if join.is_some_and(|(_, b)| local == b) && *corner.get_or_insert(position) != position
+            {
+                return None;
+            }
+            let world = part::key(position);
             if *forward.entry(local).or_insert(world) != world
                 || *reverse.entry(world).or_insert(local) != local
             {
@@ -365,7 +391,7 @@ pub(in crate::sldasm) fn decode(
     {
         return None;
     }
-    if layout.version == 9000 {
+    if matches!(layout.version, 9000 | 10000) {
         return pair::decode(bytes, tree, layout);
     }
     let start = find(bytes, GROUP)?;
@@ -441,6 +467,6 @@ pub(in crate::sldasm) fn decode(
         return None;
     }
     let result = place(flat, tree, |id| Some(&prototypes.get(&id)?.1))?;
-    packed(&result.0, flat, &prototypes)?;
+    packed(&result.0, flat, &prototypes, &HashMap::new())?;
     Some(result)
 }
