@@ -497,12 +497,13 @@ passed 103 Rust, 20 Python and 23 native tests.
   the board and connector to the separate part displays. For both
   adjuster meshes verified all 76 native vertices, 43 face patches
   and 112 trims, including 28 circular arcs. Rejected 906 alterations.
-  The earlier 52 outcomes are unchanged. Four nested assemblies still
-  refused: all 13 child placements in each match the separate servo
+  The earlier 52 outcomes are unchanged. Four nested assemblies were
+  initially refused: all 13 child placements in each match the separate servo
   exactly and parent × child reproduces every nested draw transform,
   but some paths have two render nodes and different draw counts
-  between saves. Effective visibility is not established.
-- **CAD-03 — Mirrored yaw unit (nested saved display).** All 20,982
+  between saves. Only the mirrored yaw layout below has since passed.
+- **CAD-03 — [Mirrored yaw unit](inventor.md#saved-assembly-mesh)
+  (nested saved display, #109).** All 20,982
   oriented triangles from 85 face and outline draws matched eight
   separate part displays after expanding the repeated spacers. The
   nested servo's 479,080 mesh-buffer bytes match its standalone cache.
@@ -527,6 +528,10 @@ passed 103 Rust, 20 Python and 23 native tests.
   identities from the standalone servo. No additional visibility
   records or LOD choices. Verify the whole roster, composed world
   placements and stored draws in the parent; never open stored paths.
+  The assembled and exploded views preserve 15 selectable leaves
+  across 16 body records. Verified group and child isolation, separate
+  spacers and tab restoration in the packaged viewer. 17 of 80 IAMs
+  now open; the other 79 outcomes are unchanged.
 - **CAD-03 — HaptHexa Tibia (nested, blocked).** Both standalone sensor
   boards match all five LWUFRx records and four local placements under
   occurrence 31. Only the 56,840-byte board mesh appears byte-for-byte
