@@ -307,6 +307,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   exactly and parent × child reproduces every nested draw transform,
   but some paths have two render nodes and different draw counts
   between saves. Effective visibility is not established.
+- **CAD-03 — Mirrored yaw unit (nested, blocked).** All 20,982
+  oriented triangles from 85 face and outline draws matched eight
+  separate part displays after expanding the repeated spacers. The
+  nested servo's 479,080 mesh-buffer bytes match its standalone cache.
+  Its view lists 13 appearance overrides, one for each child, not 13
+  bodies. The first child has two solids: node keys 2 and 26 agree
+  with both the part's body wrappers and the standalone servo's AmRx
+  records. Omitting the second solid still passes a path-only check.
+  The parent AmRx entry lists **zero** child bodies, so the standalone
+  check cannot be applied there. Require independent in-file evidence
+  for the complete visible body set; don't resolve the stored path.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,
