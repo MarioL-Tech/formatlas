@@ -620,6 +620,18 @@ impl Dimensions {
         };
         let on_mesh = matches!(geometry, CadMesh::Triangles(_));
         self.poll();
+        // The enabled group starts a child UI. Move it to the next toolbar
+        // row rather than wrapping Measure one letter at a time.
+        let needed = if self.active() {
+            260.
+        } else if on_mesh {
+            120.
+        } else {
+            80.
+        };
+        if ui.available_size_before_wrap().x < needed {
+            ui.end_row();
+        }
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
             if ui
                 .selectable_label(

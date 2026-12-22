@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use glam::{Vec3, Vec4};
 
-use crate::{mesh_files::ray_triangle, step::Geometry};
+use crate::{cad_renderer::explode, mesh_files::ray_triangle, step::Geometry};
 
 /// Pick the leaf whose visible triangle is nearest along the viewport ray.
 pub(super) fn occurrence(
@@ -11,6 +11,7 @@ pub(super) fn occurrence(
     origin: Vec3,
     direction: Vec3,
     plane: Vec4,
+    placements: Option<&[explode::Placement]>,
 ) -> Option<usize> {
     if model.components.is_empty() {
         return None;
@@ -19,12 +20,16 @@ pub(super) fn occurrence(
     let all = 0..model.indices.len();
     let mut closest = 1.0;
     let mut element = None;
-    for range in visible.unwrap_or(std::slice::from_ref(&all)) {
+    let ranges = visible.unwrap_or(std::slice::from_ref(&all));
+    for (range, transform) in ranges
+        .iter()
+        .flat_map(|r| explode::pieces(r.clone(), placements))
+    {
         let (triangles, _) = model.indices[range.clone()].as_chunks::<3>();
         for (i, &triangle) in triangles.iter().enumerate() {
             let vertices = triangle.map(|index| {
                 let [x, y, z, ..] = model.vertices[index as usize];
-                Vec3::new(x, y, z).as_dvec3()
+                ((Vec3::new(x, y, z) + transform.truncate()) * transform.w).as_dvec3()
             });
             let Some((t, point)) = ray_triangle(origin, direction, vertices, closest) else {
                 continue;
@@ -105,6 +110,7 @@ mod tests {
             Vec3::new(x, 0.0, 2.0),
             -4.0 * Vec3::Z,
             plane,
+            None,
         )
     }
 
@@ -114,7 +120,14 @@ mod tests {
         let model = geometry(&[triangle(0.0, -0.5), [a, c, b]]);
         assert_eq!(click(&model, 0.0, None, Vec4::ZERO), Some(2));
         assert_eq!(
-            occurrence(&model, None, -2.0 * Vec3::Z, 4.0 * Vec3::Z, Vec4::ZERO),
+            occurrence(
+                &model,
+                None,
+                -2.0 * Vec3::Z,
+                4.0 * Vec3::Z,
+                Vec4::ZERO,
+                None
+            ),
             Some(1)
         );
     }
@@ -153,12 +166,38 @@ mod tests {
     }
 
     #[test]
+    fn exploded_picks_follow_separated_instances_and_visibility() {
+        let mut model = geometry(&[triangle(0., 0.), triangle(0., 0.)]);
+        // Even shared vertex slots can belong to separately placed occurrences.
+        model.indices.copy_within(0..3, 3);
+        let placements = explode::spread_for_test(&model, 0);
+        let pick = |x, visible| {
+            occurrence(
+                &model,
+                visible,
+                Vec3::new(x, 0., 2.),
+                -4. * Vec3::Z,
+                Vec4::ZERO,
+                Some(&placements),
+            )
+        };
+        assert_eq!(pick(-0.5, None), Some(1));
+        assert_eq!(pick(0.5, None), Some(2));
+        assert_eq!(pick(0., None), None);
+        let second = std::slice::from_ref(&(3..6));
+        assert_eq!(pick(-0.5, Some(second)), None);
+        assert_eq!(pick(0.5, Some(second)), Some(2));
+        assert_eq!(pick(0.5, Some(&[])), None);
+        assert!(click(&model, 0., None, Vec4::ZERO).is_some());
+    }
+
+    #[test]
     fn blank_clicks_miss_and_ray_excludes_the_far_endpoint() {
         let mut model = geometry(&[triangle(0.0, 0.0)]);
         assert_eq!(click(&model, 1.0, None, Vec4::ZERO), None);
         for (z, expected) in [(0.0, Some(1)), (-1.0, None), (4.0, None)] {
             assert_eq!(
-                occurrence(&model, None, z * Vec3::Z, -4.0 * Vec3::Z, Vec4::ZERO),
+                occurrence(&model, None, z * Vec3::Z, -4.0 * Vec3::Z, Vec4::ZERO, None),
                 expected
             );
         }

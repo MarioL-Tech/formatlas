@@ -2,7 +2,12 @@ use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use eframe::egui;
 
-use crate::{cad_renderer::CadMesh, component_tree, loaders::Job, step::Component};
+use crate::{
+    cad_renderer::{CadMesh, explode::Placement},
+    component_tree,
+    loaders::Job,
+    step::Component,
+};
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -35,6 +40,7 @@ impl Panel {
         mesh: &Arc<CadMesh>,
         (origin, direction): (glam::Vec3, glam::Vec3),
         plane: glam::Vec4,
+        placements: Option<Arc<[Placement]>>,
     ) {
         if self.pending.is_some() {
             return;
@@ -51,6 +57,7 @@ impl Panel {
                 origin,
                 direction,
                 plane,
+                placements.as_deref(),
             ))
         }));
     }

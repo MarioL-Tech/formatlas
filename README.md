@@ -83,6 +83,15 @@ use only visible parts; the amber selection is not printed. Changing the
 filter ends the current measurement. Pins reappear when you restore the
 same set of visible parts. All these changes stay in the tab.
 
+Use **Explode** next to **Components** to spread parts apart. **Radial**
+moves them outward. If parts overlap or share a center, choose **X**, **Y**
+or **Z** and drag the slider to 100% to separate them along that axis.
+You can still orbit, select, hide, isolate and print the displaced parts.
+Turn **Explode** off to restore their positions and use sections and
+measurements again. This is a temporary illustration, not a disassembly
+sequence or a change to the original file. It requires a 3D component
+tree with at least two leaf occurrences.
+
 The STEP tree requires one root and an unambiguous mapping from STEP occurrences
 to placed shapes (up to 4,096 rows and 32 levels below the root). Flattened
 models and ambiguous hierarchies can still open without a tree. Assemblies
