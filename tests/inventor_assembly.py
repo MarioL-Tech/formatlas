@@ -367,6 +367,90 @@ class AssemblyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(bad)
 
+    def test_compact_view_needs_both_default_selectors_and_no_other_members(self):
+        token = "v"*26
+        kinds = ["eac28f32d144c53ef05abeb87d4aabca", "41a2c29dd211cc99a0002aa976d456c9",
+                 "21368208d211c6b7a0003ba976d456c9", "2e1ea3ebd2113ae86000f09af1bc87b0"]
+        refs = [0x80000003, 0x80000004]
+        view = dict(name="Default", member_references=refs, record_ordinal=1, segment_token=token)
+        default = iam.tag("Default")
+        records = [bytes(4)+b"\1\0"+ints(0x30000002, 1, 1, 0, 0x80000002)+default,
+                   bytes(4)+b"\2\0"+default+ints(0x30000002, 2, 2, 0, *refs)
+                   + bytes.fromhex("0035000009040200003000000000"),
+                   bytes(4)+b"\3\0"+bytes(112)+b"\1",
+                   bytes(4)+b"\4\0"+ints(1, 6)+b"\5\x80"+bytes(10)]
+
+        def verify(values, selected="Default", tail=b""):
+            data, rows = b"", []
+            for i, value in enumerate(values):
+                data += ints(0x100+i)
+                rows.append(dict(token=token, type_id=kinds[i], type_index=i, ordinal=i,
+                                 payload_len=len(value), payload_offset=len(data),
+                                 payload_sha256=hashlib.sha256(value).hexdigest()))
+                data += value+ints(len(value))+b"\0"
+            data += bytes.fromhex("ffffffff01000100000000000000")+tail
+            bulk = dict(token=token, record_state="framed", expanded_len=len(data), record_count=4,
+                        expanded_sha256=hashlib.sha256(data).hexdigest())
+            native = dict(rse_records=rows, segment_meta=[dict(kind="design_view", token=token,
+                          block_count=4, version=8)], segment_bulk=[bulk], design_view_visibility=[],
+                          design_view_representations=[view], ufrx=[dict(legacy_active_design_view=selected)])
+
+            class Storage:
+                def openstream(self, path):
+                    return io.BytesIO(bytes(16)+b"\x04\x01"+zlib.compress(data))
+
+            iam.compact_view(Storage(), native)
+
+        verify(records)
+        for i, offset in [(0, -2), (1, 44), (2, -1), (3, -1)]:
+            bad = records.copy()
+            bad[i] = bytearray(bad[i])
+            bad[i][offset] ^= 1
+            with self.assertRaises(ValueError):
+                verify(bad)
+        with self.assertRaises(ValueError):
+            verify(records, "Master")
+        with self.assertRaises(ValueError):
+            verify(records, tail=b"\0")
+
+    def test_compact_inserts_confirm_not_compute_the_placements(self):
+        parts = scene()[0]
+        # Local Y on the second part points along negative X after rotation.
+        sides = []
+        for key, centre, normal in [(1, [4, 0, 0], [1, 0, 0]), (2, [0, 0, 0], [0, 1, 0])]:
+            circle = dict(kind="circle", centre=centre, normal=normal, radius=key)
+            sides.append(dict(path=[key], occurrence_ordinal=10+key,
+                              occurrence_reference=0x8000000b+key, geometry=circle))
+        joint = dict(kind=5, segment_token="a", suppressed=False, status=0, bits=0,
+                     flags=0x1c00200, holders=[dict(role=3, value=0, nominal=0)], sides=sides)
+        grounds = [dict(record_ordinal=i, segment_token="a", flags=flags)
+                   for i, flags in [(11, 0x2000200), (12, 512)]]
+        native = dict(am_dc_constraints=[joint], assembly_groundings=grounds)
+        iam.compact_inserts(native, parts)
+        for item, field, bad in [(joint, "suppressed", True), (sides[0], "path", [2]),
+                                 (sides[1], "occurrence_reference", 0x8000000c),
+                                 (sides[1]["geometry"], "normal", [0, -1, 0]),
+                                 (sides[0]["geometry"], "centre", [0, 0, 0])]:
+            old, item[field] = item[field], bad
+            with self.assertRaises(ValueError):
+                iam.compact_inserts(native, parts)
+            item[field] = old
+
+    def test_optional_texture_only_accepts_a_complete_leading_frame(self):
+        names = ("stream_mesh_000", "world")
+        graphics = packet(names[0], b"M")+packet(names[1], b"W")
+        overlay = packet("test_dds", b"DDS |\0\0\0"+bytes(120))
+
+        def read(data):
+            return iam.streams(bz2.compress(data), names, 512, optional_texture=True)
+
+        self.assertEqual(read(graphics), [None, b"M", b"W"])
+        self.assertEqual(read(overlay+graphics), ["test_dds", b"M", b"W"])
+        for bad in [graphics+overlay, overlay*2+graphics, overlay[:-1]+graphics,
+                    packet("other", b"x")+graphics, overlay+graphics[:-1]]:
+            with self.assertRaises(ValueError):
+                read(bad)
+
     def test_texture_overlay_reuses_one_mesh_without_reading_dds(self):
         key = "stored_dds"
         data = b"DDS |\0\0\0"+bytes(120)

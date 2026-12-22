@@ -108,6 +108,14 @@ disagree with their smooth normals if every index has independent
 normal support and together they account for less than 0.05% of the
 part's mesh area. Their original winding and normals are preserved.
 
+A compact texture layout is supported for two or three distinct parts
+with complete occurrence records. Its Default view must contain only
+a camera and empty settings, with no other view or level of detail.
+Formatlas matches the embedded cache paths and prototype IDs to the
+assembly records. It checks that the saved placements align the insert
+centres and oppose their axes, without deriving placements from mates.
+The same checks on duplicate texture draws and indexed seams apply.
+
 The reader also recognizes one family-member layout: a grounded part
 and a circular pattern of two to four copies of another part. The
 converter omits the seed and stops at a final table reference. Formatlas
@@ -148,6 +156,12 @@ files, including all 2,094 spring triangles. This checks the display,
 not solid accuracy: the spring mesh encloses about 7.2% less volume
 than the part's cached volume property. Its precise boundary could
 not be verified independently.
+
+Two [fishing reel cover assemblies](https://github.com/TWiesendanger/ExtrabbitCode.Inventor.MetaReader/tree/1c63ff6115f4ed692634feafefcb041efdb09188)
+show 4,656 and 7,314 triangles. Each has a second material pass on the
+same 114 bearing-housing triangles. All five placed meshes matched the
+oriented triangles from four separate part files. This does not enable
+the nested reel assembly.
 
 ## Part verification
 
