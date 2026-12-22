@@ -577,15 +577,21 @@ passed 103 Rust, 20 Python and 23 native tests.
   and eight native vertices. All 108 saved oriented triangles match the
   separate STL. Refined the four circular trims together with the caps;
   the packed display remains closed with all 56 original positions.
-  The socket and spigot also match their separate STL exports (640
-  and 400 triangles), but both have packed normal errors up to 0.0001195
-  against the cylinder normals, above the 0.0001 limit. All 132 socket
-  and 73 spigot face, edge and vertex IDs match their CGM record types.
-  On each part the eight failing handles are the four diagonal pairs
-  on a 22 mm radius cylinder. Their encoded X magnitude is 23167;
-  other diagonals at identical X/Y positions use 23168. The spigot also
-  repeats four directed edges at its end cut. Don't raise the threshold,
-  merge cuts or substitute an exported mesh. Both remain unsupported.
+- **CAD-12 — V5R21 socket:** the current Pocket closes a chain of
+  three Pads and two Pockets. Its visible allocation leads to 22 faces,
+  24 loops, 66 two-sided edges and 44 vertices. All 640 oriented
+  triangles matched the separate STL. Retain the original mesh:
+  subdivision reduced the worst facet-to-surface normal cosine from
+  0.944 to 0.781 near the transverse cut. Repeated binary32 rounding
+  and signed truncation reproduce the diagonal words 23169 → 23168 →
+  23167 and every other normal word on the checked cylinders. Require
+  the full ring and the exact encoding, not a larger angular tolerance.
+  See [CATIA verification](catia.md).
+- **CAD-12 — cotter spigot remains blocked:** all 400 oriented STL
+  triangles agree, but native edge 5620 joins vertices 5683 and 5687
+  and occurs in four loops (5804, 5806, 5840, 5842). The display edge
+  table names only faces 9 and 8, not 14 and 15. This is not a pair
+  of separate manifold edges. Do not weld, split or omit the end cut.
 
 - **CAD-12 — V5R21 planar parts:** both cable joint CATParts open
   independently. The current feature is an empty construction set;

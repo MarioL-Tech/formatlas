@@ -422,22 +422,26 @@ class PlacedVisibility(unittest.TestCase):
 
 
 def planar_fixture(*, main=3, current=15, result=16, owner=3, extra=False, hidden=0,
-                   pad=False, profile=15, output=17, sketch_flags=0xcd):
+                   pad=False, profile=15, output=17, sketch_flags=0xcd, socket=False, prior=None):
     names = NAMES + ('DefaultValuesBag', 'MechanicalPartProperties', 'VOLUME', 'AREA', 'MASS',
                      'GSMPlane', 'GSMInternal', 'CurrentFeature', '_DefaultValuesObject',
                      '_PartProperties', '_ReferencePlanes', 'ResultIN', 'Volume', 'WetArea',
                      'Mass', 'TypeObject', 'FromArtToShape')
-    if pad:
+    if pad or socket:
         names += ('PRTSketch', 'Axis1', 'Limit', 'RelationSymetric', 'Profile', 'LENGTH',
                   'MFparameter', 'Direction', 'ResultOUT', 'EndLimit', 'StartLimit', 'SymRel',
                   'ThickThin1', 'ThickThin2', 'ProfileList', 'VPLine')
+    if socket:
+        names += ('Pocket', 'SolveManager', 'SketchSupport', '2DAxis_Origin', 'AbsoluteAxis',
+                  'Geometries', 'OutputGeoms', 'bloc_children')
+        steps = tuple(range(15, 90, 15))
     entities, objects, key, ref, members, node = history_builder(names)
     node('CATCatalogManager', None)
     node('MechanicalPart', None, key('MainTool') + ref(main) + key('CurrentFeature') + ref(current)
          + key('_DefaultValuesObject') + ref(4) + key('_PartProperties') + ref(5)
-         + (members(9, 11, 13, 3, 5) if pad else members(9, 11, 13, 3, 5, 15))
+         + (members(9, 11, 13, 3, 5) if pad or socket else members(9, 11, 13, 3, 5, 15))
          + members(9, 11, 13, role='_ReferencePlanes'))
-    node('HybridBody', 2, members(result))
+    node('HybridBody', 2, members(*steps) if socket else members(result))
     node('DefaultValuesBag', None)
     node('MechanicalPartProperties', 2, members(6, 8, 7) + key('ResultIN') + ref(3)
          + key('Volume') + ref(6) + key('WetArea') + ref(7) + key('Mass') + ref(8))
@@ -446,7 +450,28 @@ def planar_fixture(*, main=3, current=15, result=16, owner=3, extra=False, hidde
     for i in (10, 12, 14):
         node('GSMPlane', 2, key('TypeObject') + ref(i))
         node('GSMInternal', i-1)
-    if pad:
+    if socket:
+        for j, i in enumerate(steps):
+            ids = (i+1, i+2, i+3, i+4, i+5, i+6, i+7, i+8)
+            roles = ('ResultOUT', 'Direction', 'EndLimit', 'StartLimit', 'SymRel', 'Profile',
+                     'ThickThin1', 'ThickThin2')
+            fields = members(*range(i+1, i+12)) + b''.join(key(k)+ref(v) for k, v in zip(roles, ids))
+            if j:
+                parent = prior if j == 4 and prior is not None else steps[j-1]
+                fields += key('ResultIN') + b'\xfd' + ref(parent) + key('ResultOUT')
+            node('Pad' if j < 3 else 'Pocket', 3, fields)
+            for kind in ('Solid', 'Axis1', 'Limit', 'Limit', 'RelationSymetric'):
+                node(kind, i)
+            node('Profile', i, members(i+11, role='ProfileList'))
+            for kind in ('LENGTH', 'LENGTH', 'MFparameter', 'MFparameter'):
+                node(kind, i)
+            node('PRTSketch', i, members(i+12, i+13) + key('SolveManager') + ref(i+12)
+                 + key('AbsoluteAxis') + ref(i+13) + key('Geometries') + b'\xfd'
+                 + ref(i+12) + key('OutputGeoms') + members(i+14, role='bloc_children'))
+            node('SolveManager', i+11)
+            node('SketchSupport', i+11)
+            node('2DAxis_Origin', i+13)
+    elif pad:
         node('PRTSketch', 16)
         node('Pad', 3, members(15, *range(17, 27)) + key('ResultOUT') + ref(output)
              + key('Direction') + ref(18) + key('EndLimit') + ref(19) + key('StartLimit') + ref(20)
@@ -465,20 +490,38 @@ def planar_fixture(*, main=3, current=15, result=16, owner=3, extra=False, hidde
     shape = key('FromArtToShape') + b'\x83\x82'
     for i in (9, 11, 13):
         groups[i-1] = b'\x83' + key('VPGlobal') + b'\x8e\xe9\x84\x09\0' + shape
-    if pad:
-        groups[14] = (b'\x83' + key('VPLine') + b'\x8e\xeb\x84\x01\xff\xff\xff'
-                      + key('VPGlobal') + b'\x8e\xea\x84' + bytes([sketch_flags, 255, 0]))
+    if pad or socket:
+        sketch = (b'\x83' + key('VPLine') + b'\x8e\xeb\x84\x01\xff\xff\xff'
+                  + key('VPGlobal') + b'\x8e\xea\x84' + bytes([sketch_flags, 255, 0]))
+        if socket:
+            for i in steps:
+                groups[i+10] = sketch
+                groups[i+12] = groups[i+13] = b'\x83' + key('VPGlobal') + b'\x8e\xea\x84\xc4\xff\0' + shape
+        else:
+            groups[14] = sketch
     else:
         groups[14] = b'\x82' + key('VPGlobal') + b'\x8e\xea\x84\xc4\xff\0'
         groups[15] = b'\x82' + shape
     if hidden:
         groups[hidden-1] = b'\x82' + property_packet(9)
-    body = (frame(12, b'') + ref(len(entities)) + frame(4, b''.join(entities) + b'\xde')
+    high = bytes([0xd1, len(entities)]) if socket else ref(len(entities))
+    body = (frame(12, b'') + high + frame(4, b''.join(entities) + b'\xde')
             + frame(8, b''.join(objects)) + frame(11, b''.join(groups)) + b'\xfe')
     return _R21_HEADER + word(len(_R21_HEADER)+4+len(body)) + body + catalog(names)
 
 
 class PlanarVisibility(unittest.TestCase):
+    def test_socket_requires_every_result_link_and_hidden_profile(self):
+        def verify(current=75, **kw):
+            data = planar_fixture(socket=True, current=current, **kw)
+            check_visibility(data, [2, 3, 75], r21=True, socket=True)
+
+        verify()
+        for options in (dict(current=60), dict(prior=45), dict(main=4), dict(sketch_flags=0xc4),
+                        dict(hidden=3), dict(hidden=15), dict(hidden=60), dict(hidden=76)):
+            with self.assertRaises(ValueError):
+                verify(**options)
+
     def test_pad_owns_its_solid_and_consumes_one_hidden_sketch(self):
         def verify(current=16, owner=16, **changes):
             data = planar_fixture(pad=True, current=current, owner=owner, **changes)

@@ -825,7 +825,7 @@ def sandbox(source, flags, check_display, legacy):
     if extension == "catpart":
         if source.stat().st_size > 16 * MIB:
             sys.exit("CATPart mesh previews are limited to 16 MiB.")
-        for module in ("catia_mesh.py", "catia_visibility.py"):
+        for module in ("catia_mesh.py", "catia_visibility.py", "catia_cgm.py"):
             args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
         programs = []
     else:
@@ -877,7 +877,7 @@ def main(args):
         if "--watch" in flags:
             threading.Thread(target=watch_tab, daemon=True).start()
         if operand == "catpart":
-            # Only the two installed modules are mounted here, never a
+            # Only the installed reader modules are mounted here, never a
             # source directory. No converter, CAD code or external links.
             sys.path.insert(0, "/reader")
             import catia_mesh

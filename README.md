@@ -263,7 +263,7 @@ PATH="$PWD/build/native:$PWD/tools:$PWD/build/dxf-venv/bin:$PATH" \
   cargo run -- tests/fixtures/two-pages.pdf tests/fixtures/drawing.dxf
 ```
 
-CATPart mesh previews need Python 3 and Bubblewrap. Keep the two
+CATPart mesh previews need Python 3 and Bubblewrap. Keep all
 `catia_*.py` modules next to `tools/formatlas-cad-preview`.
 Optional Fusion, Inventor, Alibre, SOLIDWORKS part and SolidCraft previews need [cadmpeg 0.7.11](https://github.com/cadmpeg/cadmpeg/releases/tag/v0.7.11),
 Bubblewrap (`bwrap`), Python 3 and the rebuilt `formatlas-step-mesh` on
