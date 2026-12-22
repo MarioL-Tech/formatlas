@@ -502,7 +502,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   exactly and parent × child reproduces every nested draw transform,
   but some paths have two render nodes and different draw counts
   between saves. Effective visibility is not established.
-- **CAD-03 — Mirrored yaw unit (nested, blocked).** All 20,982
+- **CAD-03 — Mirrored yaw unit (nested saved display).** All 20,982
   oriented triangles from 85 face and outline draws matched eight
   separate part displays after expanding the repeated spacers. The
   nested servo's 479,080 mesh-buffer bytes match its standalone cache.
@@ -517,11 +517,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   within 0.000001 mm. The final 104 bytes of each of the 14 nested
   records match the standalone servo. Withholding, duplicating, rekeying
   or changing a box failed all 120 controls across these two saves.
-  This still doesn't prove the active view. In direct occurrence 3,
-  four LWUFRx identifier pairs differ. AmDc and AmRx match the first
-  values at offsets 88 and 154; the UFRx occurrence matches the second.
-  Occurrence 2 also differs at 121. Resolve these conflicts before using
-  the roster for 3D. Don't open the stored paths.
+  The unequal LWUFRx identifiers coexist in the same saves. Compared
+  all seven tagged pairs in the parent, standalone servo and eight
+  separately obtained parts against the corresponding UFRxDoc tails.
+  The direct UFRx occurrences use the second values, while AmDc and
+  AmRx part records use the first at 88 and 154. Neither half alone
+  selects a revision. The sole active Japanese Default view has 32
+  records, including a group owning exactly the 13 styles and path
+  identities from the standalone servo. No additional visibility
+  records or LOD choices. Verify the whole roster, composed world
+  placements and stored draws in the parent; never open stored paths.
 - **CAD-03 — HaptHexa Tibia (nested, blocked).** Both standalone sensor
   boards match all five LWUFRx records and four local placements under
   occurrence 31. Only the 56,840-byte board mesh appears byte-for-byte
