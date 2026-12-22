@@ -68,16 +68,20 @@ def scene(rep):
     return b"\xa3\xff" + pack("<I", len(data) + 4) + data
 
 
-def tetrahedron(compact=False):
+def tetrahedron(compact=False, *, planar=False):
     points = [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 1.)]
     cells = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
     rep = b"\xff\xff\x02\0\x01\xff" + pack("<IBI", 4, 255, 4) + bytes(5)
     if compact:
         rep = b"\xff\xff\x02\0\x01\x04" + pack("<I", 4) + bytes(2)
-    rep += b"\xff" + pack("<I", 12) + b"".join(pack("<3f", *p) for p in points)
+    if planar:
+        rep = b"\xff\xff\x02\0\x01\x04" + bytes(6) + b"\x0c"
+    else:
+        rep += b"\xff" + pack("<I", 12)
+    rep += b"".join(pack("<3f", *p) for p in points)
     if compact:
         rep += b"\xff" + pack("<I", 8)
-    rep += b"\0\x04\x02\x0a\x04"
+    rep += pack("<f", .2) + b"\0\x03\x02\x0a\x04" if planar else b"\0\x04\x02\x0a\x04"
     surf = b"\xff" + bytes(11) + b"\x53\0"
     for i, ids in enumerate(cells, 1):
         a, b, c = samples = [points[index] for index in ids]
@@ -86,17 +90,17 @@ def tetrahedron(compact=False):
         if compact:
             rep += b"\x01\x41\x01\xff" + pack("<I", 3) + bytes(ids)
         else:
-            rep += b"\x01\x49\x01\xff" + pack("<I3f", 3, *normal) + pack(">3H", *ids)
+            rep += b"\x01\x49\x01\xff" + pack("<I3f", 3, *normal) + pack(">3B" if planar else ">3H", *ids)
         center = [max(col)/2 for col in zip(*samples)]
         centroid = [sum(col)/3 for col in zip(*samples)]
         surf += pack("<I", i) + (bytes(2) if compact else b"\x02\0\x33\x32")
         surf += pack("<10fB", *center, *center, *centroid, 2., 1)
     rep += b"\x30\x04\x04\xff\0\0\0\0"*4
     edges = list(combinations(range(4), 2))
-    for k in (1, 2):
-        rep += bytes([1, k, 3])
-        for a, b in edges[3*k-3:3*k]:
-            rep += b"\x02\x02" + pack(">2B" if compact else ">2H", a, b)
+    for k, group in enumerate([edges] if planar else [edges[:3], edges[3:]], 1):
+        rep += bytes([1, k, len(group)])
+        for a, b in group:
+            rep += b"\x02\x02" + pack(">2B" if compact or planar else ">2H", a, b)
             incident = [i for i, row in enumerate(cells) if a in row and b in row]
             surf += pack("<BIH4B", 0x60, 10 + a*4 + b, 2, 0x33, 0x36, *incident)
         rep += reader.DELIMITER
@@ -124,12 +128,29 @@ def split_scene(rep):
     return b"\xa3\xff" + pack("<I", len(data) + 4) + data
 
 
-def fixture(compact=False):
-    rep, surf = tetrahedron(compact)
-    display = split_scene(rep) if compact else scene(rep)
+def planar_scene(rep):
+    sphere = reader.FRAME + pack("<x5f", math.hypot(.6, .6, .6), 0., .5, .5, .5)
+
+    def group(ident, children, bounds=sphere):
+        return bounds + pack("<I", ident) + b"\xff\x03\x01\0\0\xff" + pack("<I", children)
+
+    data = b"\0\0\x04" + group(2, 2) + b"\0\x62\0\x30\x04" + group(3, 1)
+    data += b"\0\x62\0\x30\x04" + group(16, 1)
+    data += b"\0\x95\xff" + pack("<I", 39 + len(rep)) + b"\0\x30\x04" + sphere + pack("<I", 4) + rep
+    data += b"\0\x62\0\0\x04" + group(15, 0, reader.FRAME[:-1] + pack("<2xf16x", 1.)) + pack("<f", 1.)
+    return b"\xa3\xff" + pack("<I", len(data) + 4) + data
+
+
+def fixture(compact=False, *, planar=False):
+    rep, surf = tetrahedron(compact, planar=planar)
+    if planar:
+        display, prt = planar_scene(rep), visibility["planar_fixture"]()
+    elif compact:
+        display, prt = split_scene(rep), visibility["split_fixture"]()
+    else:
+        display, prt = scene(rep), visibility["fixture"]()
     inner = package([("MainDataStream", display), ("SurfacicReps", surf)])
-    prt = visibility["split_fixture" if compact else "fixture"]()
-    seen = pack("<2I16x", 1, 4) if compact else pack("<5I16x", 4, 1, 2, 3, 4)
+    seen = pack("<2I16x", 1, 4) if compact or planar else pack("<5I16x", 4, 1, 2, 3, 4)
     return package([
         ("Data", declaration(b"CATPrtCont", 1) + declaration(b"CATSeeBodyCont", 2)),
         ("1_2_00000003_4", properties("Cont_Part")),
@@ -141,6 +162,23 @@ def fixture(compact=False):
 
 
 class SavedDisplay(unittest.TestCase):
+    def test_planar_short_coordinates_without_curved_handles(self):
+        good = fixture(planar=True)
+        rep, surf, layout, mixed = reader.representation(good)
+        self.assertEqual((layout, mixed), (reader.PLANAR, False))
+        self.assertTrue(reader.preview(good).startswith(b"formatlas-mesh-v4\n4 12 detail mm "))
+        for offset in (6, 12, 66, rep.index(b"\1\1\x06\2\2")+2):
+            bad = bytearray(rep)
+            bad[offset] ^= 1
+            with self.assertRaises((ValueError, KeyError, IndexError, struct.error)):
+                reader.mesh(bytes(bad), surf, layout)
+        display = planar_scene(rep)
+        for offset in (17, 64, 111, 163, len(display)-8):
+            bad = bytearray(good)
+            bad[good.index(display) + offset] ^= 1
+            with self.assertRaises(ValueError):
+                reader.preview(bytes(bad))
+
     def test_packed_normal_axes_and_signed_components(self):
         # -X with two components, exact +Y and -Z, then +Z with two.
         def table(tags=b"\x81\x4b", words=4, a=8192, detail=.2):

@@ -14,7 +14,7 @@ or for original-geometry measurements, export a self-contained STEP file.
 ## What qualifies
 
 - A nested V5_CFV2 part with one visible 3D representation and three
-  auxiliary references, a compact Split scene, or a ring-shaped part
+  auxiliary references, a compact Split or planar scene, or a ring-shaped part
   with a separate coordinate system. A second four-allocation layout
   contains a solid followed by three placed coordinate systems. Selected
   drilled parts have a chamfer result and a single translated triad.
@@ -34,6 +34,11 @@ or for original-geometry measurements, export a self-contained STEP file.
   Where no analytic parameters are stored, only the bounds and topology
   can be checked. Smooth shading uses shared handles within each face,
   not fitted curves.
+- For selected V5R21 planar parts, verify a single Solid under the
+  main body and an empty construction set selected as current. Require
+  all four scene bounds to agree with the points, a short coordinate
+  count, no curved normals, one straight-edge table and one native
+  vertex per position. Check winding and closed edges after packing.
 - For the ring layouts, verify the main body's single Solid or its
   current fillet after a pocket, plus a separate coordinate system
   with origin, labelled axes and three planes. Only the part is drawn.
@@ -100,6 +105,12 @@ A second, compact example had 238 handles, 21 faces and 328 triangles.
 An independent reader matched both uses of all 53 edges and all 34
 native vertices. Three planes and a cylinder had analytic parameters;
 the remaining 17 faces did not.
+
+The two standalone parts from the
+[cable joint](https://github.com/parthkonde1273/Cable-Joint-Design-in-CATIA-V5/tree/22271f7880b6e88fb4d773743e8726168ae32385)
+matched all 44 and 12 oriented triangles of their separate STL exports.
+The exported files were only used for verification. Neither the other
+part nor the product file is required to open a part.
 
 Six of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
 reader matched all 7,580 triangles, 24 edges and 16 vertices. Four

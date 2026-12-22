@@ -181,6 +181,19 @@ STEP reader and matches local placements against the original transfer.
   Formatlas. The companion files aren't authoritative references.
   Keep all three solid conversions disabled. The CATPart display reader
   below uses a separate saved representation.
+- **CAD-12 — CATProduct remains blocked.** The
+  [cable](https://github.com/parthkonde1273/Cable-Joint-Design-in-CATIA-V5/tree/22271f7880b6e88fb4d773743e8726168ae32385)
+  and [cotter](https://github.com/parthkonde1273/Cotter-Joint-Design-in-CATIA-V5/tree/f3673a14a8e5a6b3ad82886200f1210dc0530a75)
+  joint products each list three components. All six position records
+  give proper rigid matrices. The cable repeats one of two parts; the
+  cotter has three distinct part IDs, but none of the stored basenames
+  match the separate filenames. In a third
+  [panel](https://github.com/temisAP/PBL_paneles/tree/07ef71bb2f4a2e7874bf0c120b3a9b9f679a66de/48/484)
+  four references to two filenames carry four different IDs. All three
+  contain 130 × 110 JPEG previews but no nested part display. A list of
+  document references is not an occurrence tree. Verify placement
+  conventions and effective visibility independently; never open a
+  stored path or substitute a similarly named file.
 - **CAD-08 — JT:** [jcadlib](https://github.com/liamsi/jcadlib/tree/27a12d1970e7684ef369d0a815aee0b7a194b02b)
   read both [example blocks](https://github.com/bitbybit3d/dxjt_toolkit/tree/ba79776d9fac1fe174b44270455cfb2c336b8307/samples)
   as 12 triangles with bounds 100 × 80 × 60 in source units. All JT 9.5
@@ -546,6 +559,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   of any positional records. Do not use these fragments as previews.
 
 ### CATIA saved graphics
+
+- **CAD-12 — V5R21 planar parts:** both cable joint CATParts open
+  independently. The current feature is an empty construction set;
+  the main body owns a single Solid. Verified 14 and six planes, 36 and
+  12 edges and 24 and eight vertices. The saved meshes match all 56
+  oriented triangles in the two standalone STL exports. Each packed
+  mesh has Euler characteristic two and retains the original winding.
+  No assembly import, linked-file access or native dimensions.
 
 - **CAD-12 — CATIA ring and coordinate system:** NIST FTC-11 CT5290
   has two visible allocations but only one part mesh. Verified the
