@@ -90,6 +90,14 @@ Keep measurement pins temporary and tab-local by default.
   trailing color property targets Cover-1, not a 53rd occurrence.
   Verified all 52 rows and the 35,241-byte PNG independently and
   rejected 116 altered inventories. No appearance or mesh inference.
+- **CAD-12 — BALL-E saved graphics remain blocked.** All 52 binary
+  placements agree with the XML within 8e-17. The display has 1,168
+  face tables, including all 11 from the separate servo arm in order.
+  The base and board have different revisions (512 vs 690 and 171
+  vs 215), with 566 vs 583 and 40 vs 44 face tables. Never substitute
+  those standalone parts. Two exact edge segments in the 35-face
+  servo prototype have four incident triangles each. Their ownership
+  needs resolving before treating this as a closed display.
 - **CAD-12 — nested SOLIDWORKS saved meshes:** the version-14000
   [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
   has 13 saved occurrence paths, including two copies of the front
@@ -852,6 +860,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   remain unverified.
 
 ### Older SOLIDWORKS parts
+
+- **CAD-12 — [saved solids with incomplete sketch history](solidworks.md#saved-solids-with-incomplete-sketch-history)
+  (#111).** The BALL-E servo arm and ArmRobot3DOF base open as checked
+  conversions. All 1,926 triangles and 1,988 vertex slots matched the
+  36 original planar and cylindrical faces, including eight independently
+  checked rims. Verified orbit, section and restoration. Rejected 2,479
+  altered inputs for the new route. Across 73 public parts, two new
+  conversions and 71 unchanged results. No measurement authority.
 
 - **CAD-12 — [symmetric version-11000 solids](solidworks.md#symmetric-version-10000-and-version-11000-parts):**
   the ROS arm base, end effector and wheel have two equal principal
