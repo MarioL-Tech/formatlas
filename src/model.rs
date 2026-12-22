@@ -161,14 +161,24 @@ impl Model {
             }
         }
         let plane = self.section.plane();
-        self.section.toolbar(ui);
-        if !self.section.enabled {
+        let explosion = &mut self.display.explosion;
+        if explosion.toolbar(ui, &self.mesh, self.section.enabled) {
+            self.components.cancel_pick();
+        }
+        if !explosion.enabled {
+            self.section.toolbar(ui);
+        }
+        if !self.section.enabled && !explosion.enabled {
             self.dimensions.toolbar(ui, &self.mesh);
         }
         self.display.toolbar(ui, &self.mesh);
-        if self.section.plane() != plane || (!self.section.enabled && self.dimensions.active()) {
+        if self.section.plane() != plane || (!self.inspection_only() && self.dimensions.active()) {
             self.components.cancel_pick();
         }
+    }
+
+    fn inspection_only(&self) -> bool {
+        self.section.enabled || self.display.explosion.enabled
     }
 
     fn view_menu(&mut self, ui: &mut egui::Ui, time: f64) {
@@ -226,8 +236,8 @@ impl Model {
             }
             CadMesh::Triangles(_) => None,
         };
-        let measuring = !self.section.enabled && self.dimensions.picking();
-        let selecting = (self.section.enabled || !self.dimensions.active())
+        let measuring = !self.inspection_only() && self.dimensions.picking();
+        let selecting = (self.inspection_only() || !self.dimensions.active())
             && matches!(self.mesh.as_ref(), CadMesh::Step(model) if !model.components.is_empty());
         let sense = if measuring || selecting {
             Sense::click_and_drag()
@@ -302,12 +312,13 @@ impl Model {
                     &self.mesh,
                     view.pick_ray(cursor),
                     self.section.plane(),
+                    self.display.explosion.placements.clone(),
                 );
             } else {
                 self.dimensions.pick(ui, &self.mesh, view, cursor);
             }
         }
-        if !self.section.enabled {
+        if !self.inspection_only() {
             self.dimensions.paint(ui, &painter, view);
         }
         if overlays_visible {

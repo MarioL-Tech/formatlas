@@ -1,0 +1,258 @@
+//! Temporary display placements. Never change document geometry or measurement inputs.
+use std::{ops::Range, sync::Arc};
+
+use eframe::egui;
+use glam::{Vec3, Vec4};
+
+use super::CadMesh;
+use crate::{loaders::Job, step::Geometry};
+
+struct Bounds {
+    indices: Range<usize>,
+    center: Vec3,
+    half: Vec3,
+}
+
+pub struct Placement {
+    indices: Range<usize>,
+    // Same operation in the vertex shader and occurrence picker:
+    // (original position + xyz) * w, with one common scale for all parts.
+    transform: Vec4,
+}
+
+#[cfg(test)]
+pub fn spread_for_test(model: &Geometry, axis: usize) -> Arc<[Placement]> {
+    arrange(&bounds(model), Some(axis), 1.0)
+}
+
+/// Input ranges are unions of complete leaves, already filtered for visibility.
+pub fn pieces(
+    range: Range<usize>,
+    placements: Option<&[Placement]>,
+) -> impl Iterator<Item = (Range<usize>, Vec4)> {
+    let rows = placements.unwrap_or_default();
+    let start = rows.partition_point(|p| p.indices.start < range.start);
+    let end = rows.partition_point(|p| p.indices.start < range.end);
+    placements
+        .is_none()
+        .then_some((range, Vec4::W))
+        .into_iter()
+        .chain(
+            rows[start..end]
+                .iter()
+                .map(|p| (p.indices.clone(), p.transform)),
+        )
+}
+
+fn bounds(model: &Geometry) -> Vec<Bounds> {
+    let mut parts = Vec::new();
+    for (i, row) in model.components.iter().enumerate() {
+        if model
+            .components
+            .get(i + 1)
+            .is_some_and(|next| next.depth > row.depth)
+        {
+            continue;
+        }
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = Vec3::splat(f32::NEG_INFINITY);
+        for &idx in &model.indices[row.indices.clone()] {
+            let point = Vec3::from_slice(&model.vertices[idx as usize]);
+            lo = lo.min(point);
+            hi = hi.max(point);
+        }
+        parts.push(Bounds {
+            indices: row.indices.clone(),
+            center: (lo + hi) * 0.5,
+            half: (hi - lo) * 0.5,
+        });
+    }
+    parts
+}
+
+// Include hidden leaves in the layout so isolating or showing a part never
+// moves the other occurrences. Axis order breaks center ties by tree order.
+fn arrange(parts: &[Bounds], axis: Option<usize>, amount: f32) -> Arc<[Placement]> {
+    let mut offsets = vec![Vec3::ZERO; parts.len()];
+    if let Some(axis) = axis {
+        let mut order: Vec<_> = (0..parts.len()).collect();
+        order.sort_by(|&a, &b| parts[a].center[axis].total_cmp(&parts[b].center[axis]));
+        // Add a gap at every boundary, never compress existing gaps.
+        let mut spread = 0.;
+        for pair in order.windows(2) {
+            let (a, b) = (&parts[pair[0]], &parts[pair[1]]);
+            let overlap = a.center[axis] + a.half[axis] - (b.center[axis] - b.half[axis]);
+            spread += overlap.max(0.) + 0.08;
+            offsets[pair[1]][axis] = spread;
+        }
+        for offset in &mut offsets {
+            offset[axis] = (offset[axis] - spread * 0.5) * amount;
+        }
+    } else {
+        let center = parts.iter().map(|p| p.center).sum::<Vec3>() / parts.len() as f32;
+        for (offset, part) in offsets.iter_mut().zip(parts) {
+            *offset = (part.center - center) * (2. * amount);
+        }
+    }
+    // Fit the displaced bounds at any orbit angle without changing the user's zoom.
+    let radius = parts
+        .iter()
+        .zip(&offsets)
+        .map(|(p, offset)| ((p.center + *offset).abs() + p.half).length())
+        .fold(1_f32, f32::max);
+    parts
+        .iter()
+        .zip(offsets)
+        .map(|(p, delta)| Placement {
+            indices: p.indices.clone(),
+            transform: delta.extend(radius.recip()),
+        })
+        .collect()
+}
+
+pub struct Explosion {
+    pub enabled: bool,
+    percent: u32,
+    axis: Option<usize>,
+    bounds: Option<Vec<Bounds>>,
+    pending: Option<Job<Vec<Bounds>>>,
+    pub placements: Option<Arc<[Placement]>>,
+}
+
+impl Default for Explosion {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            percent: 60,
+            axis: None,
+            bounds: None,
+            pending: None,
+            placements: None,
+        }
+    }
+}
+
+impl Explosion {
+    /// Return true when an outstanding component click no longer applies.
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, mesh: &Arc<CadMesh>, section: bool) -> bool {
+        let CadMesh::Step(model) = mesh.as_ref() else {
+            return false;
+        };
+        // A chain of groups containing just one part cannot be spread apart.
+        if !model
+            .components
+            .windows(2)
+            .any(|w| w[1].depth <= w[0].depth)
+        {
+            return false;
+        }
+        let mut changed = ui.add_enabled(!section, egui::Button::selectable(self.enabled, "Explode"))
+            .on_hover_text("Spread parts for inspection only. Sections and measurements pause until you turn Explode off.")
+            .on_disabled_hover_text("Turn off Section to spread the parts.")
+            .clicked();
+        if changed {
+            self.enabled = !self.enabled;
+        }
+        if !self.enabled {
+            self.placements = None;
+            return changed;
+        }
+        if ui.available_size_before_wrap().x < 330. {
+            ui.end_row();
+        }
+        for (label, axis) in [
+            ("Radial", None),
+            ("X", Some(0)),
+            ("Y", Some(1)),
+            ("Z", Some(2)),
+        ] {
+            changed |= ui.selectable_value(&mut self.axis, axis, label).changed();
+        }
+        changed |= ui.add(egui::Slider::new(&mut self.percent, 1..=100).suffix("%"))
+            .on_hover_text("Display separation, not a physical distance. Use an axis to separate parts with the same center.")
+            .changed();
+        if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
+            self.pending = None;
+            match result {
+                Ok(parts) => {
+                    if self.axis.is_none() && parts.iter().all(|p| p.center == parts[0].center) {
+                        self.axis = Some(0);
+                    }
+                    self.bounds = Some(parts);
+                }
+                Err(error) => {
+                    self.enabled = false;
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                    return true;
+                }
+            }
+            changed = true;
+        }
+        if let Some(bounds) = &self.bounds {
+            if changed {
+                self.placements = Some(arrange(bounds, self.axis, self.percent as f32 / 100.));
+            }
+        } else {
+            if self.pending.is_none() {
+                let mesh = mesh.clone();
+                self.pending = Some(Job::spawn(ui.ctx(), move || {
+                    let CadMesh::Step(model) = mesh.as_ref() else {
+                        unreachable!()
+                    };
+                    Ok(bounds(model))
+                }));
+            }
+            ui.spinner();
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts() -> [Bounds; 3] {
+        // Out of spatial order, two coincident copies and a distant part.
+        std::array::from_fn(|i| Bounds {
+            center: Vec3::splat([0.6, -0.5, -0.5][i]),
+            half: Vec3::splat(0.1),
+            indices: 3 * i..3 * i + 3,
+        })
+    }
+
+    #[test]
+    fn axis_spread_separates_ties_without_reordering_draws_or_closing_gaps() {
+        let parts = parts();
+        for axis in 0..3 {
+            let placements = arrange(&parts, Some(axis), 1.);
+            let at = |i: usize| parts[i].center[axis] + placements[i].transform[axis];
+            assert!(at(1) + 0.2 < at(2));
+            assert!(at(2) + 1.1 < at(0));
+            for (p, draw) in parts.iter().zip(placements.iter()) {
+                assert_eq!(draw.indices, p.indices);
+                assert_eq!(draw.transform.w, placements[0].transform.w);
+                let extent = (p.center + draw.transform.truncate()).abs() + p.half;
+                assert!(extent.length() * draw.transform.w <= 1.00001);
+            }
+        }
+    }
+
+    #[test]
+    fn radial_layout_preserves_relative_offsets_and_filtered_draws() {
+        let parts = parts();
+        let placements = arrange(&parts, None, 0.5);
+        let (first, last) = (placements[0].transform, placements[2].transform);
+        assert_eq!(last, placements[1].transform);
+        assert!(
+            (first - last)
+                .truncate()
+                .abs_diff_eq(Vec3::splat(1.1), 1e-6)
+        );
+        assert_eq!(
+            pieces(3..9, Some(&placements)).collect::<Vec<_>>(),
+            [(3..6, last), (6..9, last)]
+        );
+        assert_eq!(pieces(0..9, None).collect::<Vec<_>>(), [(0..9, Vec4::W)]);
+    }
+}

@@ -22,6 +22,7 @@ cannot reproduce geometry, record the failing case and move on.
 | CAD-11 | Assembly interaction | Highlight, hide and isolate individual occurrences. Keep hidden geometry out of picking and printing. Preserve the original document and each tab's view. |
 | CAD-12 | Broader CAD coverage | Revisit blocked readers with reproducible geometry and visibility tests. Keep native dimensions separate from converted previews. |
 | CAD-13 | 3D display styles | Switch per tab between shaded surfaces, crease outlines and wireframe without changing picking, dimensions, section cuts or component visibility. Check print snapshots without selection tint. |
+| CAD-14 | Exploded assembly views | Spread placed components radially or along a model axis. Keep all bodies of an occurrence together. Pick, hide and print at the displayed positions. Pause measurements and restore the assembled view without reloading. |
 
 For each import, check a successful case and a refusal, source hashes,
 size limits and the actual desktop view. Check orientation and scale

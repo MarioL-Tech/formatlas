@@ -13,6 +13,7 @@ use glam::{Mat3, Quat, Vec3, Vec4};
 use crate::{loaders::Job, mesh_files::TriangleMesh, step};
 
 mod edges;
+pub mod explode;
 use edges::Edges;
 
 pub enum CadMesh {
@@ -30,10 +31,16 @@ enum Mode {
 
 #[derive(Default)]
 pub struct Display {
+    pub explosion: explode::Explosion,
     mode: Mode,
     edges: Option<Arc<Edges>>,
     pending: Option<Job<Edges>>,
     error: Option<String>,
+}
+
+struct DrawStyle {
+    lines: Option<(Arc<Edges>, bool)>,
+    placements: Option<Arc<[explode::Placement]>>,
 }
 
 impl Display {
@@ -43,6 +50,9 @@ impl Display {
             Mode::Edges => "Shaded with edges",
             Mode::Wireframe => "Wireframe",
         };
+        if ui.available_size_before_wrap().x < 150. {
+            ui.end_row();
+        }
         egui::ComboBox::from_id_salt("cad-display")
             .selected_text(label)
             .width(150.)
@@ -94,12 +104,19 @@ impl Display {
     }
 
     pub fn ready(&self) -> bool {
-        self.mode == Mode::Shaded || self.edges.is_some()
+        (self.mode == Mode::Shaded || self.edges.is_some())
+            && (!self.explosion.enabled || self.explosion.placements.is_some())
     }
 
-    fn lines(&self) -> Option<(Arc<Edges>, bool)> {
-        let edges = self.edges.as_ref()?;
-        (self.mode != Mode::Shaded).then(|| (edges.clone(), self.mode == Mode::Wireframe))
+    fn snapshot(&self) -> DrawStyle {
+        DrawStyle {
+            lines: self
+                .edges
+                .as_ref()
+                .filter(|_| self.mode != Mode::Shaded)
+                .map(|edges| (edges.clone(), self.mode == Mode::Wireframe)),
+            placements: self.explosion.placements.clone(),
+        }
     }
 }
 
@@ -161,11 +178,12 @@ in vec3 normal;
 uniform mat3 rotation;
 uniform vec2 scale;
 uniform vec2 offset;
+uniform vec4 placement;
 uniform vec4 section_plane;
 out float cut_distance;
 out vec3 surface_normal;
 void main() {
-    vec3 point = rotation * position;
+    vec3 point = rotation * ((position + placement.xyz) * placement.w);
     gl_Position = vec4(point.xy * scale + offset, -point.z * 0.5, 1.0);
     surface_normal = rotation * normal;
     cut_distance = dot(section_plane, vec4(position, 1.0));
@@ -208,6 +226,7 @@ pub struct CadRenderer {
     rotation: Option<glow::UniformLocation>,
     scale: Option<glow::UniformLocation>,
     offset: Option<glow::UniformLocation>,
+    placement: Option<glow::UniformLocation>,
     highlighted: Option<glow::UniformLocation>,
     line_kind: Option<glow::UniformLocation>,
     section_plane: Option<glow::UniformLocation>,
@@ -260,6 +279,7 @@ impl CadRenderer {
                 rotation: gl.get_uniform_location(program, "rotation"),
                 scale: gl.get_uniform_location(program, "scale"),
                 offset: gl.get_uniform_location(program, "offset"),
+                placement: gl.get_uniform_location(program, "placement"),
                 highlighted: gl.get_uniform_location(program, "highlighted"),
                 line_kind: gl.get_uniform_location(program, "line_kind"),
                 section_plane: gl.get_uniform_location(program, "section_plane"),
@@ -285,7 +305,7 @@ impl CadRenderer {
         }
         let renderer = Arc::clone(renderer);
         let mesh = Arc::clone(mesh);
-        let lines = display.lines();
+        let style = display.snapshot();
         painter.add(egui::PaintCallback {
             rect,
             callback: Arc::new(CallbackFn::new(move |_, painter| {
@@ -296,7 +316,7 @@ impl CadRenderer {
                     view,
                     selected.as_ref(),
                     visible.as_deref(),
-                    lines.as_ref(),
+                    &style,
                 );
             })),
         });
@@ -352,7 +372,7 @@ impl CadRenderer {
                 gl.viewport(0, 0, width, height);
                 gl.disable(glow::SCISSOR_TEST);
                 gl.clear_buffer_f32_slice(glow::COLOR, 0, &[1.0; 4]);
-                self.paint(gl, mesh, view, None, visible, display.lines().as_ref());
+                self.paint(gl, mesh, view, None, visible, &display.snapshot());
                 let alignment = gl.get_parameter_i32(glow::PACK_ALIGNMENT);
                 gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
                 // RGBA/UNSIGNED_BYTE is the portable read format on GLES.
@@ -399,8 +419,9 @@ impl CadRenderer {
         view: CadView,
         selected: Option<&Range<usize>>,
         visible: Option<&[Range<usize>]>,
-        lines: Option<&(Arc<Edges>, bool)>,
+        style: &DrawStyle,
     ) {
+        let lines = style.lines.as_ref();
         let ([sx, sy], [ox, oy]) = view.projection();
         let rotation = view.rotation.to_cols_array();
         // egui sets the callback viewport and scissor, and restores its own
@@ -465,7 +486,12 @@ impl CadRenderer {
                 CadMesh::Step(g) => g.indices.len(),
                 CadMesh::Triangles(g) => g.triangles.len() * 3,
             };
-            let ranges = || step_draw_ranges(count, selected, visible);
+            let ranges = || {
+                step_draw_ranges(count, selected, visible).flat_map(|(range, highlighted)| {
+                    explode::pieces(range, style.placements.as_deref())
+                        .map(move |(range, placement)| (range, highlighted, placement))
+                })
+            };
             let draw = |primitive, range: Range<usize>| {
                 gl.draw_elements(
                     primitive,
@@ -483,7 +509,8 @@ impl CadRenderer {
                     gl.polygon_offset(1., 1.);
                 }
                 gl.uniform_1_i32(self.line_kind.as_ref(), if wire { 3 } else { 0 });
-                for (range, highlighted) in ranges() {
+                for (range, highlighted, placement) in ranges() {
+                    gl.uniform_4_f32_slice(self.placement.as_ref(), &placement.to_array());
                     gl.uniform_1_i32(self.highlighted.as_ref(), i32::from(highlighted));
                     match &**mesh {
                         CadMesh::Step(_) => draw(glow::TRIANGLES, range),
@@ -507,7 +534,8 @@ impl CadRenderer {
                     self.uploaded_lines = current;
                 }
                 gl.uniform_1_i32(self.line_kind.as_ref(), if *wire { 2 } else { 1 });
-                for (range, highlighted) in ranges() {
+                for (range, highlighted, placement) in ranges() {
+                    gl.uniform_4_f32_slice(self.placement.as_ref(), &placement.to_array());
                     gl.uniform_1_i32(self.highlighted.as_ref(), i32::from(highlighted));
                     for lines in edges.ranges(range, *wire) {
                         draw(glow::LINES, lines);
