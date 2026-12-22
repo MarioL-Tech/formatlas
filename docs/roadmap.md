@@ -926,6 +926,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   and all seven face types, areas and tight bounds. The two tested
   converter versions yielded identical display geometry.
 
+- **CAD-12 — [Inventor parameter display units](inventor.md#parameter-display-units)
+  (#112).** Six shelving parts now open. Verified all 104 original
+  face boxes against independent centimetre graphics, the analytic
+  volumes, and both rims of 46 holes. Two opposite walls can have two
+  distinct trimmed faces on the same cylindrical surface. Out of 68
+  distinct public IPT companions, ten now open instead of four; the
+  eleven NIST outcomes did not change. The companion shelving IAM
+  contains a 119-byte world with zero render nodes and no mesh buffer.
+  No transferred placements or external references identified. Do not
+  assemble the six files by name.
+
 - **CAD-12 — [saved Inventor blends](inventor.md#saved-blends):**
   CTC-05 now opens with 21,822 triangles. Verified one selected solid,
   158 trimmed face areas and bounds and 355 original edges. Each of four
