@@ -7,7 +7,7 @@ use eframe::{
 use glam::{Mat3, Quat, Vec3};
 
 use crate::{
-    cad_renderer::{CadMesh, CadRenderer, CadView},
+    cad_renderer::{CadMesh, CadRenderer, CadView, Display},
     controls::Controls,
     dimensions::Dimensions,
     orientation_cube::{self, CubeAction, OrientationCube},
@@ -28,6 +28,7 @@ pub struct Model {
     dimensions: Box<Dimensions>,
     components: components::Panel,
     section: section::Section,
+    display: Display,
 }
 
 const ISO: Vec3 = Vec3::new(1.0, -1.0, 1.0);
@@ -61,6 +62,7 @@ impl Model {
     pub fn new(mesh: CadMesh, description: &'static str) -> Self {
         Self {
             section: section::Section::new(&mesh),
+            display: Display::default(),
             mesh: Arc::new(mesh),
             description,
             rotation: camera(ISO),
@@ -163,6 +165,7 @@ impl Model {
         if !self.section.enabled {
             self.dimensions.toolbar(ui, &self.mesh);
         }
+        self.display.toolbar(ui, &self.mesh);
         if self.section.plane() != plane || (!self.section.enabled && self.dimensions.active()) {
             self.components.cancel_pick();
         }
@@ -181,7 +184,7 @@ impl Model {
     }
 
     pub fn can_print(&self) -> bool {
-        self.viewport_size.x > 0.0 && self.viewport_size.y > 0.0
+        self.viewport_size.x > 0.0 && self.viewport_size.y > 0.0 && self.display.ready()
     }
 
     pub fn print_view(
@@ -203,6 +206,7 @@ impl Model {
                 self.section.plane(),
             ),
             self.components.visible.as_deref(),
+            &self.display,
         )
     }
 
@@ -273,6 +277,7 @@ impl Model {
             view,
             selected,
             self.components.visible.clone(),
+            &self.display,
         );
         let can_pick = |point| {
             (measuring || selecting)

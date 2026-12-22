@@ -52,6 +52,18 @@ angled view between two faces, or a corner for an isometric view. You can
 always left-drag the cube to orbit, regardless of the preset. The **View**
 menu above the cube also offers named views.
 
+Open **Shaded** in the 3D toolbar to change the display for this tab:
+
+- **Shaded** shows the surfaces without outlines.
+- **Shaded with edges** outlines open borders and sharp bends in the display mesh.
+- **Wireframe** shows front and back edges. It skips flat diagonals in CAD
+  previews but shows every distinct triangle edge in mesh files.
+
+The lines are visual guides, not original CAD curves. Clicks still target
+the nearest visible surface, even in wireframe. Changing the style keeps
+your camera position and measurement tools. Print snapshots use the chosen
+style. Large models may take a moment to prepare lines the first time.
+
 Use **Section** to look inside a 3D model. Choose X, Y or Z and drag the
 slider along that axis. **Flip** keeps the opposite side and **Center**
 returns to 50%. The cut stays fixed to the model as you orbit and is
