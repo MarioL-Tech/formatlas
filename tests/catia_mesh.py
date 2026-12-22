@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tools"))
 import catia_mesh as reader
+import catia_cgm as cgm
 
 visibility = runpy.run_path(str(ROOT / "tests/catia_visibility.py"))
 pack = struct.pack
@@ -159,6 +160,46 @@ def fixture(compact=False, *, planar=False):
         ("Cont_Visible", seen),
         ("Cont_Graphics", (inner[:57], inner[57:]) if compact else inner),
     ])
+
+
+class SocketDisplay(unittest.TestCase):
+    def test_signed_relative_references_include_forward_zero_and_both_widths(self):
+        record = b"\x84\x03\x09\x06\x40\x08\x01\x01tail"
+        self.assertEqual(cgm.references(500, record), ([501, 498, 565, 243], b"tail"))
+        for bad in (b"\x80", b"\x81\x01", b"\x81\x04\x3f", b"\x81\x08\xff\0",
+                    b"\x81\x08\x82", b"\x81\x08\xf4\x01", b"\x81\x0c\1\2\3"):
+            with self.assertRaises(ValueError):
+                cgm.references(500, bad)
+
+    def test_normal_words_are_reproduced_not_accepted_by_larger_epsilon(self):
+        def verify(angle, tag, word, ring):
+            x = word/32767
+            normal = math.sin(angle), math.cos(angle), 0.
+            cgm.check_normal(normal, tag, (x, math.sqrt(1-x*x), 0.), ring=ring)
+
+        for sign in (-1, 1):
+            verify(sign*math.pi/4, 2, sign*23167, True)
+            verify(sign*math.pi/4, 2, sign*23168, False)
+            verify(sign*math.pi/12, 2, sign*8479, True)
+        for tag, word in ((0, 23167), (3, 23167), (2, 23168), (2, 23169), (2, 23166)):
+            with self.assertRaises(ValueError):
+                verify(math.pi/4, tag, word, True)
+
+    def test_regular_half_requires_both_levels_and_every_station(self):
+        from types import SimpleNamespace
+        wall = SimpleNamespace(origin=(0., 0., 2.), axis=(0., 0., 1.), sign=1, radius=8.)
+        points = [struct.unpack("<3f", pack("<3f", 8*math.cos(j*math.pi/12),
+                                            8*math.sin(j*math.pi/12), z))
+                  for j in range(13) for z in (1, 3)]
+        cells = [t for i in range(0, 24, 2) for t in ((i, i+2, i+1), (i+1, i+2, i+3))]
+        cgm.check_ring(wall, cells, points, upper=True)
+        with self.assertRaises(ValueError):
+            cgm.check_ring(wall, cells, points, upper=False)
+        with self.assertRaises(ValueError):
+            cgm.check_ring(wall, cells[1:], points, upper=True)
+        points[6] = points[7]
+        with self.assertRaises(ValueError):
+            cgm.check_ring(wall, cells, points, upper=True)
 
 
 class SavedDisplay(unittest.TestCase):

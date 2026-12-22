@@ -346,7 +346,7 @@ def _mixed_terminal_row(source, graph, options, catalog):
     return (identity, delimiter), owner
 
 
-def _owned_payload(prt, info, source, graph, parent, *, tool=False):
+def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=False):
     """Bind a compact class's paired 7C09 payload to its separator head."""
     entity = _Reader(prt, source.at, source.end)
     _require(entity.byte() in (0, 2))
@@ -366,7 +366,11 @@ def _owned_payload(prt, info, source, graph, parent, *, tool=False):
     tag = definition.end - len(runtime) - 1
     _require(tag >= info[2]+5 and prt[tag] in ((0, 3) if tool else (3,))
              and prt[tag+1:definition.end] == runtime, 'mismatched CATPrtCont runtime class')
-    if parent is None:
+    if dimension:
+        _require(lead == 0x1c and head.integer('feature') == 0xffffffff
+                 and head.integer('feature') == parent and payload.at+1 == payload.end
+                 and payload.peek() == 0xfe)
+    elif parent is None:
         _require(lead == 4, 'invalid CATPrtCont part root head')
     else:
         _require(lead in (0x14, 0x54) and head.integer('feature') == parent,
@@ -901,8 +905,46 @@ def _pad_output(body, kinds, fields, owned):
     return pad, sketch
 
 
-def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, high):
-    """One direct Solid with empty sibling, or a single current Pad."""
+def _socket_history(body, kinds, fields, owners):
+    """Three successive Pads and two Pockets, each with its own hidden profile."""
+    steps = tuple(i for i, k in kinds.items() if k in ('Pad', 'Pocket'))
+    _require(tuple(map(kinds.get, steps)) == ('Pad',)*3 + ('Pocket',)*2)
+    children = {}
+    for i, owner in owners.items():
+        children.setdefault(owner, set()).add(i)
+    _require(children.get(body) == set(steps))
+    roles = dict(Direction='Axis1', ResultOUT='Solid', EndLimit='Limit', Profile='Profile',
+                 StartLimit='Limit', SymRel='RelationSymetric', ThickThin1='LENGTH', ThickThin2='LENGTH')
+    prior = None
+    for step in steps:
+        output = fields(step, body, _FtrList=tuple, ResultIN=_FieldOf, **dict.fromkeys(roles, int))
+        members = output.pop('_FtrList')
+        _require(output.pop('ResultIN', None) == (_FieldOf(prior, 'ResultOUT') if prior else None)
+                 and len(set(members)) == len(members) and set(members) == children[step]
+                 and set(output) == set(roles) and len(set(output.values())) == len(roles)
+                 and all(kinds.get(output[k]) == role for k, role in roles.items())
+                 and set(output.values()) <= set(members))
+        fields(output['ResultOUT'], step)
+        sketch, = fields(output['Profile'], step, ProfileList=tuple)['ProfileList']
+        _require(kinds[sketch] == 'PRTSketch' and sketch in members)
+        rest = set(members) - set(output.values()) - {sketch}
+        _require(len(rest) in (1, 2) and all(kinds[i] == 'MFparameter' for i in rest))
+        profile = fields(sketch, step, _FtrList=tuple, SolveManager=int, AbsoluteAxis=int,
+                         Geometries=_FieldOf, bloc_children=tuple, CurrentAxis=int)
+        solver, axis = profile['SolveManager'], profile['AbsoluteAxis']
+        _require(set(profile['_FtrList']) == children[sketch]
+                 and len(profile['_FtrList']) == len(children[sketch])
+                 and solver in children[sketch] and kinds[solver] == 'SolveManager'
+                 and profile['Geometries'] == _FieldOf(solver, 'OutputGeoms')
+                 and axis in children[sketch] and kinds[axis] == 'SketchSupport'
+                 and profile.get('CurrentAxis', axis) == axis
+                 and set(profile['bloc_children']) <= children[sketch] | children[axis])
+        prior = step
+    return steps
+
+
+def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, high, socket):
+    """One direct Solid with empty sibling, a single Pad, or a linked socket history."""
     entities = _unique_entities(rows)
     classes = ('CATCatalogManager', 'MechanicalPart', 'HybridBody', 'DefaultValuesBag',
                'MechanicalPartProperties', 'VOLUME', 'AREA', 'MASS') + ('GSMPlane', 'GSMInternal')*3
@@ -919,8 +961,35 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
 
     planes = tuple(construction[::2])
     children = (*planes, body, properties)
-    sketch = None
-    if sibling is None:
+    if socket:
+        _require(sibling is None and high == max(entities))
+        parents = {
+            'HybridBody': ('Pad', 'Pocket'),
+            'PRTSketch': ('SolveManager', 'SketchSupport', '2DLine', '2DPoint', '2DCircle',
+                          'ConstraintDYS', 'FeatureFSUR'),
+            'SketchSupport': ('2DAxis_Origin', '2DAxis_HDirection', '2DAxis_VDirection'),
+            'ConstraintDYS': ('CstAttr_Dimension', 'CstAttr_DimensionAxis', 'LENGTH'),
+            'FeatureFSUR': ('BrpRsur',), 'BrpRsur': ('ShortBrpLocation',),
+            'RelationSymetric': ('Boolean',), 'Limit': ('PrismLimitType', 'LENGTH'),
+        }
+        parents['Pad'] = parents['Pocket'] = ('PRTSketch', 'Solid', 'Limit', 'Profile', 'Axis1',
+                                               'RelationSymetric', 'LENGTH', 'MFparameter')
+        owners = {}
+        for ident in list(entities)[len(classes):]:
+            info = entities[ident]
+            i = info[0]
+            obj = objects[i]
+            dimension = kinds[ident].startswith('CstAttr_')
+            head = _Reader(prt, obj.at+3, obj.end)
+            if dimension:
+                head.integer('feature')
+            parent = head.integer('feature')
+            _require(kinds[ident] in parents.get(kinds[parent], ()))
+            _owned_payload(prt, info, sources[i], obj, parent, dimension=dimension)
+            owners[ident] = parent
+        steps = _socket_history(body, kinds, fields, owners)
+        current = result = steps[-1]
+    elif sibling is None:
         _require(high == max(entities))
         allowed = {'PRTSketch', 'SolveManager', 'SketchSupport', '2DAxis_Origin', '2DAxis_HDirection',
                    '2DAxis_VDirection', '2DLine', '2DPoint', '2DCircle', 'ConstraintDYS', 'LENGTH',
@@ -931,7 +1000,7 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
             i = entities[ident][0]
             _owned_payload(prt, entities[ident], sources[i], objects[i], parent)
 
-        result, sketch = _pad_output(body, kinds, fields, owned)
+        result, _ = _pad_output(body, kinds, fields, owned)
         current = result
     else:
         _require(high == 16 and tuple(kinds.values()) == classes + ('GSMTool', 'Solid'))
@@ -945,7 +1014,7 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
                   _DefaultValuesObject=int, _PartProperties=int, _ReferencePlanes=tuple)
     _require(root == dict(MainTool=body, CurrentFeature=current, _FtrList=children,
                           _DefaultValuesObject=defaults, _PartProperties=properties, _ReferencePlanes=planes))
-    _require(fields(body, part, _FtrList=tuple).get('_FtrList') == (result,))
+    _require(fields(body, part, _FtrList=tuple).get('_FtrList') == (steps if socket else (result,)))
     for plane, internal in zip(planes, construction[1::2]):
         _require(fields(plane, part, TypeObject=int).get('TypeObject') == internal)
     values = fields(properties, part, _FtrList=tuple, ResultIN=int, Volume=int, WetArea=int, Mass=int)
@@ -961,7 +1030,7 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
             expected.append(('VPGlobal', b'\x8e\xea\x84\xc4\xff\0'))
         if ident in planes or (sibling and ident == result):
             expected.append(('FromArtToShape', b'\x83\x82'))
-        if ident == sketch:
+        if kind == 'PRTSketch':
             expected = [('VPLine', b'\x8e\xeb\x84\x01\xff\xff\xff'), ('VPGlobal', b'\x8e\xea\x84\xcd\xff\0')]
         if kind in ('SketchSupport', '2DAxis_Origin', '2DAxis_HDirection', '2DAxis_VDirection',
                     '2DLine', '2DPoint', '2DCircle', 'ConstraintDYS'):
@@ -983,14 +1052,14 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
             continue
         _require(visual.integer('visual') == 1+len(expected))
         for key, packet in expected:
-            index = visual.selector(extended_visual=sketch is not None)
+            index = visual.selector(extended_visual=sibling is None)
             _require(index < len(catalog) and catalog[index] == key
                      and prt[visual.skip(len(packet)):visual.at] == packet)
     _require(visual.at == visual.end)
 
 
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
-                     mixed=False, r21=False) -> None:
+                     mixed=False, r21=False, socket=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -1009,7 +1078,7 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
         stream = _Reader(prt, len(_R21_HEADER))
         catalog_at = stream.word()
         stream.frame(12)
-        _require(0x81 <= stream.peek() <= 0xd0)
+        _require(stream.peek() == 0xd1 if socket else 0x81 <= stream.peek() <= 0xd0)
         high = stream.integer('feature')
         table = stream.frame(4)
     elif placed:
@@ -1044,7 +1113,7 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
     if r21:
-        return _check_r21(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling, high)
+        return _check_r21(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling, high, socket)
     if mixed:
         _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3, 10)
                  and all(type(i) is int and 0 < i < 1 << 32 for i in datums)

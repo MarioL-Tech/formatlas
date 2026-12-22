@@ -47,6 +47,13 @@ or for original-geometry measurements, export a self-contained STEP file.
   polygon extrema, must explain the CGM box and all four scene bounds.
   Check both half-cylinders, four planes, packed normals, circular and
   straight trims before refining the display. This is not a sketch solver.
+- The V5R21 socket layout has three Pads followed by two Pockets.
+  Follow each result link and check the five hidden profiles. Follow
+  the visible allocation to its CGM shell, not the end of the journal.
+  Match face orientations, analytic surfaces, loops, edge incidence
+  and vertex references. Keep the original triangles, including those
+  around the transverse opening. Neither the assembly nor a separate
+  mesh is needed.
 - For the ring layouts, verify the main body's single Solid or its
   current fillet after a pocket, plus a separate coordinate system
   with origin, labelled axes and three planes. Only the part is drawn.
@@ -126,6 +133,17 @@ went from 13 to 104 segments each. The largest measured chord sag on
 these rims fell from about 0.1823 to 0.0029 mm. All 56 original points
 remain in the 1,824-triangle display. These numbers describe this
 preview, not a dimensioning tolerance or a complete assembly.
+
+The socket's 640 oriented triangles matched its STL export. All 318
+distinct positions survived packing, with a maximum difference from
+the export below 0.000007 mm. The reader reproduces all 424 normal
+tags and 756 signed words from the checked cylinders. Each encoding
+rounds the component to binary32, multiplies by 32767, truncates toward
+zero and divides by 32767. Three passes match the regular 24-station
+outer ring; two match the other cylinders. These are fixed checks for
+this layout, not a general CATIA encoding rule or evidence of how many
+times a file was saved. The spigot remains unsupported: four faces use
+one native edge, but the display table lists only two.
 
 Six of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
 reader matched all 7,580 triangles, 24 edges and 16 vertices. Four
