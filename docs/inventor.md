@@ -116,6 +116,13 @@ assembly records. It checks that the saved placements align the insert
 centres and oppose their axes, without deriving placements from mates.
 The same checks on duplicate texture draws and indexed seams apply.
 
+One untextured layout uses the Japanese Default view (`既定`) with a
+camera and empty settings. It has four placed parts, including two
+instances of the same prototype. Each of the three moving parts must
+match a planar mate and a perpendicular flush against the fixed part,
+including the signed offset. These checks corroborate the recorded
+transforms, not a unique solution to the constraints.
+
 The reader also recognizes one family-member layout: a grounded part
 and a circular pattern of two to four copies of another part. The
 converter omits the seed and stops at a final table reference. Formatlas
@@ -162,6 +169,12 @@ show 4,656 and 7,314 triangles. Each has a second material pass on the
 same 114 bearing-housing triangles. All five placed meshes matched the
 oriented triangles from four separate part files. This does not enable
 the nested reel assembly.
+
+Two [HaptHexa sensor board saves](https://github.com/tmcit-caolab/hapthexa_hardware/tree/f3c2eb3ed8b34da0b37aa20f55f0ef3abed68e67/2019_R1/Inventor/Tibia)
+share a document ID and placements, but display 2,024 and 1,208
+triangles. Each copy of the adjuster has 744 triangles in one save and
+336 in the other. Both meshes account for all 43 faces and 112 boundary
+edges of the separate part. The viewer keeps each file's own mesh.
 
 ## Part verification
 
