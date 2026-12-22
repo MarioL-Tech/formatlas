@@ -6,7 +6,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.catia_visibility import _PLACED_HEADER, _PLANAR_HEADER, check_visibility
+from tools.catia_visibility import _PLACED_HEADER, _R21_HEADER, check_visibility
 
 
 NAMES = ('CATCatalogManager', 'catalogManager', 'catalogLinks', '',
@@ -421,16 +421,22 @@ class PlacedVisibility(unittest.TestCase):
                 self.check(packet=packet)
 
 
-def planar_fixture(*, main=3, current=15, result=16, owner=3, extra=False, hidden=0):
+def planar_fixture(*, main=3, current=15, result=16, owner=3, extra=False, hidden=0,
+                   pad=False, profile=15, output=17, sketch_flags=0xcd):
     names = NAMES + ('DefaultValuesBag', 'MechanicalPartProperties', 'VOLUME', 'AREA', 'MASS',
                      'GSMPlane', 'GSMInternal', 'CurrentFeature', '_DefaultValuesObject',
                      '_PartProperties', '_ReferencePlanes', 'ResultIN', 'Volume', 'WetArea',
                      'Mass', 'TypeObject', 'FromArtToShape')
+    if pad:
+        names += ('PRTSketch', 'Axis1', 'Limit', 'RelationSymetric', 'Profile', 'LENGTH',
+                  'MFparameter', 'Direction', 'ResultOUT', 'EndLimit', 'StartLimit', 'SymRel',
+                  'ThickThin1', 'ThickThin2', 'ProfileList', 'VPLine')
     entities, objects, key, ref, members, node = history_builder(names)
     node('CATCatalogManager', None)
     node('MechanicalPart', None, key('MainTool') + ref(main) + key('CurrentFeature') + ref(current)
          + key('_DefaultValuesObject') + ref(4) + key('_PartProperties') + ref(5)
-         + members(9, 11, 13, 3, 5, 15) + members(9, 11, 13, role='_ReferencePlanes'))
+         + (members(9, 11, 13, 3, 5) if pad else members(9, 11, 13, 3, 5, 15))
+         + members(9, 11, 13, role='_ReferencePlanes'))
     node('HybridBody', 2, members(result))
     node('DefaultValuesBag', None)
     node('MechanicalPartProperties', 2, members(6, 8, 7) + key('ResultIN') + ref(3)
@@ -440,25 +446,53 @@ def planar_fixture(*, main=3, current=15, result=16, owner=3, extra=False, hidde
     for i in (10, 12, 14):
         node('GSMPlane', 2, key('TypeObject') + ref(i))
         node('GSMInternal', i-1)
-    node('GSMTool', 2, members(16) if extra else b'')
-    node('Solid', owner)
-    groups = [b'\x81']*16
+    if pad:
+        node('PRTSketch', 16)
+        node('Pad', 3, members(15, *range(17, 27)) + key('ResultOUT') + ref(output)
+             + key('Direction') + ref(18) + key('EndLimit') + ref(19) + key('StartLimit') + ref(20)
+             + key('SymRel') + ref(21) + key('Profile') + ref(22)
+             + key('ThickThin1') + ref(23) + key('ThickThin2') + ref(24))
+        node('Solid', owner)
+        for kind in ('Axis1', 'Limit', 'Limit', 'RelationSymetric'):
+            node(kind, 16)
+        node('Profile', 16, members(profile, role='ProfileList'))
+        for kind in ('LENGTH', 'LENGTH', 'MFparameter', 'MFparameter'):
+            node(kind, 16)
+    else:
+        node('GSMTool', 2, members(16) if extra else b'')
+        node('Solid', owner)
+    groups = [b'\x81']*len(entities)
     shape = key('FromArtToShape') + b'\x83\x82'
     for i in (9, 11, 13):
         groups[i-1] = b'\x83' + key('VPGlobal') + b'\x8e\xe9\x84\x09\0' + shape
-    groups[14] = b'\x82' + key('VPGlobal') + b'\x8e\xea\x84\xc4\xff\0'
-    groups[15] = b'\x82' + shape
+    if pad:
+        groups[14] = (b'\x83' + key('VPLine') + b'\x8e\xeb\x84\x01\xff\xff\xff'
+                      + key('VPGlobal') + b'\x8e\xea\x84' + bytes([sketch_flags, 255, 0]))
+    else:
+        groups[14] = b'\x82' + key('VPGlobal') + b'\x8e\xea\x84\xc4\xff\0'
+        groups[15] = b'\x82' + shape
     if hidden:
         groups[hidden-1] = b'\x82' + property_packet(9)
-    body = (frame(12, b'') + b'\x91' + frame(4, b''.join(entities) + b'\xde')
+    body = (frame(12, b'') + ref(len(entities)) + frame(4, b''.join(entities) + b'\xde')
             + frame(8, b''.join(objects)) + frame(11, b''.join(groups)) + b'\xfe')
-    return _PLANAR_HEADER + word(len(_PLANAR_HEADER)+4+len(body)) + body + catalog(names)
+    return _R21_HEADER + word(len(_R21_HEADER)+4+len(body)) + body + catalog(names)
 
 
 class PlanarVisibility(unittest.TestCase):
+    def test_pad_owns_its_solid_and_consumes_one_hidden_sketch(self):
+        def verify(current=16, owner=16, **changes):
+            data = planar_fixture(pad=True, current=current, owner=owner, **changes)
+            check_visibility(data, [2, 3, 16], r21=True)
+
+        verify()
+        for bad in (dict(current=15), dict(result=17), dict(owner=15), dict(output=15),
+                    dict(profile=17), dict(sketch_flags=0xc4), dict(hidden=16), dict(hidden=17)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify(**bad)
+
     def test_only_the_empty_tool_can_be_current(self):
         def verify(**changes):
-            check_visibility(planar_fixture(**changes), [2, 3, 16], sibling=15, planar=True)
+            check_visibility(planar_fixture(**changes), [2, 3, 16], sibling=15, r21=True)
 
         verify()
         for bad in (dict(main=15), dict(current=16), dict(result=15), dict(owner=15), dict(extra=True),

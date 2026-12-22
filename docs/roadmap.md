@@ -560,6 +560,18 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### CATIA saved graphics
 
+- **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
+  Its current Pad owns one Solid and consumes one hidden sketch. Verified
+  the final CGM allocation, four planes, two half-cylinders, 12 edges
+  and eight native vertices. All 108 saved oriented triangles match the
+  separate STL. Refined the four circular trims together with the caps;
+  the packed display remains closed with all 56 original positions.
+  The socket and spigot also match their separate STL exports (640
+  and 400 triangles), but both have packed normal errors up to 0.0001195
+  against the cylinder normals, above the 0.0001 limit. The spigot also
+  repeats four directed edges at its end cut. Don't raise the threshold,
+  merge cuts or substitute an exported mesh. Both remain unsupported.
+
 - **CAD-12 — V5R21 planar parts:** both cable joint CATParts open
   independently. The current feature is an empty construction set;
   the main body owns a single Solid. Verified 14 and six planes, 36 and

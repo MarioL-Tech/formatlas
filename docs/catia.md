@@ -14,7 +14,7 @@ or for original-geometry measurements, export a self-contained STEP file.
 ## What qualifies
 
 - A nested V5_CFV2 part with one visible 3D representation and three
-  auxiliary references, a compact Split or planar scene, or a ring-shaped part
+  auxiliary references, a compact Split, planar or rounded Pad scene, or a ring-shaped part
   with a separate coordinate system. A second four-allocation layout
   contains a solid followed by three placed coordinate systems. Selected
   drilled parts have a chamfer result and a single translated triad.
@@ -39,6 +39,12 @@ or for original-geometry measurements, export a self-contained STEP file.
   all four scene bounds to agree with the points, a short coordinate
   count, no curved normals, one straight-edge table and one native
   vertex per position. Check winding and closed edges after packing.
+- A separate V5R21 layout has one current Pad with two rounded ends.
+  Verify the Pad's Solid output, profile and hidden sketch, and match the
+  visible allocation to the final CGM body. The analytic ends, not the
+  polygon extrema, must explain the CGM box and all four scene bounds.
+  Check both half-cylinders, four planes, packed normals, circular and
+  straight trims before refining the display. This is not a sketch solver.
 - For the ring layouts, verify the main body's single Solid or its
   current fillet after a pocket, plus a separate coordinate system
   with origin, labelled axes and three planes. Only the part is drawn.
@@ -111,6 +117,13 @@ The two standalone parts from the
 matched all 44 and 12 oriented triangles of their separate STL exports.
 The exported files were only used for verification. Neither the other
 part nor the product file is required to open a part.
+
+The [cotter joint](https://github.com/parthkonde1273/Cotter-Joint-Design-in-CATIA-V5/tree/f3673a14a8e5a6b3ad82886200f1210dc0530a75)
+key matched all 108 oriented STL triangles. Its four half-circle rims
+went from 13 to 104 segments each. The largest measured chord sag on
+these rims fell from about 0.1823 to 0.0029 mm. All 56 original points
+remain in the 1,824-triangle display. These numbers describe this
+preview, not a dimensioning tolerance or a complete assembly.
 
 Six of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
 reader matched all 7,580 triangles, 24 edges and 16 vertices. Four

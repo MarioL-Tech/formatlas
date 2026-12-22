@@ -179,6 +179,32 @@ class SavedDisplay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reader.preview(bytes(bad))
 
+    def test_pad_short_positions_and_normals_are_not_split_or_planar(self):
+        rep, _ = tetrahedron(planar=True)
+        coords = rep[:6] + pack("<I", 4) + rep[10:61]
+        normals = bytes([4]) + pack("<4h", 8192, -4096, 0, 0) + b"\x81\x4b"
+        data = coords + normals + pack("<f", .1) + b"\0\x04\x02\x0a"
+        points, pos = reader.positions(data, pad=True)
+        self.assertEqual(points, reader.positions(rep, planar=True)[0])
+        self.assertEqual(reader.packed_normals(data, pos, short=True)[-1], (0., 0., 1.))
+        for options in ({}, dict(planar=True)):
+            with self.assertRaises(ValueError):
+                reader.positions(data, **options)
+        for words in (0, 3, 6, 255):
+            with self.assertRaises(ValueError):
+                reader.packed_normals(coords + bytes([words]) + data[pos+1:], pos, short=True)
+
+    def test_allocation_record_addresses_include_variable_width_steps(self):
+        records = b"\xb2\x03\x27\x01\x05x\xb3\x13\x5b\x02\x04\xfeab"
+        data = pack("<I", len(records)) + records
+        self.assertEqual(list(reader.allocation_records(data, 4)),
+                         [(1, 3, 0x27, 9, 1), (255, 0x13, 0x5b, 16, 2)])
+        for offset in (0, 4, 5, 7, 8, 14):
+            altered = bytearray(data)
+            altered[offset] ^= 1
+            with self.assertRaises(ValueError):
+                list(reader.allocation_records(altered, 4))
+
     def test_packed_normal_axes_and_signed_components(self):
         # -X with two components, exact +Y and -Z, then +Z with two.
         def table(tags=b"\x81\x4b", words=4, a=8192, detail=.2):
