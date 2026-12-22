@@ -297,7 +297,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   substitute the separate assemblies. In WaterWatcher the nested view
   member owns the path flag through its own counted reference list;
   that establishes ownership, not the flag's meaning.
-- **CAD-03 — HaptHexa.** Two of 28 more Inventor files now open:
+- **CAD-03 — HaptHexa.** The first two of 28 additional Inventor files:
   the two sensor board saves with a Japanese Default view. Matched
   the board and connector to the separate part displays. For both
   adjuster meshes verified all 76 native vertices, 43 face patches
@@ -318,6 +318,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   The parent AmRx entry lists **zero** child bodies, so the standalone
   check cannot be applied there. Require independent in-file evidence
   for the complete visible body set; don't resolve the stored path.
+- **CAD-03 — Standalone mirrored servo.** A third HaptHexa save
+  opens. Matched 14 body IDs and boxes at 13 placements, 77 draws
+  and every emitted vertex and index. All 17,454 oriented triangles
+  match six separate part displays, including eight spacer instances.
+  The first two placements agree in Meta, AmGraphics and AmRx; the
+  exact identity in their draws shifts no vertex by more than
+  1e-14 mm. All 79 other assembly results are unchanged. Another
+  mirrored save uses 300 instead of 1,026 triangles per spacer and
+  different placements and styles. Two of its 346 fastener triangles
+  disagree with saved normals. Keep it and the nested parents disabled.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,

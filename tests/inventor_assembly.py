@@ -565,6 +565,64 @@ class AssemblyTests(unittest.TestCase):
                 iam.check_directions(native, matrices)
             obj[key] = old
 
+    def test_body_roster_preserves_two_boxes_under_one_occurrence(self):
+        def body(key, high):
+            return (ints(key, 0x30000002, 1, 1, 0x10000000, key, 1)
+                    + struct.pack("<6d", -1, -2, -3, high, 2, 3)+ints(0))
+
+        prefix = bytes(78)+ints(0x30000006, 2, 0, 0x30000002)
+        first, second = body(2, 1), body(26, 0.1)
+        suffix = iam.tag("既定")
+        record = prefix+first+second+suffix
+        boxes = iam.body_boxes(record)
+        self.assertEqual(list(boxes), [2, 26])
+        self.assertEqual(boxes[26][3], struct.unpack("<f", struct.pack("<f", 0.1))[0])
+        for bad in (prefix+first+suffix, prefix+second+suffix, prefix+first*2+suffix,
+                    prefix+first+body(26, -1)+suffix, prefix+first+body(26, math.nan)+suffix,
+                    record[:-1], record+b"!"):
+            with self.assertRaises(ValueError):
+                iam.body_boxes(bad)
+        for index in (78, 82, 98, 114, 118, 170, 194, 198, 250):
+            bad = bytearray(record)
+            bad[index] ^= 1
+            with self.assertRaises(ValueError):
+                iam.body_boxes(bad)
+
+    def test_render_node_needs_the_expected_body_as_well_as_the_path(self):
+        _, _, _, buff, world = scene()
+        pos = world.index(node("InventorOGSLODNode", 102))-12
+        world[pos:pos+4] = ints(26)
+        for key, body in ((1, 2), (2, 26), (1, 17)):
+            with self.assertRaises(ValueError):
+                iam.Scene(world, buff, False).occurrence(key, body)
+        bounds = iam.Scene(world, buff, False).occurrence(1, 26)
+        self.assertEqual(bounds, (-1, -1, -1, 1, 1, 1))
+
+    def test_selected_appearances_require_distinct_direct_paths(self):
+        rows = {}
+        for k in range(1, 14):
+            style = bytes(4)+struct.pack("<H", 8+2*k)+ints(0x80000011+k)+iam.tag("滑らか - 黒")+ints(0)
+            path = bytes(4)+struct.pack("<H", 9+2*k)+ints(0x30000002, 1, 1, 0, k)
+            path += (ints(515) if k == 1 else b"")+ints(0x7bde8421, 0, 0)+ints(k)*8
+            rows[3+k] = dict(type_id="2133049bd21187a9a0002ea976d456c9", data=style)
+            rows[16+k] = dict(type_id="553a6b21d31123656000f587346bfbb0", data=path)
+
+        def read(row, size):
+            self.assertEqual(len(row["data"]), size)
+            return bytes(row["data"])
+
+        iam.appearance_paths(rows, read)
+        for i, index in ((4, 6), (16, -1), (17, 26), (18, 22), (29, -1)):
+            original = rows[i]["data"]
+            rows[i]["data"] = bytearray(original)
+            rows[i]["data"][index] ^= 1
+            with self.assertRaises(ValueError):
+                iam.appearance_paths(rows, read)
+            rows[i]["data"] = original
+        rows[18]["data"] = rows[18]["data"][:-32]+rows[17]["data"][-32:]
+        with self.assertRaises(ValueError):
+            iam.appearance_paths(rows, read)
+
     def test_shared_local_mesh_is_placed_twice(self):
         _, header, data = iam.mesh(*scene()).split(b"\n", 2)
         self.assertEqual(header.split()[:4], [b"8", b"8", b"detail", b"mm"])
