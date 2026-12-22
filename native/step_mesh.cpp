@@ -1,5 +1,6 @@
 #include "dimensions.hpp"
 #include "step_assembly.hpp"
+#include "step_colors.hpp"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
@@ -139,19 +140,38 @@ void set_millimeters(IGESControl_Reader& reader) {
 
 template<class Reader>
 TopoDS_Shape read_exchange(const char* path, const char* error,
-                           std::vector<Component>* components = nullptr) {
+                           std::vector<Component>* components = nullptr,
+                           FaceColors* colors = nullptr) {
     Reader reader;
     if (reader.ReadFile(path) != IFSelect_RetDone) throw std::runtime_error(error);
-    if constexpr (std::is_same_v<Reader, STEPControl_Reader>) {
-        if (components && !check_step_assembly(reader)) components = nullptr;
-    }
+    bool assembly = false;
+    if constexpr (std::is_same_v<Reader, STEPControl_Reader>)
+        assembly = components && check_step_assembly(reader);
     set_millimeters(reader);
     if (reader.TransferRoots() == 0) throw std::runtime_error(error);
     const auto shape = reader.OneShape();
     if constexpr (std::is_same_v<Reader, STEPControl_Reader>) {
-        if (components) *components = step_components(reader, shape);
+        if (assembly) *components = step_components(reader, shape);
+        if (colors && (!assembly || !components->empty())) {
+            try {
+                *colors = step_colors(reader, shape);
+            } catch (const Standard_Failure&) {
+                // Optional presentation data must not prevent geometry import.
+            }
+        }
     }
     return shape;
+}
+
+void write_colors(const TopoDS_Shape& shape, const FaceColors& colors) {
+    if (colors.empty()) return;
+    std::cout << "formatlas-colors-v1\n";
+    std::vector<FaceColor> block;
+    for_each_face_mesh(shape, [&](const auto& face, const auto& mesh, const auto&) {
+        const auto it = colors.find(face.TShape().get());
+        block.assign(mesh->NbNodes(), it == colors.end() ? FaceColor{} : it->second);
+        std::cout.write(reinterpret_cast<const char*>(block.data()), block.size() * sizeof(FaceColor));
+    });
 }
 
 void write_components(const std::vector<Component>& components) {
@@ -499,6 +519,7 @@ int main(int argc, char** argv) {
         const char* path = argv[arg];
         TopoDS_Shape shape;
         std::vector<Component> components;
+        FaceColors colors;
         if (option == "--iges") {
             shape = read_exchange<IGESControl_Reader>(path, "Open Cascade could not read IGES geometry.");
         } else if (option == "--brep") {
@@ -507,7 +528,8 @@ int main(int argc, char** argv) {
             shape = read_freecad(path, components);
         } else {
             shape = read_exchange<STEPControl_Reader>(path, "Open Cascade could not read STEP geometry.",
-                                                      converted ? nullptr : &components);
+                                                      converted ? nullptr : &components,
+                                                      converted || measure ? nullptr : &colors);
         }
         if (converted) check_solids(shape, argv[2], argv[3], face_checks);
         if (converted && argc >= 6) {
@@ -522,6 +544,7 @@ int main(int argc, char** argv) {
         if (measure) measure_shape(shape, frame, components);
         else {
             mesh_shape(shape, frame, option == "--brep" ? "source" : "mm");
+            write_colors(shape, colors);
             write_components(components);
         }
         return 0;

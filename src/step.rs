@@ -11,19 +11,24 @@ mod components;
 pub use components::Component;
 
 const MAGIC: &[u8] = b"formatlas-mesh-v4\n";
+const COLORS: &[u8] = b"formatlas-colors-v1\n";
 const TRIANGLE_LIMIT: usize = 3_000_000;
 const VERTEX_LIMIT: usize = 4_500_000;
 const VERTEX_BYTES: usize = 6 * size_of::<f32>();
 const INDEX_BYTES: usize = size_of::<u32>();
-const MAX_CACHE_BYTES: u64 =
-    (VERTEX_LIMIT * VERTEX_BYTES + TRIANGLE_LIMIT * 3 * INDEX_BYTES + 128 + components::MAX_BYTES)
-        as u64;
+const MAX_CACHE_BYTES: u64 = (VERTEX_LIMIT * (VERTEX_BYTES + 4)
+    + TRIANGLE_LIMIT * 3 * INDEX_BYTES
+    + 128
+    + COLORS.len()
+    + components::MAX_BYTES) as u64;
 const CACHE_BUDGET: u64 = 512 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 16;
-const CACHE_PREFIX: &str = "step-v5-";
+const CACHE_PREFIX: &str = "step-v6-";
 
 pub struct Geometry {
     pub vertices: Vec<[f32; 6]>,
+    /// Optional per-vertex sRGB. Zero alpha denotes an unstyled face, not transparency.
+    pub colors: Vec<[u8; 4]>,
     /// Normalized display limits for the cutaway slider, never for dimensions.
     pub display_bounds: [glam::Vec3; 2],
     pub indices: Vec<u32>,
@@ -283,9 +288,10 @@ fn evict_cache(dir: &Path, newest: &Path, budget: u64, limit: usize) -> std::io:
         .filter_map(Result::ok)
         .filter(|entry| {
             entry.file_name().to_str().is_some_and(|name| {
-                // Older meshes lack scale or assembly metadata. Count them only for eviction.
+                // Older meshes lack scale, assembly metadata or colors. Evict but never read them.
                 name == "step-v3.cache"
                     || (name.starts_with(CACHE_PREFIX)
+                        || name.starts_with("step-v5-")
                         || name.starts_with("step-v4-")
                         || name.starts_with("step-v3-"))
                         && name.ends_with(".cache")
@@ -364,6 +370,18 @@ pub(crate) fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
     let (payload, table) = payload
         .split_at_checked(vertex_bytes + triangles * 3 * INDEX_BYTES)
         .ok_or("Unexpected STEP mesh data length.")?;
+    let (colors, table) = if let Some(data) = table.strip_prefix(COLORS) {
+        let (bytes, rest) = data
+            .split_at_checked(vertices * 4)
+            .ok_or("Incomplete STEP colors.")?;
+        let colors = bytes.as_chunks::<4>().0;
+        if colors.iter().any(|c| c[3] != 255 && *c != [0; 4]) {
+            return Err("Invalid STEP color.".into());
+        }
+        (colors.to_vec(), rest)
+    } else {
+        (Vec::new(), table)
+    };
     let components = components::decode(table, triangles * 3)?;
     let (vertex_data, index_data) = payload.split_at(vertex_bytes);
     let vertices = vertex_data
@@ -392,8 +410,17 @@ pub(crate) fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
     {
         return Err("Invalid STEP mesh index.".into());
     }
+    if !colors.is_empty()
+        && indices.chunks_exact(3).any(|t| {
+            let a = colors[t[0] as usize];
+            colors[t[1] as usize] != a || colors[t[2] as usize] != a
+        })
+    {
+        return Err("Inconsistent STEP face colors.".into());
+    }
     Ok(Geometry {
         vertices,
+        colors,
         display_bounds: [low, high],
         indices,
         coarse,
@@ -504,6 +531,78 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn step_fill_and_face_override_follow_all_placed_copies_and_cache() {
+        // The four nested leaves share solid #64. Face #387 is its local +Z cap.
+        let base = include_str!("../tests/fixtures/nested.step");
+        let styles = "
+#415 = COLOUR_RGB('',0.2,0.6,0.8);
+#416 = FILL_AREA_STYLE_COLOUR('',#415);
+#417 = FILL_AREA_STYLE('',(#416));
+#418 = SURFACE_STYLE_FILL_AREA(#417);
+#419 = SURFACE_SIDE_STYLE('',(#418));
+#420 = SURFACE_STYLE_USAGE(.BOTH.,#419);
+#421 = PRESENTATION_STYLE_ASSIGNMENT((#420));
+#422 = STYLED_ITEM('',(#421),#64);
+#423 = COLOUR_RGB('',1.,0.,0.);
+#424 = FILL_AREA_STYLE_COLOUR('',#423);
+#425 = FILL_AREA_STYLE('',(#424));
+#426 = SURFACE_STYLE_FILL_AREA(#425);
+#427 = SURFACE_SIDE_STYLE('',(#426));
+#428 = SURFACE_STYLE_USAGE(.BOTH.,#427);
+#429 = PRESENTATION_STYLE_ASSIGNMENT((#428));
+#430 = OVER_RIDING_STYLED_ITEM('',(#429),#387,#422);
+#431 = MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#430,#422),#394);
+#432 = STYLED_ITEM('',(#421),#63);
+#433 = MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#432),#394);
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("colors.step");
+        let load = |styles: &str| {
+            let file = base.replace("ENDSEC;\nEND-ISO", &format!("{styles}ENDSEC;\nEND-ISO"));
+            fs::write(&path, file).unwrap();
+            open_with_cache(&path, Some(dir.path()), || {
+                run("formatlas-step-mesh", &[], &path)
+            })
+            .unwrap()
+        };
+        let plain = load("");
+        let mesh = load(styles);
+        let cached = open_with_cache(&path, Some(dir.path()), || panic!("cache miss")).unwrap();
+        assert_eq!(mesh.vertices, plain.vertices);
+        assert_eq!(mesh.indices, plain.indices);
+        assert_eq!(mesh.colors, cached.colors);
+        assert_eq!(mesh.colors.len(), 96);
+        for i in [2, 3, 5, 6] {
+            let mut caps = 0;
+            for &index in &cached.indices[cached.components[i].indices.clone()] {
+                let expected = if cached.vertices[index as usize][5] > 0.99 {
+                    caps += 1;
+                    [255, 0, 0, 255]
+                } else {
+                    [51, 153, 204, 255]
+                };
+                assert_eq!(cached.colors[index as usize], expected);
+            }
+            assert_eq!(caps, 6);
+        }
+        for invalid in [
+            styles.replace(".BOTH.", ".POSITIVE."),
+            styles.replace("1.,0.,0.", "1.5,0.,0."),
+            styles.replace("#387,#422", "#387,#430"),
+            styles.replace("(#430,#422)", "(#422,#422)"),
+            styles.replace("(#420)", "(#420,#428)"),
+            styles.replace("(#421),#63", "(#429),#63"),
+            styles.replace("(#421),#63", "(#421),#36"),
+        ] {
+            let mesh = load(&invalid);
+            assert!(mesh.colors.is_empty());
+            assert_eq!(mesh.vertices, plain.vertices);
+            assert_eq!(mesh.indices, plain.indices);
+        }
+    }
+
+    #[test]
     fn decodes_indexed_mesh_and_rejects_bad_data() {
         let mut bytes = triangle();
         let mesh = decode(&bytes).unwrap();
@@ -526,6 +625,25 @@ mod tests {
                 "This STEP mesh exceeds the viewer's mesh budget."
             );
         }
+    }
+
+    #[test]
+    fn colors_require_complete_uniform_opaque_faces_or_an_unstyled_marker() {
+        let mut bytes = triangle();
+        assert!(decode(&bytes).unwrap().colors.is_empty());
+        bytes.extend(COLORS);
+        let marker = bytes.len();
+        bytes.extend([12, 34, 56, 255].repeat(3));
+        assert_eq!(decode(&bytes).unwrap().colors, [[12, 34, 56, 255]; 3]);
+        assert!(decode(&bytes[..bytes.len() - 1]).is_err());
+        bytes[marker] = 13;
+        assert!(decode(&bytes).is_err());
+        for alpha in [0, 128] {
+            bytes[marker..].copy_from_slice(&[12, 34, 56, alpha].repeat(3));
+            assert!(decode(&bytes).is_err());
+        }
+        bytes[marker..].fill(0);
+        assert_eq!(decode(&bytes).unwrap().colors, [[0; 4]; 3]);
     }
 
     #[test]

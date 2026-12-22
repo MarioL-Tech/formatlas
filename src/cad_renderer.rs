@@ -33,12 +33,14 @@ enum Mode {
 pub struct Display {
     pub explosion: explode::Explosion,
     mode: Mode,
+    monochrome: bool,
     edges: Option<Arc<Edges>>,
     pending: Option<Job<Edges>>,
     error: Option<String>,
 }
 
 struct DrawStyle {
+    monochrome: bool,
     lines: Option<(Arc<Edges>, bool)>,
     placements: Option<Arc<[explode::Placement]>>,
 }
@@ -68,6 +70,11 @@ impl Display {
                 };
                 ui.selectable_value(&mut self.mode, Mode::Wireframe, "Wireframe")
                     .on_hover_text(format!("{wire} Picking still uses the front surface."));
+                if matches!(mesh.as_ref(), CadMesh::Step(g) if !g.colors.is_empty()) {
+                    ui.separator();
+                    ui.checkbox(&mut self.monochrome, "Uniform blue")
+                        .on_hover_text("Use blue instead of saved colors in shaded views.");
+                }
             })
             .response
             .on_hover_text(
@@ -110,6 +117,7 @@ impl Display {
 
     fn snapshot(&self) -> DrawStyle {
         DrawStyle {
+            monochrome: self.monochrome,
             lines: self
                 .edges
                 .as_ref()
@@ -175,6 +183,8 @@ impl CadView {
 const VERTEX_SHADER: &str = "
 in vec3 position;
 in vec3 normal;
+in vec4 saved_color;
+uniform bool use_colors;
 uniform mat3 rotation;
 uniform vec2 scale;
 uniform vec2 offset;
@@ -182,14 +192,17 @@ uniform vec4 placement;
 uniform vec4 section_plane;
 out float cut_distance;
 out vec3 surface_normal;
+out vec3 surface_color;
 void main() {
     vec3 point = rotation * ((position + placement.xyz) * placement.w);
     gl_Position = vec4(point.xy * scale + offset, -point.z * 0.5, 1.0);
     surface_normal = rotation * normal;
+    surface_color = use_colors && saved_color.a > 0.5 ? saved_color.rgb : vec3(0.49, 0.74, 0.90);
     cut_distance = dot(section_plane, vec4(position, 1.0));
 }";
 const FRAGMENT_SHADER: &str = "
 in vec3 surface_normal;
+in vec3 surface_color;
 in float cut_distance;
 uniform bool highlighted;
 uniform int line_kind;
@@ -213,13 +226,15 @@ void main() {
     float length_sq = dot(surface_normal, surface_normal);
     vec3 normal = surface_normal * inversesqrt(max(length_sq, 1e-12));
     float shade = 0.36 + 0.64 * abs(dot(normal, light));
-    vec3 tint = highlighted ? vec3(1.0, 0.63, 0.14) : vec3(0.49, 0.74, 0.90);
+    vec3 tint = highlighted ? vec3(1.0, 0.63, 0.14) : surface_color;
     color = vec4(tint * shade, 1.0);
 }";
 
 pub struct CadRenderer {
     program: glow::Program,
     vertices: glow::Buffer,
+    colors: glow::Buffer,
+    use_colors: Option<glow::UniformLocation>,
     indices: glow::Buffer,
     lines: glow::Buffer,
     array: glow::VertexArray,
@@ -261,6 +276,13 @@ impl CadRenderer {
                 gl.delete_vertex_array(array);
                 gl.delete_program(program);
             })?;
+            let colors = gl.create_buffer().inspect_err(|_| {
+                gl.delete_buffer(lines);
+                gl.delete_buffer(indices);
+                gl.delete_buffer(vertices);
+                gl.delete_vertex_array(array);
+                gl.delete_program(program);
+            })?;
             gl.bind_vertex_array(Some(array));
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(indices));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertices));
@@ -268,11 +290,15 @@ impl CadRenderer {
                 gl.vertex_attrib_pointer_f32(index, 3, glow::FLOAT, false, 24, offset);
                 gl.enable_vertex_attrib_array(index);
             }
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(colors));
+            gl.vertex_attrib_pointer_f32(2, 4, glow::UNSIGNED_BYTE, true, 4, 0);
             gl.bind_vertex_array(None);
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
             Ok(Self {
                 program,
                 vertices,
+                colors,
+                use_colors: gl.get_uniform_location(program, "use_colors"),
                 indices,
                 lines,
                 array,
@@ -422,6 +448,10 @@ impl CadRenderer {
         style: &DrawStyle,
     ) {
         let lines = style.lines.as_ref();
+        let colors = match mesh.as_ref() {
+            CadMesh::Step(g) => g.colors.as_slice(),
+            CadMesh::Triangles(_) => &[],
+        };
         let ([sx, sy], [ox, oy]) = view.projection();
         let rotation = view.rotation.to_cols_array();
         // egui sets the callback viewport and scissor, and restores its own
@@ -468,6 +498,18 @@ impl CadRenderer {
                         gl.buffer_data_size(glow::ELEMENT_ARRAY_BUFFER, 0, glow::STATIC_DRAW);
                     }
                 }
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.colors));
+                if colors.is_empty() {
+                    gl.disable_vertex_attrib_array(2);
+                    gl.buffer_data_size(glow::ARRAY_BUFFER, 0, glow::STATIC_DRAW);
+                } else {
+                    gl.buffer_data_u8_slice(
+                        glow::ARRAY_BUFFER,
+                        bytemuck::cast_slice(colors),
+                        glow::STATIC_DRAW,
+                    );
+                    gl.enable_vertex_attrib_array(2);
+                }
                 gl.bind_buffer(glow::ARRAY_BUFFER, None);
                 self.uploaded = current;
             }
@@ -478,6 +520,10 @@ impl CadRenderer {
             gl.clear(glow::DEPTH_BUFFER_BIT);
             gl.disable(glow::BLEND);
             gl.use_program(Some(self.program));
+            gl.uniform_1_i32(
+                self.use_colors.as_ref(),
+                i32::from(!colors.is_empty() && !style.monochrome),
+            );
             gl.uniform_matrix_3_f32_slice(self.rotation.as_ref(), false, &rotation);
             gl.uniform_2_f32(self.scale.as_ref(), sx, sy);
             gl.uniform_2_f32(self.offset.as_ref(), ox, oy);
@@ -550,6 +596,7 @@ impl CadRenderer {
         // eframe calls on_exit while the context is still current.
         unsafe {
             gl.delete_buffer(self.vertices);
+            gl.delete_buffer(self.colors);
             gl.delete_buffer(self.indices);
             gl.delete_buffer(self.lines);
             gl.delete_vertex_array(self.array);
@@ -622,6 +669,7 @@ fn program(gl: &glow::Context, version: ShaderVersion) -> Result<glow::Program, 
         }
         gl.bind_attrib_location(program, 0, "position");
         gl.bind_attrib_location(program, 1, "normal");
+        gl.bind_attrib_location(program, 2, "saved_color");
         gl.link_program(program);
         if !gl.get_program_link_status(program) {
             let error = gl.get_program_info_log(program);

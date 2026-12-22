@@ -258,6 +258,7 @@ mod tests {
             units_per_normalized: 1.,
             length_unit: LengthUnit::Millimeters,
             measure_source: None,
+            colors: Vec::new(),
             components: vec![
                 component(0, 0..9),
                 component(1, 0..3),
