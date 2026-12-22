@@ -84,7 +84,7 @@ Keep measurement pins temporary and tab-local by default.
   trailing color property targets Cover-1, not a 53rd occurrence.
   Verified all 52 rows and the 35,241-byte PNG independently and
   rejected 116 altered inventories. No appearance or mesh inference.
-- **CAD-12 — nested SOLIDWORKS evidence:** the version-14000
+- **CAD-12 — nested SOLIDWORKS saved meshes:** the version-14000
   [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
   has 13 saved occurrence paths, including two copies of the front
   axle assembly. All 13 visual keys match full reference chains by
@@ -92,10 +92,16 @@ Keep measurement pins temporary and tab-local by default.
   assembly files each have one all-Yes display state. All eight
   creation/modification pairs and 67 prototype face tables match
   the independently opened samples. The 13 binary transforms match
-  composed XML placements within 6e-16; ten leaves give 11,860
-  triangles. The root sphere doesn't match a simple in-order merge
-  of all six child spheres. Keep Structure only pending a checked
-  reader for the nested display framing, spheres and visibility.
+  composed XML placements within 6e-16. The reader checks the box
+  union and the tighter of two enclosures: the box half-diagonal or
+  the sphere seeded by the farthest centers and expanded over every
+  child. This reproduces the root and both axle layouts without
+  searching permutations. It isn't a general SOLIDWORKS sphere rule.
+  Verified all 145 adjacent face pairs, 117 shared endpoint witnesses,
+  14,390 placed vertices, 11,860 triangles and all 14 component ranges.
+  Rejected 2,167 alterations. Repeated groups and their parts can be
+  isolated independently. No linked reads or dimensions. Other nested
+  display-state combinations still need separate visibility evidence.
 - **CAD-12 — version-10000 standalone SOLIDWORKS solids:** two of the
   ten referenced servo parts above open independently. The nine-tooth
   gear has 56 faces and 162 edges; the shaft has three faces and three

@@ -21,6 +21,7 @@ pub(super) struct Stamps {
     pub created: usize,
     pub modified: usize,
     pub root: usize,
+    pub visuals: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,10 +217,10 @@ fn members(
             model_stamps.push((payload, h));
         } else if matches(b"Header2") {
             headers.push((payload, h));
-        } else if check_part.is_some() && matches(b"ThirdPtyStore/VisualStates") {
+        } else if matches(b"ThirdPtyStore/VisualStates") {
             visuals.push((payload, h));
-        } else if check_part.is_some()
-            && (starts(b"ImportedComp") || starts(b"VirtualComp") || starts(b"FaceTessellations"))
+        } else if starts(b"VirtualComp")
+            || (check_part.is_some() && (starts(b"ImportedComp") || starts(b"FaceTessellations")))
         {
             embedded_part = true;
         } else if starts(b"_DL_VERSION_") {
@@ -230,6 +231,8 @@ fn members(
                 10000
             } else if matches(b"_DL_VERSION_11000/DLUpdateStamp") {
                 11000
+            } else if with_image && matches(b"_DL_VERSION_14000/DLUpdateStamp") {
+                14000
             } else {
                 0
             };
@@ -285,12 +288,14 @@ fn members(
         let update = inflate(update, uh, 64)?;
         // The empty version-10000 root part has a placeholder, not the
         // root stamp. Header2 repeats that stamp and the creation time.
-        if *version == 10000 {
+        let mut visual_data = None;
+        if matches!(*version, 10000 | 14000) {
             let [(payload, h)] = headers.as_slice() else {
                 return None;
             };
             let header = inflate(payload, h, MIB)?;
-            let suffix = header.get(header.len().checked_sub(138)?..)?;
+            let offset = if *version == 14000 { 182 } else { 138 };
+            let suffix = header.get(header.len().checked_sub(offset)?..)?;
             if !header.starts_with(b"\xff\xff\x01\0\x0a\0moHeader_c")
                 || suffix[..4] != *model.get(8..12)?
                 || suffix[4..12] != [0; 8]
@@ -298,6 +303,21 @@ fn members(
                 || suffix[16..30] != [0; 14]
             {
                 return None;
+            }
+            if *version == 14000 {
+                // This layout has one context chain per placed occurrence
+                // and no separate or embedded graphics.
+                let [(payload, h)] = visuals.as_slice() else {
+                    return None;
+                };
+                if embedded_part
+                    || !imports.is_empty()
+                    || !face_members.is_empty()
+                    || long(suffix, 30) != 13
+                {
+                    return None;
+                }
+                visual_data = Some(inflate(payload, h, 64 * 1024)?);
             }
         }
         (*version != 0
@@ -310,6 +330,7 @@ fn members(
             created: long(&model, 0),
             modified: long(&model, 4),
             root: long(&model, 8),
+            visuals: visual_data,
         })
     })();
     let part_version = if let Some(check) = check_part {

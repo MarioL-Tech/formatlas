@@ -107,6 +107,17 @@ files. The same overall mesh limits apply, with at most 1,024 faces
 and 100,000 triangles per distinct part. Other layouts, including
 virtual parts, still need STEP for 3D.
 
+One version-14000 nested layout also opens in 3D. It has six top-level
+occurrences, including three subassemblies, with ten placed parts in
+total from five single-body models. You can hide or isolate each copy of
+a subassembly separately, or select a part within it. Only one current
+Default configuration with one all-visible saved state is supported.
+Formatlas matches the full chain of occurrence IDs, names and owning
+documents to the saved visual state. It checks each composed placement,
+the bounds of every group, the body and face records and the shared
+edges of adjacent faces. The mesh and per-part limits above apply;
+the visual-state stream is limited to 64 KiB. No linked files are needed.
+
 The version-17000 layout is an imported assembly with one embedded
 subassembly containing one visible part. Both placements must be identity
 transforms. Each assembly must have one current configuration and one

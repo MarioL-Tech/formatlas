@@ -1,4 +1,4 @@
-//! Flat assemblies with a single all-visible state and checked cache stamps.
+//! Inline assemblies with a single all-visible state and checked cache stamps.
 //! Version 11000 allows repeated parts; compact 9000 and 10000 do not.
 use super::{
     DMat3, DVec3, DisplayStates, Geometry, HashMap, HashSet, Mesh, Node, Row, Tree, closed,
@@ -6,6 +6,7 @@ use super::{
 };
 use crate::sldasm::container::Stamps;
 
+mod nested;
 mod pair;
 
 #[derive(Debug)]
@@ -25,6 +26,9 @@ pub(in crate::sldasm) fn layout(
     rows: &[Row],
     files: usize,
 ) -> Option<Layout> {
+    if root.document().root_element().attribute("swVersion") == Some("14000") {
+        return nested::layout(root, config, objects, rows, files);
+    }
     let flat = super::layout(root, config, objects, rows)?;
     let [(state, mask)] = flat.states.as_slice() else {
         return None;
@@ -95,6 +99,7 @@ fn identity_prefix(
     stamp: usize,
     time: usize,
     id: usize,
+    assembly: bool,
 ) -> Option<()> {
     let root = id == NONE;
     let name = file.rsplit_once('.')?.0;
@@ -107,7 +112,10 @@ fn identity_prefix(
     {
         return None;
     }
-    fields(data, &[0, 0, 6, 0, 0x408f4000, 1, 0, usize::from(!root)])?;
+    fields(
+        data,
+        &[0, 0, 6, 0, 0x408f4000, 1, 0, usize::from(!assembly)],
+    )?;
     fields(data, &[if root { NONE } else { 0 }, 1, 0, 0, id, NONE, 0])?;
     (string(data)?.is_empty() && string(data)?.is_empty() && string(data)? == name).then_some(())
 }
@@ -121,7 +129,7 @@ fn identity(
     id: usize,
     first: bool,
 ) -> Option<()> {
-    identity_prefix(data, config, file, stamp, time, id)?;
+    identity_prefix(data, config, file, stamp, time, id, id == NONE)?;
     if string(data)? != config {
         return None;
     }
@@ -211,6 +219,24 @@ fn face_record(
 }
 
 fn prototype(data: &mut &[u8], prop_class: &mut Option<usize>) -> Option<(Mesh, usize)> {
+    let mut ids = HashSet::new();
+    let mut keys = HashSet::new();
+    let (mesh, count, owner) = single_body(data, prop_class, |data, mesh, body| {
+        face_record(data, mesh, &mut ids, &mut keys, body)
+    })?;
+    property_names(data, 26)?;
+    fields(data, &[0, 1, NONE, 0, 0])?;
+    take(data, 4)?;
+    fields(data, &[1, owner, 0, 0, 1, 0])?;
+    check_surface(&mesh, None)?;
+    Some((mesh, count))
+}
+
+fn single_body(
+    data: &mut &[u8],
+    prop_class: &mut Option<usize>,
+    mut record: impl FnMut(&mut &[u8], &mut Mesh, &mut Option<usize>) -> Option<()>,
+) -> Option<(Mesh, usize, usize)> {
     let first = prop_class.is_none();
     if first {
         *data = data.strip_prefix(b"\xff\xff\x01\0\x14\0uoTempPartTessData_c\x01\0\xff\xff\x01\0\x14\0uoTempBodyTessData_c")?;
@@ -222,8 +248,6 @@ fn prototype(data: &mut &[u8], prop_class: &mut Option<usize>) -> Option<(Mesh, 
         return None;
     }
     let mut mesh = Mesh::default();
-    let mut ids = HashSet::new();
-    let mut keys = HashSet::new();
     let mut body = None;
     for i in 0..count {
         if first && i == 0 {
@@ -231,7 +255,7 @@ fn prototype(data: &mut &[u8], prop_class: &mut Option<usize>) -> Option<(Mesh, 
         } else if word(data)? != 0x803e {
             return None;
         }
-        face_record(data, &mut mesh, &mut ids, &mut keys, &mut body)?;
+        record(data, &mut mesh, &mut body)?;
     }
     let owner = body?;
     fields(data, &[0, owner, 0, 1, NONE])?;
@@ -245,12 +269,7 @@ fn prototype(data: &mut &[u8], prop_class: &mut Option<usize>) -> Option<(Mesh, 
         return None;
     }
     fields(data, &[1, 6, 0, 1, 0])?;
-    property_names(data, 26)?;
-    fields(data, &[0, 1, NONE, 0, 0])?;
-    take(data, 4)?;
-    fields(data, &[1, owner, 0, 0, 1, 0])?;
-    check_surface(&mesh, None)?;
-    Some((mesh, count))
+    Some((mesh, count, owner))
 }
 
 // Walk the framed body, material and texture strings. Ignore their
@@ -380,6 +399,9 @@ pub(in crate::sldasm) fn decode(
     }
     if matches!(layout.version, 9000 | 10000) {
         return pair::decode(bytes, tree, layout);
+    }
+    if layout.version == 14000 {
+        return nested::decode(bytes, tree, layout, stamps.visuals.as_deref()?);
     }
     let start = find(bytes, GROUP)?;
     let mut data = bytes.get(start.checked_sub(2)?..)?;
