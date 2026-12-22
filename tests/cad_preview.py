@@ -218,6 +218,20 @@ class ConversionTests(unittest.TestCase):
             with self.subTest(key=key), patch.dict(self.model, {key: self.model[key]+1}):
                 self.assertFalse(supported(self.report, "sldprt", legacy=True))
 
+    def test_10000_solid_only_allows_verified_sketch_diagnostics(self):
+        self.solidworks()
+        primary = self.source["identity"]["dialects"]["primary"]
+        primary.update(dialect="sldprt:sw-version-pre-12000",
+                       declared=dict(storage_version="10000", sw_version="10000"))
+        code = self.source["losses"][0]["code"]["value"]
+        code["kind"] = "feature_history_retained"
+        self.assertFalse(supported(self.report, "sldprt", legacy=True))
+        code.update(kind="decode_diagnostic", code="design.sketch-relation-native")
+        self.assertTrue(supported(self.report, "sldprt", legacy=True))
+        self.assertFalse(supported(self.report, "sldprt"))
+        code.update(code="design.configuration-suppression-unread")
+        self.assertFalse(supported(self.report, "sldprt", legacy=True))
+
     def test_coplanar_faces_require_individual_trim_checks(self):
         area = dict(status="measured", value=12, unit="mm2")
         box = dict(status="measured", unit="mm", kind="tight",
@@ -708,6 +722,13 @@ class DisplayCheckTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             properties(self.report)
         self.assertEqual(properties(self.report, legacy_solid=True), self.expected)
+        with patch.dict(self.primary, declared=dict(storage_version="10000", sw_version="10000")):
+            with self.assertRaises(ValueError):
+                properties(self.report, legacy_solid=True)
+            with patch.dict(self.source, losses=[]):
+                self.assertEqual(properties(self.report, legacy_solid=True), self.expected.replace("11000", "10000"))
+                with patch.dict(self.doc, unavailable={}), self.assertRaises(ValueError):
+                    properties(self.report)
         for record, change in [
                 (axis, dict(entity="other")), (axis, dict(reason="unknown")),
                 (axis, dict(status="measured")), (moments[2], dict(value=4)),
@@ -722,6 +743,15 @@ class DisplayCheckTests(unittest.TestCase):
                                            "measure": Mock(return_value=self.report)}):
             main(["--legacy-part", "sldprt"])
             preview.assert_called_once_with("sldprt", legacy_body=self.report)
+            with self.assertRaises(SystemExit):
+                main(["--legacy-part=10000", "sldprt"])
+            with (patch.dict(self.primary, declared=dict(storage_version="10000", sw_version="10000")),
+                  patch.dict(self.source, losses=[])):
+                with self.assertRaises(SystemExit):
+                    main(["--legacy-part", "sldprt"])
+                preview.reset_mock()
+                main(["--legacy-part=10000", "sldprt"])
+                preview.assert_called_once_with("sldprt", legacy_body=self.report)
             with self.assertRaises(SystemExit):
                 main(["--legacy-part", "ipt"])
 

@@ -78,6 +78,17 @@ Keep measurement pins temporary and tab-local by default.
   shared by three faces. Two copies differ by 8.88e-16 m, and the same
   corner lies 6.99e-10 m outside one rounded face box. Both copies pack
   identically. Larger gaps remain unsupported. No linked files at runtime.
+- **CAD-12 — version-10000 standalone SOLIDWORKS solids:** two of the
+  ten referenced servo parts above open independently. The nine-tooth
+  gear has 56 faces and 162 edges; the shaft has three faces and three
+  edges. Reconstructing the end profiles from the original lines and
+  arcs gave volumes of 12.059405 and 11.388273 mm³ respectively. Both
+  areas and volumes agreed with the original measurements to within
+  1e-9 in mm² and mm³. Checked the two undefined axes against equal
+  moments and verified every converted face. The other eight parts remain
+  unsupported: unverified profiles, feature or carrier losses, unequal
+  moments or more than 512 faces. Assembly graphics do not establish
+  standalone eligibility. These previews have no CAD dimensions.
 - **CAD-12 — version-10000 virtual parts remain Structure-only:** in
   [CodeStack](https://github.com/xarial/codestack/tree/0cde3849a184cdbbface61238ef431a6ebb9d530)
   the rotated and translated assemblies each embed one visible six-face
@@ -591,7 +602,7 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### Older SOLIDWORKS parts
 
-- **CAD-12 — [symmetric version-11000 solids](solidworks.md#symmetric-version-11000-parts):**
+- **CAD-12 — [symmetric version-11000 solids](solidworks.md#symmetric-version-10000-and-version-11000-parts):**
   the ROS arm base, end effector and wheel have two equal principal
   moments. Checked all 38 original planar and cylindrical faces against
   the conversion. Independent analytic volumes agree at 51,050.881,

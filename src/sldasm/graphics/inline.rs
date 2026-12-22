@@ -2,7 +2,7 @@
 //! Version 11000 allows repeated parts; compact 9000 and 10000 do not.
 use super::{
     DMat3, DVec3, DisplayStates, Geometry, HashMap, HashSet, Mesh, Node, Row, Tree, closed,
-    descriptor, face, find, part, place, placement, string, take, uint, vector, word,
+    descriptor, face, fields, find, part, place, placement, string, take, uint, vector, word,
 };
 use crate::sldasm::container::Stamps;
 
@@ -87,15 +87,6 @@ pub(in crate::sldasm) fn layout(
 const GROUP: &[u8] = b"\xff\xff\x01\0\x1a\0uoTempSubAssemblySHDData_c";
 const LEAF: &[u8] = b"\xff\xff\x01\0\x17\0uoTempAssemblySHDData_c";
 const NONE: usize = u32::MAX as usize;
-
-fn fields(data: &mut &[u8], expected: &[usize]) -> Option<()> {
-    for &value in expected {
-        if uint(data)? != value {
-            return None;
-        }
-    }
-    Some(())
-}
 
 fn identity_prefix(
     data: &mut &[u8],
@@ -268,11 +259,7 @@ fn property_names(data: &mut &[u8], first_gap: usize) -> Option<()> {
     if string(data)?.is_empty() {
         return None;
     }
-    for gap in [first_gap, 0, 72, 16, 81, 12, 76, 8, 8] {
-        take(data, gap)?;
-        string(data)?;
-    }
-    Some(())
+    super::material_names(data, first_gap)
 }
 
 type Endpoint = [u32; 3];

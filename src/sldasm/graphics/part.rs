@@ -1,11 +1,11 @@
 //! Selected older SLDPRT files: independently checked display strips or
-//! a checked single-solid conversion for symmetric version-11000 parts.
+//! a checked single-solid conversion for symmetric parts.
 use std::{path::Path, process::Stdio};
 
 use glam::{DVec3, Vec3};
 use roxmltree::{Document, Node, ParsingOptions};
 
-use super::{Mesh, faces, find, geometry, numbers, word};
+use super::{Mesh, faces, fields, find, geometry, material_names, numbers, string, uint, word};
 use crate::{
     loaders::{self, LoadResult},
     sldasm::container,
@@ -24,10 +24,10 @@ pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static 
         return Ok((mesh, label));
     };
 
-    let mode = if version == 11000 {
-        "--legacy-part"
-    } else {
-        "--check-display"
+    let mode = match version {
+        10000 => "--legacy-part=10000",
+        11000 => "--legacy-part",
+        _ => "--check-display",
     };
     let reply = loaders::run_with_stdin("formatlas-cad-preview", &["--watch", mode], path, stdin)?;
     if loaders::source_stamp(path).as_ref() != Some(&stamp) {
@@ -37,13 +37,79 @@ pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static 
 }
 
 fn preview(display: &[u8], reply: &[u8], version: u32) -> LoadResult<(Geometry, &'static str)> {
-    if version == 11000 && !reply.starts_with(b"formatlas-display-check-v2 ") {
+    if version == 10000 || (version == 11000 && !reply.starts_with(b"formatlas-display-check-v2 "))
+    {
         let mesh = step::decode(reply)?;
         let label = Preview::SolidWorks.label(mesh.coarse);
         return Ok((mesh, label));
     }
     let mesh = decode(display, reply, version).ok_or(INVALID)?;
     Ok((mesh, "SOLIDWORKS · Experimental saved mesh · Not a solid"))
+}
+
+// Version 10000: one named Default state. The remaining records are
+// appearance and feature references, not extra bodies. Verify the whole
+// list, including repeated object references; never open material paths.
+pub(in crate::sldasm) fn single_state(mut data: &[u8]) -> Option<()> {
+    fields(&mut data, &[10000, 0])?;
+    data = data.strip_prefix(b"\xff\xff\x01\0\x11\0visStateKeyData_c")?;
+    fields(&mut data, &[5, 0, 1, 0, 1, 1, 1, 1])?;
+    if string(&mut data)? != "<Default>_Display State 1" {
+        return None;
+    }
+    fields(&mut data, &[0; 4])?;
+    let count = uint(&mut data)?;
+    if !matches!(count, 6 | 7) {
+        return None;
+    }
+    data = data
+        .strip_prefix(b"\xff\xff\x01\0\x0e\0moCompHolder_c\xff\xff\x01\0\x11\0moUnitComponent_c")?;
+    data = data.strip_prefix(&[0; 43])?;
+    fields(&mut data, &[1, 1, 2])?;
+    data = data.strip_prefix(b"\xff\xff\x01\0\x23\0visStateVisualPropertiesAttribute_c")?;
+    data = data.strip_prefix(b"\x01\0\0\0\xff\xff\x01\0\x14\0moVisualProperties_c")?;
+    material_names(&mut data, 12)?;
+    fields(&mut data, &[0, 1, u32::MAX as usize, 0])?;
+    data = data.strip_prefix(b"\xff\xff\x01\0\x1e\0visStateVisualStateAttribute_c")?;
+    fields(&mut data, &[1, 1, 6, 1, 0])?;
+    data = data.strip_prefix(b"\xff\xff\x01\0\x0f\0moCompFeature_c")?;
+    // One holder, one or two model features, then four references
+    // numbered 5 through 2. Only the last model feature defines the
+    // second state attribute; later entries refer back to either one.
+    let features = count - 5;
+    let mut previous = usize::MAX;
+    for i in 0..count - 1 {
+        if i != 0 && word(&mut data)? != 0x800d {
+            return None;
+        }
+        if word(&mut data)? != 0x8005 {
+            return None;
+        }
+        data = data.strip_prefix(&[0; 43])?;
+        let id = uint(&mut data)?;
+        if id >= previous || (i >= features && id != count - i) || uint(&mut data)? == 0 {
+            return None;
+        }
+        previous = id;
+        fields(&mut data, &[1, 1, 2])?;
+        if i == 0 {
+            data = data.strip_prefix(b"\x07\x80\x01\0\0\0\0\0")?;
+        } else if word(&mut data)? != 16 {
+            return None;
+        }
+        if i + 1 == features {
+            if word(&mut data)? != 0x800b {
+                return None;
+            }
+            fields(&mut data, &[1, 0, 6, 1, 0])?;
+        } else {
+            let reference = if i <= features { 12 } else { 15 + 2 * features };
+            if word(&mut data)? != reference {
+                return None;
+            }
+        }
+    }
+    (data == [0; 8]).then_some(())
 }
 
 fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
@@ -87,8 +153,24 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
     let model = single()?;
     let state = single()?;
     let external = sections.next()?;
+    let path = file.attribute("swPath")?;
+    let name = model.attribute("swName")?;
     let version = match root.attribute("swVersion")? {
         "9000" => 9000,
+        "10000" => {
+            let (stem, extension) = path.rsplit(['/', '\\']).next()?.rsplit_once('.')?;
+            // A short model name may omit the extension, but do not
+            // ignore any directory when matching a qualified model path.
+            if stem.is_empty()
+                || !extension.eq_ignore_ascii_case("sldprt")
+                || model.attribute("swConfigurationFlags")? != "-2143288960"
+                || state.attribute("swReference")? != stem
+                || (name != path && (path.contains(['/', '\\']) || name != stem))
+            {
+                return None;
+            }
+            10000
+        }
         "11000" => 11000,
         _ => return None,
     };
@@ -103,7 +185,7 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
         && file.attribute("id")? == "3"
         && model.attribute("id")? == "2"
         && model.attribute("swFileRef")? == "3"
-        && model.attribute("swName")? == file.attribute("swPath")?
+        && (version == 10000 || name == path)
         && model.attribute("swConfigurationId")? == "0"
         && model.attribute("swConfigurationName")? == "Default"
         && state.attribute("id")? == "1"
@@ -259,7 +341,85 @@ mod tests {
     }
 
     #[test]
-    fn only_11000_can_receive_a_checked_solid_instead_of_display_properties() {
+    fn short_part_names_require_the_same_configuration_reference() {
+        let xml = XML
+            .replace("11000", "10000")
+            .replace(
+                "swLastModifiedStamp",
+                r#"swConfigurationFlags="-2143288960" swLastModifiedStamp"#,
+            )
+            .replace(
+                "swMostRecentConfiguration",
+                r#"swReference="T" swMostRecentConfiguration"#,
+            );
+        assert_eq!(eligible(xml.as_bytes()).unwrap().version, 10000);
+        let short = xml.replace(r#"swName="T.sldprt""#, r#"swName="T""#);
+        assert!(eligible(short.as_bytes()).is_some());
+        for bad in [
+            short.replace("T.sldprt", "prefix/T.sldprt"),
+            short.replace("T.sldprt", "T.sldasm"),
+            short.replace(r#"swReference="T""#, r#"swReference="Other""#),
+            short.replace("10000", "11000"),
+            short.replace("-2143288960", "0"),
+        ] {
+            assert!(eligible(bad.as_bytes()).is_none());
+        }
+    }
+
+    #[test]
+    fn single_state_requires_all_feature_links_and_one_default() {
+        fn words(data: &mut Vec<u8>, values: &[u32]) {
+            data.extend(values.iter().flat_map(|x| x.to_le_bytes()));
+        }
+        let mut v = vec![];
+        words(&mut v, &[10000, 0]);
+        v.extend(b"\xff\xff\x01\0\x11\0visStateKeyData_c");
+        words(&mut v, &[5, 0, 1, 0, 1, 1, 1, 1]);
+        v.extend(b"\xff\xfe\xff\x19");
+        v.extend(
+            "<Default>_Display State 1"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        words(&mut v, &[0, 0, 0, 0, 6]);
+        v.extend(b"\xff\xff\x01\0\x0e\0moCompHolder_c\xff\xff\x01\0\x11\0moUnitComponent_c");
+        v.extend([0; 43]);
+        words(&mut v, &[1, 1, 2]);
+        v.extend(b"\xff\xff\x01\0\x23\0visStateVisualPropertiesAttribute_c\x01\0\0\0\xff\xff\x01\0\x14\0moVisualProperties_c");
+        for gap in [12, 0, 72, 16, 81, 12, 76, 8, 8] {
+            v.extend(vec![0; gap]);
+            v.extend(b"\xff\xfe\xff\0");
+        }
+        words(&mut v, &[0, 1, u32::MAX, 0]);
+        v.extend(b"\xff\xff\x01\0\x1e\0visStateVisualStateAttribute_c");
+        words(&mut v, &[1, 1, 6, 1, 0]);
+        v.extend(b"\xff\xff\x01\0\x0f\0moCompFeature_c");
+        for id in [25, 5, 4, 3, 2] {
+            if id != 25 {
+                v.extend(b"\x0d\x80");
+            }
+            v.extend(b"\x05\x80");
+            v.extend([0; 43]);
+            words(&mut v, &[id, 123, 1, 1, 2]);
+            if id == 25 {
+                v.extend(b"\x07\x80\x01\0\0\0\0\0\x0b\x80");
+                words(&mut v, &[1, 0, 6, 1, 0]);
+            } else {
+                v.extend([16, 0, if id == 5 { 12 } else { 17 }, 0]);
+            }
+        }
+        v.extend([0; 8]);
+        assert!(single_state(&v).is_some());
+        for i in [31, 63, 69, 133, v.len() - 12, v.len() - 10, v.len() - 1] {
+            let mut bad = v.clone();
+            bad[i] ^= 1;
+            assert!(single_state(&bad).is_none());
+        }
+        assert!(single_state(&v[..v.len() - 1]).is_none());
+    }
+
+    #[test]
+    fn only_symmetric_solid_routes_can_receive_geometry_instead_of_properties() {
         let mut bytes = b"formatlas-mesh-v4\n1 3 detail mm 1\n".to_vec();
         for point in [Vec3::ZERO, Vec3::X, Vec3::Y] {
             for v in [point, Vec3::Z] {
@@ -269,7 +429,22 @@ mod tests {
         bytes.extend([0u32, 1, 2].into_iter().flat_map(u32::to_le_bytes));
         let (mesh, label) = preview(&[], &bytes, 11000).unwrap();
         assert_eq!(label, Preview::SolidWorks.label(false));
+        assert!(
+            preview(
+                &[],
+                b"formatlas-display-check-v2 10000 6 24 52 -1 -2 -3 1 1 1",
+                10000
+            )
+            .is_err()
+        );
         assert!(mesh.measure_source.is_none());
+        assert!(
+            preview(&[], &bytes, 10000)
+                .unwrap()
+                .0
+                .measure_source
+                .is_none()
+        );
         assert!(preview(&[], &bytes, 9000).is_err());
         bytes.pop();
         assert!(preview(&[], &bytes, 11000).is_err());
