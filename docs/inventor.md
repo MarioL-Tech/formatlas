@@ -76,7 +76,7 @@ metadata and each render transform. Only a single Default design view
 without decoded visibility overrides is supported. A material may refer
 to a texture path; the reader skips material data and never opens it.
 It checks mesh buffer ranges, local bounds, triangle orientation and
-connected closure per occurrence. Geometry stays in the saved triangle
+connected closure per body. Geometry stays in the saved triangle
 order. Limits: 64 MiB input, 24 MiB expanded scene, 256 occurrences,
 300,000 placed vertices and 300,000 triangles. Other layouts, nested
 assemblies, incomplete caches and uncertain placements are refused.
@@ -122,6 +122,16 @@ instances of the same prototype. Each of the three moving parts must
 match a planar mate and a perpendicular flush against the fixed part,
 including the signed offset. These checks corroborate the recorded
 transforms, not a unique solution to the constraints.
+
+One flat mirrored layout also uses `既定`, with 13 occurrence-level
+appearance entries. Here the number of placements is **not** the number
+of bodies. Formatlas reads the body IDs and bounds for each occurrence
+from AmRx, then requires a matching render node for every body. Both
+bodies of one part are selected, hidden or isolated together. Separate
+placements of the same part remain independently selectable. Source
+references of derived parts are not additional placements. The reader
+checks the attachment reference and OLE storage class without opening
+the packaged document.
 
 The reader also recognizes one family-member layout: a grounded part
 and a circular pattern of two to four copies of another part. The
@@ -175,6 +185,11 @@ share a document ID and placements, but display 2,024 and 1,208
 triangles. Each copy of the adjuster has 744 triangles in one save and
 336 in the other. Both meshes account for all 43 faces and 112 boundary
 edges of the separate part. The viewer keeps each file's own mesh.
+
+The standalone [HaptHexa mirrored servo](https://github.com/tmcit-caolab/hapthexa_hardware/blob/f3c2eb3ed8b34da0b37aa20f55f0ef3abed68e67/2019_R1/Inventor/X430/XL-430_mir.iam)
+has 13 placements of six parts, including eight spacers. All 17,454
+triangles in its 14 body meshes matched the separate part displays.
+The parent yaw assembly lacks the same body list and remains unsupported.
 
 ## Part verification
 
