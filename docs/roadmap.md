@@ -354,6 +354,17 @@ STEP reader and matches local placements against the original transfer.
   positions without selection tint. This is a display layout, not a saved
   disassembly sequence. Radial centers can overlap; at 100% the axis
   layouts separate the component bounds along the chosen model axis.
+- **CAD-13 — [STEP surface colors](https://github.com/MarioL-Tech/formatlas/pull/113):**
+  20 SOLIDWORKS STEP exports had matching two-sided RGB fills on both
+  the representation and each solid. Verified 2,998 vertex colors and
+  identical geometry. A separate assembly repeated a red block with a
+  gold face twice beside a teal tower. Verified independent selection and
+  hiding, sections and explosion. The selected copy printed in its saved
+  colors through a mock portal without the amber tint. Conflicts,
+  per-occurrence styles, one-sided fills and unsupported material stacks
+  retain blue. This is not transparency support: the 50.2% transparency
+  in the NIST CTC-02 AP242 sample belongs to an item explicitly listed
+  in an invisibility record, not evidence for a visible translucent part.
 - **CAD-13 — [3D display styles](https://github.com/MarioL-Tech/formatlas/pull/106):**
   match exact display mesh endpoints per occurrence, including across normal
   seams. Outline borders, non-manifold edges and bends over 30°. CAD
