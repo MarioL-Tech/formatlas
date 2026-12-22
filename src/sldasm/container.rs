@@ -13,7 +13,7 @@ pub(super) struct Members {
     pub display: Option<Vec<u8>>,
     pub split: Option<Split>,
     pub stamps: Option<Stamps>,
-    part_version: Option<u32>,
+    part_layout: Option<PartLayout>,
 }
 
 pub(super) struct Stamps {
@@ -41,6 +41,13 @@ pub(super) struct PartStamp {
     pub version: u32,
     pub created: u32,
     pub modified: u32,
+    pub sketch_candidate: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PartLayout {
+    Legacy(u32),
+    Sketch(u32),
 }
 
 type PartCheck = fn(&[u8]) -> Option<PartStamp>;
@@ -135,13 +142,13 @@ fn compound(bytes: &[u8]) -> Option<Members> {
         display: None,
         split: None,
         stamps: None,
-        part_version: None,
+        part_layout: None,
     })
 }
 
-pub(super) fn part_display(bytes: &[u8], check: PartCheck) -> Option<(u32, Vec<u8>)> {
+pub(super) fn part_display(bytes: &[u8], check: PartCheck) -> Option<(PartLayout, Vec<u8>)> {
     let m = members(bytes, b"swXmlContents/FEATURES", false, Some(check))?;
-    Some((m.part_version?, m.display?))
+    Some((m.part_layout?, m.display?))
 }
 
 fn members(
@@ -396,25 +403,50 @@ fn members(
             unlinked,
         })
     })();
-    let part_version = if let Some(check) = check_part {
+    let part_layout = if let Some(check) = check_part {
         let stamp = check(&xml)?;
         let saved = stamps.as_ref()?;
-        if stamp.version == 10000 {
-            let [(payload, h)] = visuals.as_slice() else {
-                return None;
-            };
-            if embedded_part || saved.root == 0 {
-                return None;
-            }
-            super::graphics::part::single_state(&inflate(payload, h, 64 * 1024)?)?;
-        }
         if saved.created != stamp.created as usize
             || saved.modified != stamp.modified as usize
             || saved.version != stamp.version
         {
             return None;
         }
-        Some(stamp.version)
+        let state = || {
+            let [(payload, h)] = visuals.as_slice() else {
+                return None;
+            };
+            if embedded_part || saved.root == 0 {
+                return None;
+            }
+            super::graphics::part::single_state(&inflate(payload, h, 64 * 1024)?, stamp.version)
+        };
+        // The extra 11000 conversion needs identical document and active
+        // configuration headers. Older display checks remain independent.
+        let checked_state = || {
+            let ([(main, mh)], [(config, ch)]) = (headers.as_slice(), model_headers.as_slice())
+            else {
+                return None;
+            };
+            let header = inflate(main, mh, MIB)?;
+            let tail = header.get(header.len().checked_sub(150)?..)?;
+            if !header.starts_with(b"\xff\xff\x01\0\x0a\0moHeader_c")
+                || header != inflate(config, ch, MIB)?
+                || long(tail, 0) != saved.root
+                || tail[4..12] != [0; 8]
+                || long(tail, 12) != saved.created
+                || tail[16..34] != [0; 18]
+                || long(tail, 34) != 4
+            {
+                return None;
+            }
+            state()
+        };
+        Some(match stamp.version {
+            10000 => state()?,
+            11000 if stamp.sketch_candidate => checked_state().unwrap_or(PartLayout::Legacy(11000)),
+            version => PartLayout::Legacy(version),
+        })
     } else {
         None
     };
@@ -449,7 +481,7 @@ fn members(
         })
     })();
     Some(Members {
-        part_version,
+        part_layout,
         stamps,
         split,
         xml,
@@ -459,7 +491,7 @@ fn members(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use flate2::{Compression, write::DeflateEncoder};
     use std::io::Write;
@@ -523,7 +555,7 @@ mod tests {
     }
 
     // Root-only layout with a substituted ZIP signature for each record type.
-    fn package(parts: &[(&str, &[u8])]) -> Vec<u8> {
+    pub(in crate::sldasm) fn package(parts: &[(&str, &[u8])]) -> Vec<u8> {
         let mut bytes = vec![1, 0, 0, 0, 0, 0, 0, 4];
         let mut directory = Vec::new();
         for &(name, data) in parts {
@@ -569,6 +601,7 @@ mod tests {
                 version: 9000,
                 created: 11,
                 modified: 42,
+                sketch_candidate: false,
             })
         };
         let model = ("ModelStamps", &b"\x0b\0\0\0\x2a\0\0\0\x05\0\0\0"[..]);
@@ -581,7 +614,7 @@ mod tests {
         ];
         assert_eq!(
             part_display(&package(&entries), xml),
-            Some((9000, b"mesh".to_vec()))
+            Some((PartLayout::Legacy(9000), b"mesh".to_vec()))
         );
         for extra in [
             model,

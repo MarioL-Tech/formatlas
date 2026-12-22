@@ -218,6 +218,28 @@ class ConversionTests(unittest.TestCase):
             with self.subTest(key=key), patch.dict(self.model, {key: self.model[key]+1}):
                 self.assertFalse(supported(self.report, "sldprt", legacy=True))
 
+    def test_sketch_solid_diagnostics_require_the_matching_layout_and_scope(self):
+        self.solidworks()
+        primary = self.source["identity"]["dialects"]["primary"]
+        primary["dialect"] = "sldprt:sw-version-pre-12000"
+        code = self.source["losses"][0]["code"]["value"]
+        code["kind"] = "feature_history_retained"
+        for version, diagnostic in [("11000", "sketch.handle-unresolved"),
+                                    ("10000", "feature.extrude-cut-assumed")]:
+            primary["declared"] = dict(storage_version=version, sw_version=version)
+            code["code"] = diagnostic
+            self.assertTrue(supported(self.report, "sldprt", legacy=True, sketch=True))
+            self.assertFalse(supported(self.report, "sldprt", legacy=True))
+            self.assertFalse(supported(self.report, "sldprt"))
+            for other in ("sketch.handle-unresolved", "feature.extrude-cut-assumed",
+                          "history.rollback-unread", "design.configuration-suppression-unread",
+                          "geometry.carrier-assumed", "geometry.pcurve-not-transferred"):
+                if other != diagnostic:
+                    with patch.dict(code, code=other):
+                        self.assertFalse(supported(self.report, "sldprt", legacy=True, sketch=True))
+            with patch.dict(code, kind="decode_diagnostic"):
+                self.assertFalse(supported(self.report, "sldprt", legacy=True, sketch=True))
+
     def test_10000_solid_only_allows_verified_sketch_diagnostics(self):
         self.solidworks()
         primary = self.source["identity"]["dialects"]["primary"]
@@ -743,6 +765,9 @@ class DisplayCheckTests(unittest.TestCase):
                                            "measure": Mock(return_value=self.report)}):
             main(["--legacy-part", "sldprt"])
             preview.assert_called_once_with("sldprt", legacy_body=self.report)
+            preview.reset_mock()
+            main(["--sketch-part=11000", "sldprt"])
+            preview.assert_called_once_with("sldprt", legacy_body=self.report)
             with self.assertRaises(SystemExit):
                 main(["--legacy-part=10000", "sldprt"])
             with (patch.dict(self.primary, declared=dict(storage_version="10000", sw_version="10000")),
@@ -754,6 +779,43 @@ class DisplayCheckTests(unittest.TestCase):
                 preview.assert_called_once_with("sldprt", legacy_body=self.report)
             with self.assertRaises(SystemExit):
                 main(["--legacy-part", "ipt"])
+
+    def test_checked_sketch_worker_requires_complete_properties_and_matching_version(self):
+        axes = [dict(status="measured") for _ in range(3)]
+        moments = [dict(status="measured", value=v, unit="mm5") for v in (1, 2, 3)]
+        self.body.update(principal_axes=axes, principal_moments=moments)
+        self.source["losses"] = []
+        main = helper["main"]
+        for version, wrong in [("11000", "10000"), ("10000", "11000")]:
+            self.primary["declared"] = dict(storage_version=version, sw_version=version)
+            preview = Mock()
+            with patch.dict(main.__globals__, {"__file__": "/preview.py", "preview": preview,
+                                               "measure": Mock(return_value=self.report)}):
+                args = ["--sketch-part=" + version, "sldprt"]
+                main(args)
+                preview.assert_called_once_with("sldprt", legacy_body=self.report, sketch=True)
+                preview.reset_mock()
+                with self.assertRaises(SystemExit):
+                    main(["--sketch-part=" + wrong, "sldprt"])
+                for record, change in [(self.doc, dict(unavailable={"budget": {}})),
+                                       (axes[0], dict(status="unavailable")),
+                                       (moments[2], dict(value=float("nan"))),
+                                       (self.body, dict(surface_kinds=dict(cone=6))),
+                                       (self.body, dict(visible=False))]:
+                    with patch.dict(record, change), self.assertRaises(ValueError):
+                        helper["display_properties"](self.report, legacy_solid=True, sketch=True)
+                preview.assert_not_called()
+                preview.side_effect = SystemExit(helper["UNSUPPORTED"])
+                with redirect_stdout(io.StringIO()) as out:
+                    if version == "11000":
+                        main(args)
+                        self.assertEqual(out.getvalue(), self.expected + "\n")
+                    else:
+                        with self.assertRaises(SystemExit):
+                            main(args)
+                        self.assertEqual(out.getvalue(), "")
+                with patch.dict(self.body, visible=False), self.assertRaises(ValueError):
+                    main(args)
 
     def test_display_worker_runs_only_measure_and_outputs_one_ascii_line(self):
         main = helper["main"]
