@@ -867,19 +867,48 @@ def _check_mixed(prt, rows, sources, graph, visual, catalog, ancestors, datums):
     _visibility(visual, catalog, len(rows), visible, annotations=annotations, strict_flags=True)
 
 
-_PLANAR_HEADER = (b'OSMX\xa4\x82\x00G\x00\x00\x00NOTHING-CNEXTINFOS-UpdateVersion-StreamBlock-'
-                  b'SafeEarlyBlock-StrongEarly&V5R21SP0HF0 built on 04-14-2011.20.00\xe7\x04')
+_R21_HEADER = (b'OSMX\xa4\x82\x00G\x00\x00\x00NOTHING-CNEXTINFOS-UpdateVersion-StreamBlock-'
+               b'SafeEarlyBlock-StrongEarly&V5R21SP0HF0 built on 04-14-2011.20.00\xe7\x04')
 
 
-def _check_planar(prt, rows, sources, graph, visual, catalog, ancestors, sibling):
-    """One direct Solid; the current construction tool is its empty sibling."""
+def _pad_output(body, kinds, fields, owned):
+    """Follow one Pad to its owned Solid and back to the single hidden sketch."""
+    def only(kind):
+        ident, = (i for i, name in kinds.items() if name == kind)
+        return ident
+
+    pad, solid, profile, sketch = map(only, ('Pad', 'Solid', 'Profile', 'PRTSketch'))
+    output = fields(pad, body, _FtrList=tuple, Direction=int, ResultOUT=int, EndLimit=int,
+                    Profile=int, StartLimit=int, SymRel=int, ThickThin1=int, ThickThin2=int)
+    members = output.pop('_FtrList', ())
+    _require(len(members) == len(set(members)) == 11 and sketch in members
+             and output.get('ResultOUT') == solid and output.get('Profile') == profile
+             and output.get('Direction') == only('Axis1') and output.get('SymRel') == only('RelationSymetric')
+             and len(set(output.values())) == 8 and set(output.values()) <= set(members))
+    for role, name in (('EndLimit', 'Limit'), ('StartLimit', 'Limit'),
+                       ('ThickThin1', 'LENGTH'), ('ThickThin2', 'LENGTH')):
+        _require(kinds.get(output[role]) == name)
+    _require(all(kinds.get(i) == 'MFparameter' for i in set(members)-set(output.values())-{sketch}))
+    for i in members:
+        owned(i, pad)
+    for i, kind in kinds.items():
+        if kind in ('SolveManager', 'SketchSupport', '2DLine', '2DPoint', '2DCircle', 'ConstraintDYS'):
+            owned(i, sketch)
+        elif kind in ('2DAxis_Origin', '2DAxis_HDirection', '2DAxis_VDirection'):
+            owned(i, only('SketchSupport'))
+    fields(solid, pad)
+    _require(fields(profile, pad, ProfileList=tuple).get('ProfileList') == (sketch,))
+    return pad, sketch
+
+
+def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, high):
+    """One direct Solid with empty sibling, or a single current Pad."""
     entities = _unique_entities(rows)
     classes = ('CATCatalogManager', 'MechanicalPart', 'HybridBody', 'DefaultValuesBag',
-               'MechanicalPartProperties', 'VOLUME', 'AREA', 'MASS') + ('GSMPlane', 'GSMInternal')*3 + (
-               'GSMTool', 'Solid')
-    _require(tuple(_class_name(prt, info, catalog) for info in entities.values()) == classes)
-    _, part, body, defaults, properties, volume, area, mass, *construction, empty, result = entities
-    _require(ancestors == [part, body, result] and sibling == empty)
+               'MechanicalPartProperties', 'VOLUME', 'AREA', 'MASS') + ('GSMPlane', 'GSMInternal')*3
+    kinds = {i: _class_name(prt, info, catalog) for i, info in entities.items()}
+    _require(tuple(kinds.values())[:len(classes)] == classes)
+    _, part, body, defaults, properties, volume, area, mass, *construction = list(entities)[:len(classes)]
     objects = [graph.frame(9) for _ in rows]
     _require(graph.at == graph.end and all(r.at < r.end for r in objects))
 
@@ -889,38 +918,79 @@ def _check_planar(prt, rows, sources, graph, visual, catalog, ancestors, sibling
         return _mixed_fields(prt, info, sources[i], objects[i], catalog, parent, schema, exact=True)
 
     planes = tuple(construction[::2])
+    children = (*planes, body, properties)
+    sketch = None
+    if sibling is None:
+        _require(high == max(entities))
+        allowed = {'PRTSketch', 'SolveManager', 'SketchSupport', '2DAxis_Origin', '2DAxis_HDirection',
+                   '2DAxis_VDirection', '2DLine', '2DPoint', '2DCircle', 'ConstraintDYS', 'LENGTH',
+                   'Pad', 'Solid', 'Limit', 'PrismLimitType', 'Profile', 'Axis1', 'RelationSymetric',
+                   'Boolean', 'MFparameter'}
+        _require(set(list(kinds.values())[len(classes):]) <= allowed)
+        def owned(ident, parent):
+            i = entities[ident][0]
+            _owned_payload(prt, entities[ident], sources[i], objects[i], parent)
+
+        result, sketch = _pad_output(body, kinds, fields, owned)
+        current = result
+    else:
+        _require(high == 16 and tuple(kinds.values()) == classes + ('GSMTool', 'Solid'))
+        current, result = list(entities)[-2:]
+        _require(current == sibling)
+        children += (sibling,)
+        fields(result, body)
+        fields(sibling, part)
+    _require(ancestors == [part, body, result])
     root = fields(part, None, MainTool=int, CurrentFeature=int, _FtrList=tuple,
                   _DefaultValuesObject=int, _PartProperties=int, _ReferencePlanes=tuple)
-    _require(root == dict(MainTool=body, CurrentFeature=empty, _FtrList=(*planes, body, properties, empty),
+    _require(root == dict(MainTool=body, CurrentFeature=current, _FtrList=children,
                           _DefaultValuesObject=defaults, _PartProperties=properties, _ReferencePlanes=planes))
     _require(fields(body, part, _FtrList=tuple).get('_FtrList') == (result,))
-    fields(result, body)
-    fields(empty, part)
     for plane, internal in zip(planes, construction[1::2]):
         _require(fields(plane, part, TypeObject=int).get('TypeObject') == internal)
     values = fields(properties, part, _FtrList=tuple, ResultIN=int, Volume=int, WetArea=int, Mass=int)
     _require(values == dict(_FtrList=(volume, mass, area), ResultIN=body, Volume=volume, WetArea=area, Mass=mass))
 
-    # No overrides on the main path. Only the three reference planes
-    # are hidden. Consume each property in its own entity's group.
-    for ident in entities:
+    # No overrides on the main path. Sketch styles are local to the
+    # hidden sketch; never interpret them as flags on the Pad.
+    for ident, kind in kinds.items():
         expected = []
         if ident in planes:
             expected.append(('VPGlobal', b'\x8e\xe9\x84\x09\0'))
-        if ident == empty:
+        if ident == sibling:
             expected.append(('VPGlobal', b'\x8e\xea\x84\xc4\xff\0'))
-        if ident in planes or ident == result:
+        if ident in planes or (sibling and ident == result):
             expected.append(('FromArtToShape', b'\x83\x82'))
+        if ident == sketch:
+            expected = [('VPLine', b'\x8e\xeb\x84\x01\xff\xff\xff'), ('VPGlobal', b'\x8e\xea\x84\xcd\xff\0')]
+        if kind in ('SketchSupport', '2DAxis_Origin', '2DAxis_HDirection', '2DAxis_VDirection',
+                    '2DLine', '2DPoint', '2DCircle', 'ConstraintDYS'):
+            count = visual.integer('visual')-1
+            _require(count in (0, 3) if kind == 'ConstraintDYS' else count == 2)
+            seen = set()
+            for _ in range(count):
+                index = visual.selector(extended_visual=True)
+                _require(index < len(catalog) and catalog[index] not in seen)
+                seen.add(catalog[index])
+                if kind == 'ConstraintDYS':
+                    _require(catalog[index] in ('vertical_offset', 'center_offset', 'vertical_callout_offset')
+                             and visual.peek() == 0x87)
+                else:
+                    _require(catalog[index] in ('VPGlobal', 'FromArtToShape', 'VPLine', 'VPPoint')
+                             and visual.peek() == (0x83 if catalog[index] == 'FromArtToShape' else 0x8e))
+                _visual_value(visual)
+            _require(kind == 'ConstraintDYS' or 'VPGlobal' in seen)
+            continue
         _require(visual.integer('visual') == 1+len(expected))
         for key, packet in expected:
-            index = visual.selector()
+            index = visual.selector(extended_visual=sketch is not None)
             _require(index < len(catalog) and catalog[index] == key
                      and prt[visual.skip(len(packet)):visual.at] == packet)
     _require(visual.at == visual.end)
 
 
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
-                     mixed=False, planar=False) -> None:
+                     mixed=False, r21=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -934,12 +1004,13 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
              and len(set(ancestors)) == 3, 'expected three distinct CATPrtCont ancestors')
     tool = mixed and isinstance(datums, tuple) and len(datums) == 10
     placed = mixed and isinstance(datums, tuple) and len(datums) in (1, 3, 10)
-    if planar:
-        _require(not mixed and datums is None and prt.startswith(_PLANAR_HEADER))
-        stream = _Reader(prt, len(_PLANAR_HEADER))
+    if r21:
+        _require(not mixed and datums is None and prt.startswith(_R21_HEADER))
+        stream = _Reader(prt, len(_R21_HEADER))
         catalog_at = stream.word()
         stream.frame(12)
-        _require(stream.byte() == 0x91)
+        _require(0x81 <= stream.peek() <= 0xd0)
+        high = stream.integer('feature')
         table = stream.frame(4)
     elif placed:
         _require(prt.startswith(_PLACED_HEADER) or (tool and prt.startswith(
@@ -963,17 +1034,17 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     while prt.startswith(b'\x7c\x05', table.at, table.end):
         _require(len(rows) < 16_384, 'CATPrtCont entity limit exceeded')
         frame = table.frame(5)
-        if mixed or planar:
+        if mixed or r21:
             entity_frames.append(_Reader(prt, frame.at, frame.end))
         rows.append(_entity(frame))
-    _require(table.byte() == 0xde and (not (placed or planar) or table.at == table.end))
+    _require(table.byte() == 0xde and (not (placed or r21) or table.at == table.end))
     graph = stream.frame(8)
     visual = stream.frame(0x0b)
-    _require(stream.byte() == 0xfe and (not (placed or planar) or stream.at == catalog_at))
+    _require(stream.byte() == 0xfe and (not (placed or r21) or stream.at == catalog_at))
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
-    if planar:
-        return _check_planar(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling)
+    if r21:
+        return _check_r21(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling, high)
     if mixed:
         _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3, 10)
                  and all(type(i) is int and 0 < i < 1 << 32 for i in datums)
