@@ -188,6 +188,42 @@ def allocation_records(data, pos):
         pos += size
 
 
+def pad_roster(data, slot, surf, bounds):
+    """Match the display tags to the complete CGM body before the visible allocation."""
+    tags = {}
+    offset = 14
+    for kind, count in ((0x5f, 6), (0x5e, 12), (0x5d, 8)):
+        for _ in range(count):
+            tag = le(surf, offset + (kind != 0x5f))
+            require(tag not in tags)
+            tags[tag] = kind
+            if kind == 0x5f:
+                offset += 47 + surf[offset+4]
+            else:
+                offset += 7 + struct.unpack_from("<H", surf, offset+5)[0] + (2 if kind == 0x5e else 0)
+    require(offset == len(surf))
+    # Earlier bodies include construction planes and the sketch. Only
+    # one body has this box and the 65 -> 60 -> 61 solid prefix.
+    prefix = b"\x81\x37\x01\0\0\0\x01" + bounds + b"\xea\x0f"
+    records = allocation_records(data, 71)
+    for _, flag, kind, pos, size in records:
+        if (flag, kind) == (0x13, 0x5b) and data[pos:pos+size] == prefix:
+            break
+    else:
+        raise ValueError("Missing CGM pad body")
+    for expected in (0x65, 0x60, 0x61):
+        require(next(records, ())[1:3] == (3, expected))
+    for address, flag, kind, pos, size in records:
+        if kind == 0x5b:
+            require(not tags and address == slot and flag == 0x13 and pos+size == len(data)-91)
+            require(size == 34 and data[pos:pos+2] == b"\x81\x04" and data[pos+3:pos+8] == b"\1\0\0\0\1"
+                    and data[pos+8:pos+34] == bounds + b"\xff\xff")
+            return
+        if kind in (0x5d, 0x5e, 0x5f):
+            require(flag == 3 and tags.pop(address, None) == kind)
+    raise ValueError("Missing CGM pad allocation")
+
+
 def pad_bounds(outer, display, slot, surf, rep):
     """The two round ends extend beyond their sampled polygon extrema."""
     data = one(s for name, s in outer if name == "Data")
@@ -201,12 +237,6 @@ def pad_bounds(outer, display, slot, surf, rep):
     require(data[0] == 1 and le(data, 1) == len(data)-5 and data.startswith(release*2, 5)
             and data[54:56] == b"\x81\x18" and struct.unpack_from("<H", data, 56)[0] == slot
             and data[58:60] == b"\x17\0" and 71+le(data, 67)+91 == len(data))
-    records = allocation_records(data, 71)
-    pos, size = one((p, n) for address, flag, kind, p, n in records
-                    if (address, flag, kind) == (slot, 0x13, 0x5b))
-    require(pos+size == len(data)-91)
-    require(size == 34 and data[pos:pos+2] == b"\x81\x04" and data[pos+3:pos+8] == b"\1\0\0\0\1"
-            and data[pos+32:pos+34] == b"\xff\xff")
     points, _ = positions(rep, pad=True)
     xs, ys, zs = zip(*points)
     x = (max(xs)+min(xs))/2
@@ -227,7 +257,7 @@ def pad_bounds(outer, display, slot, surf, rep):
     require(bottom < top and min(ys) < bottom and max(ys) > top and len(set(zs)) == 2)
     box = ((x-r, x+r), (bottom-r, top+r), (min(zs), max(zs)))
     bounds = [v for a, b in box for v in (a-.1, b+.1)]
-    require(data[pos+8:pos+32] == struct.pack("<6f", *bounds))
+    pad_roster(data, slot, surf, struct.pack("<6f", *bounds))
     return box
 
 

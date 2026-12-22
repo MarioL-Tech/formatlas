@@ -41,7 +41,9 @@ or for original-geometry measurements, export a self-contained STEP file.
   vertex per position. Check winding and closed edges after packing.
 - A separate V5R21 layout has one current Pad with two rounded ends.
   Verify the Pad's Solid output, profile and hidden sketch, and match the
-  visible allocation to the final CGM body. The analytic ends, not the
+  visible allocation to the final CGM body. All six face IDs, 12 edge
+  IDs and eight vertex IDs must match their respective record types
+  in that body, not the earlier sketch. The analytic ends, not the
   polygon extrema, must explain the CGM box and all four scene bounds.
   Check both half-cylinders, four planes, packed normals, circular and
   straight trims before refining the display. This is not a sketch solver.
