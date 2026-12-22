@@ -18,13 +18,13 @@ or for original-geometry measurements, export a self-contained STEP file.
   with a separate coordinate system. A second four-allocation layout
   contains a solid followed by three placed coordinate systems. Selected
   drilled parts have a chamfer result and a single translated triad.
-  The reader checks the
-  scene hierarchy, visible allocation list, ancestor identities, visibility
+  A mechanical tool layout has seven triads in two construction sets.
+  The reader checks the scene hierarchy, visible allocation list, ancestor identities, visibility
   overrides and main body selection. No CATProduct or CATDrawing support.
 - Compressed display positions, one short face count, one- or two-byte handles
   and a complete set of triangles, strips or fans. The separate surface
   stream must agree with the display positions, face boxes and any stored
-  plane, cylinder, cone or ring torus. Both sides of every boundary must match the
+  plane, cylinder, cone, sphere or ring torus. Both sides of every boundary must match the
   native edge table and the edge endpoints must match the vertex table.
   The display must be connected, consistently wound and have positive
   signed volume. Spline boundary segments are checked against the saved
@@ -49,7 +49,7 @@ or for original-geometry measurements, export a self-contained STEP file.
   by four construction points, not another solid. The final three points
   supply the axis origins. Verify each triad separately; never apply its
   placement to the part.
-  Only here, allow an extended first edge count (255–1,024) and up to
+  Allow an extended first edge count (255–1,024) and up to
   one binary32 spacing of the center coordinate, capped at 0.000031 mm,
   when checking rounded face bounds, planes, cylinders and circular edges.
 - For the drilled layout, verify the part's own CGM allocation sequence,
@@ -68,6 +68,17 @@ or for original-geometry measurements, export a self-contained STEP file.
   diagonal inside a convex region of the same flat face. Otherwise leave
   that span alone on both sides. If the triangle budget, final winding
   or packed topology checks fail, use the complete original mesh.
+- For the mechanical tool layout, follow the tool's output through four
+  user-defined features. Check each component against its output, storage
+  identity, owner and solid. Never run the features. The current feature
+  is a hidden construction set, not the displayed result. Require two
+  groups of five and two axes separated by an empty group, and verify
+  the wide style keys against their packet types and visibility flags.
+  Check spherical faces, both drill tips and truncated cones separately.
+  This layout extends both the first edge count and the vertex count
+  (255–1,024). For each circular trim sample, require overlapping
+  binary32 rounding intervals for the distance and radius, with an
+  absolute discrepancy below 0.000031 mm. Keep the saved triangles.
 - Limits: 16 MiB file, 512 KiB per directory, 1,024 stream descriptors
   with up to eight extents each,
   2 MiB main display stream, 16,384 part entities, 254 faces, 65,535
@@ -90,7 +101,7 @@ An independent reader matched both uses of all 53 edges and all 34
 native vertices. Three planes and a cylinder had analytic parameters;
 the remaining 17 faces did not.
 
-Four of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
+Six of 14 NIST FTC/CTC CATParts passed. For FTC-11 CT5290 the independent
 reader matched all 7,580 triangles, 24 edges and 16 vertices. Four
 half-torus faces, four cylindrical faces and two planes form a single
 closed surface. Its display volume is about 0.14% below the analytic
@@ -125,6 +136,13 @@ points, both incident faces, unchanged noncircular edges and closed
 shells after packing. The largest chord sag on these rims fell from
 about 0.010 mm to 0.0025 mm or less on each part. This describes the
 display of those two examples, not an engineering accuracy guarantee.
+
+FTC-06 CT5290 and CT5315 have different histories but the same saved
+geometry. An independent reader checked 187 faces, 17,411 position
+handles, 476 edges, 310 native vertices and 34,266 triangles per file.
+Both displays form one closed shell. The packed positions differ from
+the saved samples by less than 0.000008 mm. This comparison checks the
+display encoding, not the accuracy of the samples against a solid.
 
 Format reference: the cadmpeg project's
 [CATIA specification](https://github.com/cadmpeg/cadmpeg/blob/af505c33ac005bf23bf688d176fad7e46dee2107/docs/formats/catia.md),

@@ -160,12 +160,14 @@ def _visual_value(reader):
     return None
 
 
-def _dimension_style(reader, catalog, style='VPLine'):
+def _dimension_style(reader, catalog, style='VPLine', *, one_based=False):
     """Consume a scoped numeric annotation's nested style selector and value."""
     at = reader.skip(3)
     _require(reader.data[at:reader.at] == b'\x8d\x84\x8f')
-    line = reader.selector()
-    _require(line < len(catalog) and catalog[line] == style)
+    if one_based:
+        _require(reader.peek() == 0x32)
+    line = reader.selector() - one_based
+    _require(0 <= line < len(catalog) and catalog[line] == style)
     at = reader.skip(12)
     _require(reader.data[at:at+4] == b'\x83\x82\x87\xe6'
              and math.isfinite(unpack_from('<d', reader.data, at+4)[0]))
@@ -344,18 +346,26 @@ def _mixed_terminal_row(source, graph, options, catalog):
     return (identity, delimiter), owner
 
 
-def _mixed_fields(prt, info, source, graph, catalog, parent, expected, *, exact=False):
+def _owned_payload(prt, info, source, graph, parent, *, tool=False):
     """Bind a compact class's paired 7C09 payload to its separator head."""
     entity = _Reader(prt, source.at, source.end)
     _require(entity.byte() in (0, 2))
     definition = entity.frame(6)
-    _require(info[2] + 7 <= definition.end and prt[definition.end-2] == 3)
-    runtime = prt[definition.end-1]
+    _require(info[2] + 7 <= definition.end)
     payload = _graph_payload(graph)
     _require(payload is not None, 'missing CATPrtCont feature payload')
     head = _Reader(prt, graph.at, payload.at-6)
     lead = head.byte()
-    _require(head.byte() == 1 and head.byte() == runtime, 'mismatched CATPrtCont runtime class')
+    _require(head.byte() == 1)
+    start = head.at
+    if tool:
+        head.integer('feature')
+    else:
+        head.byte()
+    runtime = prt[start:head.at]
+    tag = definition.end - len(runtime) - 1
+    _require(tag >= info[2]+5 and prt[tag] in ((0, 3) if tool else (3,))
+             and prt[tag+1:definition.end] == runtime, 'mismatched CATPrtCont runtime class')
     if parent is None:
         _require(lead == 4, 'invalid CATPrtCont part root head')
     else:
@@ -364,6 +374,11 @@ def _mixed_fields(prt, info, source, graph, catalog, parent, expected, *, exact=
         if lead == 0x54:
             head.integer('feature')  # Storage is not an owner reference.
     _require(head.at == head.end, 'unexpected CATPrtCont owner head data')
+    return payload
+
+
+def _mixed_fields(prt, info, source, graph, catalog, parent, expected, *, exact=False):
+    payload = _owned_payload(prt, info, source, graph, parent)
     return _graph_fields(graph, catalog, expected, payload=payload, exact=exact)
 
 
@@ -447,6 +462,202 @@ def _placed_visibility(reader, catalog, entities, inline_class, required, *, dri
         if 'TPSManageHideShowBody' in keys or None in keys:
             _require(keys == {'TPSManageHideShowBody', None})
     _require(reader.at == reader.end)
+
+
+def _tool_visual(reader, catalog, entities, expected):
+    """This tool layout uses wide, one-based keys throughout the style block."""
+    tags = {
+        0x8e: {'VPGlobal', 'VPPoint', 'VPLine', 'VPEdge', 'VPMesh'},
+        0x83: {'FromArtToShape', 'Chirality1', 'Chirality2', 'OneSemanticOrientation',
+               'gsm_tool_aggregated', 'TPSDisplayParallelOnScreen', 'TPSManageHideShowBody',
+               'TPSManageViewMode', 'TPSManufacturingConsumable', 'TPSZoomableOnScreen', 'VisuFlag'},
+        0x87: {'vertical_callout_offset', 'center_offset', 'vertical_offset', 'TPSExtLineLength'},
+        0x86: {'TPSTolNumDisplay'}, 0x8f: {'CDS'}, 0x81: {'FeatureForAttributes'},
+        0x8c: {'SelectingFeatureForColorUuid'}, 0x8d: {'NumericalFormatProperty'},
+    }
+    global_index = catalog.index('VPGlobal')
+    for ident in entities:
+        count = reader.integer('visual') - 1
+        _require(0 <= count <= 16)
+        seen = set()
+        flags = None
+        for _ in range(count):
+            _require(reader.peek() == 0x32)
+            index = reader.selector()
+            # A competing zero-based VPGlobal would make the mapping ambiguous.
+            _require(1 <= index <= len(catalog) and index != global_index)
+            key = catalog[index-1]
+            tag = reader.peek()
+            _require(key in tags.get(tag, ()) and key not in seen)
+            seen.add(key)
+            if tag == 0x8d:
+                _dimension_style(reader, catalog, 'NUM.DINC', one_based=True)
+                continue
+            start = reader.at
+            value = _visual_value(reader)
+            if tag == 0x8e:
+                _require(value is not None)
+            if key == 'VPGlobal':
+                _require(reader.at-start in (5, 6))
+                flags = value
+            if tag == 0x87 and reader.at-start == 10:
+                _require(math.isfinite(unpack_from('<d', reader.data, start+2)[0]))
+        if ident in expected:
+            _require(flags == expected[ident], 'missing or conflicting tool visibility')
+    _require(reader.at == reader.end)
+
+
+def _tool_output(payload, catalog, previous):
+    """One user-defined operation wraps one Assemble, not a second part."""
+    def key(name):
+        i = payload.selector(feature=True)
+        _require(0 <= i < len(catalog) and catalog[i] == name)
+
+    def ref():
+        return payload.integer('feature')
+
+    def component():
+        _require(ref() == 1 and payload.byte() == 0x81)
+        return ref(), ref()
+
+    key('UdfShapeIn')
+    if isinstance(previous, _FieldOf):
+        _require(payload.byte() == 0xfd and ref() == previous.owner)
+        key(previous.field)
+    else:
+        _require(ref() == previous)
+    inputs = []
+    for i, field in enumerate(('_Elts', 'Support', 'ToIntersect2'), 1):
+        key(f'UdfInputSpec{i}')
+        _require(payload.byte() == 0xfd)
+        inputs.append(ref())
+        key(field)
+    key('UdfComponents')
+    assembly = component()
+    key('UdfActivity')
+    activity = ref()
+    key('UdfParameters')
+    _require(ref() == 4 and payload.byte() == 0x81)
+    params = set()
+    for _ in range(4):
+        _require(payload.byte() == 5)
+        params.add(ref())
+        _require(ref() == 0)
+    key('UdfOutputs')
+    _require(component() == assembly and len(params) == 4
+             and payload.byte() == 0xfe and payload.at == payload.end)
+    return assembly, activity, tuple(inputs), params
+
+
+def _check_tool(prt, rows, sources, graph, visual, catalog, ancestors, datums, high):
+    """The mechanical tool names its result directly; CurrentFeature is not a solid."""
+    entities = _unique_entities(rows)
+    objects = [graph.frame(9) for _ in rows]
+    _require(entities and graph.at == graph.end and all(r.at < r.end for r in objects)
+             and max(entities) <= high <= max(entities)+10)
+
+    def cls(ident):
+        _require(ident in entities)
+        return _class_name(prt, entities[ident], catalog)
+
+    def owned(ident, parent):
+        _require(ident in entities)
+        info = entities[ident]
+        i = info[0]
+        return _owned_payload(prt, info, sources[i], objects[i], parent, tool=True)
+
+    def fields(ident, parent, *, exact=True, **schema):
+        payload = owned(ident, parent)
+        values = _graph_fields(objects[entities[ident][0]], catalog, schema, payload=payload, exact=exact)
+        children = values.get('_FtrList', ())
+        _require(len(set(children)) == len(children) and all(j in entities for j in children))
+        return values
+
+    part, body, result = ancestors
+    _require(tuple(map(cls, ancestors)) == ('MechanicalPart', 'MechanicalTool', 'UdfFeature'))
+    root = fields(part, None, _FtrList=tuple, MainTool=int, CurrentFeature=int, _PartProperties=int,
+                  _DefaultValuesObject=int, _ReferencePlanes=tuple, bloc_children=tuple, PartAlgoConfigs=tuple)
+    top = root['_FtrList']
+    _require(len(top) == 14 and top[3] == root['MainTool'] == body and top[:3] == root['_ReferencePlanes']
+             and top[9] == root['_PartProperties'] and root['CurrentFeature'] in (top[8], top[11])
+             and cls(root['_DefaultValuesObject']) == 'DefaultValuesBag'
+             and tuple(map(cls, top[:13])) == ('GSMPlane',)*3 + ('MechanicalTool',) + ('GSMTool',)*5
+             + ('MechanicalPartProperties', 'GSMTool', 'GSMTool', 'TTRSSet'))
+    ordinal, start, end = entities[top[-1]]
+    annotation = _Reader(prt, sources[ordinal].at, end)
+    _require(start is None and annotation.byte() == 3)
+    alias, kind = (annotation.selector(feature=True) for _ in range(2))
+    _require(0 <= alias < len(catalog) and 0 <= kind < len(catalog)
+             and catalog[kind] == 'CATTPSSet' and annotation.at == annotation.end)
+    for group in (top[4], top[6], top[8], top[11]):
+        refs = fields(group, part, _FtrList=tuple).get('_FtrList', ())
+        _require(all(cls(j) in ('GSMPlane', 'GSMPoint', 'GSMLine', 'PRTSketch', 'AxisSystem') for j in refs))
+    _require(fields(top[9], part, exact=False, ResultIN=_FieldOf)['ResultIN'] == _FieldOf(body, 'ResultOUT'))
+    tool = fields(body, part, _FtrList=tuple, ResultOUT=int)
+    members = tool['_FtrList']
+    _require(5 <= len(members) <= 512 and members[-1] == tool['ResultOUT'] == result)
+    previous = None
+    for ident in members[:-4]:
+        kind = cls(ident)
+        if kind == 'PRTSketch':
+            continue
+        _require(kind in ('Pad', 'Stiffener', 'RectPattern', 'Pocket', 'Shaft', 'Hole', 'EdgeFillet', 'Groove'))
+        item = fields(ident, body, exact=False, _FtrList=tuple, ResultIN=_FieldOf, ResultOUT=int)
+        _require(item.get('ResultIN') == previous and (previous or kind == 'Pad')
+                 and item['_FtrList'][0] == item['ResultOUT'] and cls(item['ResultOUT']) == 'Solid')
+        fields(item['ResultOUT'], ident)
+        previous = _FieldOf(ident, 'ResultOUT')
+    _require(previous and cls(previous.owner) == 'Pocket')
+    for operation in members[-4:]:
+        _require(cls(operation) == 'UdfFeature')
+        (assemble, storage), activity, inputs, params = _tool_output(owned(operation, body), catalog, previous)
+        _require(cls(assemble) == 'Assemble' and cls(activity) == 'Boolean')
+        # Both counted component references must also match the storage
+        # key in the Assemble definition, not just its entity number.
+        index, _, delimiter = entities[assemble]
+        source = sources[index]
+        definition = _Reader(prt, source.at+1, source.end).frame(6)
+        _require(delimiter+17 <= definition.end and prt[delimiter+12] == 0x80
+                 and unpack_from('<I', prt, delimiter+13)[0] == storage)
+        fields(activity, operation)
+        flag = sources[entities[activity][0]]
+        _require(prt[flag.at:flag.end].endswith(b'\x84\x92\x81\x32\xe1\0\0\0\x81\x81\xdb'))
+        item = fields(assemble, operation, _FtrList=tuple, ToolList=tuple, ResultIN=_FieldOf, ResultOUT=int)
+        solid, hybrid = item['_FtrList']
+        _require(item['ResultIN'] == _FieldOf(operation, 'UdfShapeIn') and item['ResultOUT'] == solid
+                 and item['ToolList'] == (hybrid,) and cls(solid) == 'Solid' and cls(hybrid) == 'HybridBody')
+        fields(solid, assemble)
+        children = fields(hybrid, assemble, _FtrList=tuple)['_FtrList']
+        _require(children[:3] == inputs and tuple(map(cls, inputs)) == ('AxisSystem', 'GSMProject', 'GSMIntersect')
+                 and all(cls(p) == 'LENGTH' for p in params))
+        for child in inputs:
+            owned(child, hybrid)
+        previous = operation
+
+    # Only the two axis groups and the empty group are shown. The
+    # in-work construction set is hidden in both supported revisions.
+    expected = {part: None, body: 1, result: 0xc4, assemble: 1, solid: None,
+                top[4]: 9, top[6]: 9, top[8]: 9, top[11]: 9}
+    for group, owner, axes in ((datums[0], top[5], datums[1:6]), (datums[6], top[7], ()),
+                               (datums[7], top[10], datums[8:])):
+        _require(group == owner and fields(group, part, _FtrList=tuple).get('_FtrList', ()) == axes)
+        expected[group] = 1
+        for axis in axes:
+            _require(cls(axis) == 'AxisSystem')
+            item = fields(axis, group, _FtrList=tuple, _Coord=tuple, _Origin=int,
+                          _XAxis=int, _YAxis=int, _ZAxis=int)
+            refs = item['_FtrList']
+            _require(item['_Coord'] == refs[:12] and tuple(map(cls, refs[:12])) == ('LENGTH',)*3 + ('Real',)*9)
+            for ref in refs:
+                owned(ref, axis)
+            if len(refs) == 12:
+                _require(len(item) == 2)
+            else:
+                _require(len(item) == 5 and cls(item['_Origin']) == 'GSMPoint'
+                         and refs[12:] == (item['_XAxis'], item.get('_YAxis', item.get('_ZAxis')))
+                         and all(cls(j) == 'FeatureREDGE' for j in refs[12:]))
+            expected[axis] = 0xc4 if axis == datums[5] else 0xc5
+    _tool_visual(visual, catalog, entities, expected)
 
 
 def _check_placed(prt, rows, sources, graph, visual, catalog, ancestors, datums):
@@ -669,14 +880,20 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     _require(isinstance(ancestors, list) and len(ancestors) == 3
              and all(type(i) is int and 0 < i < 1 << 32 for i in ancestors)
              and len(set(ancestors)) == 3, 'expected three distinct CATPrtCont ancestors')
-    placed = mixed and isinstance(datums, tuple) and len(datums) in (1, 3)
+    tool = mixed and isinstance(datums, tuple) and len(datums) == 10
+    placed = mixed and isinstance(datums, tuple) and len(datums) in (1, 3, 10)
     if placed:
-        _require(prt.startswith(_PLACED_HEADER))
+        _require(prt.startswith(_PLACED_HEADER) or (tool and prt.startswith(
+            _PLACED_HEADER.replace(b'V5R29SP3HF0', b'V5R31SP5HF0'))))
         stream = _Reader(prt, len(_PLACED_HEADER))
         catalog_at = stream.word()
         stream.frame(12)
-        marker = b'\xe2\x2e' if len(datums) == 1 else b'\xe3\x1a'
-        _require(prt[stream.skip(2):stream.at] == marker)
+        if tool:
+            _require(stream.byte() == 0x80)
+            high = stream.word()
+        else:
+            marker = b'\xe2\x2e' if len(datums) == 1 else b'\xe3\x1a'
+            _require(prt[stream.skip(2):stream.at] == marker)
         table = stream.frame(4)
     else:
         pos = prt.find(b'\x7c\x05')
@@ -697,9 +914,11 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
     if mixed:
-        _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3)
+        _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3, 10)
                  and all(type(i) is int and 0 < i < 1 << 32 for i in datums)
                  and len(set((*ancestors, *datums))) == 3+len(datums), 'expected mixed CATPrtCont datums')
+        if tool:
+            return _check_tool(prt, rows, entity_frames, graph, visual, catalog, ancestors, datums, high)
         check = _check_placed if placed else _check_mixed
         check(prt, rows, entity_frames, graph, visual, catalog, ancestors, datums)
         return

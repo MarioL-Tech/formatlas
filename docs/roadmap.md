@@ -599,6 +599,19 @@ passed 103 Rust, 20 Python and 23 native tests.
   under 0.0025 mm on each. Coverage stays at four of fourteen public
   parts; both supplied displays are byte-identical.
 
+- **CAD-12 — [CATIA mechanical tool displays](catia.md):** FTC-06
+  CT5290 and CT5315 now open. Both have a visible mechanical tool and
+  a hidden in-work construction set, but the sets differ. Checked
+  5,677 and 5,688 visualization groups, respectively. All eight scene
+  allocations independently matched the part's CGM run in both files:
+  one material result and seven triads. Followed 24 ordinary material
+  operations and four user-defined results. Verified the same 34,266
+  triangles and 11,756 directed trim uses in each. Six circular trims
+  failed the older center-based check. Accounting for the independent
+  rounding of each coordinate, center and radius verified every
+  sample without changing any position. Six of 14 public parts open;
+  the two supplied displays remain byte-identical.
+
 - **CAD-12 — CATIA FTC-09 remains blocked:** only two of the eight
   visible allocation ends match the saved scene. Walking both declared
   CGM runs (10,737 part records and 264 drawing records) confirms those
