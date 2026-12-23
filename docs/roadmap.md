@@ -45,6 +45,14 @@ and assemblies, Inventor and CATIA. CAD-01–08 evaluated readers; that
 did not finish CAD support.
 Keep measurement pins temporary and tab-local by default.
 
+- **CAD annotations (#118):** In 3D and DXF, open **Pinned** to add
+  an editable note of up to 80 characters below a measured value. The
+  note shares its pin’s position and visibility, not its measurement
+  data. It is not saved or printed. Duplicate readings retain independent
+  notes. Checked removal, text styles and 600 in-memory layout cases.
+  Popup editing and dragging still need isolated display verification
+  after desktop recovery.
+
 - **CAD-12 — SOLIDWORKS assembly solids and nested graphics:** the saved
   mesh below does not reconstruct solids. For the NIST MTC Rev-D assembly,
   cadmpeg 0.7.11 did not transfer assembly geometry. All eight companion
