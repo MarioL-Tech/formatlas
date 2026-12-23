@@ -189,6 +189,7 @@ impl Tab {
             View::Pdf(pdf) => pdf.can_export(),
             View::Picture(picture) => picture.can_export(),
             View::Dxf(drawing) => drawing.can_export(),
+            View::Assembly(assembly) => assembly.can_export(),
             _ => false,
         }
     }
@@ -201,6 +202,7 @@ impl Tab {
             View::Pdf(pdf) => pdf.request_export(&self.path),
             View::Picture(picture) => picture.request_export(&self.path),
             View::Dxf(drawing) => drawing.request_export(&self.path),
+            View::Assembly(assembly) => assembly.request_export(&self.path),
             _ => {}
         }
     }
@@ -911,6 +913,7 @@ impl eframe::App for Formatlas {
                     View::CatProduct(product) => product.show(ui, &tab.path),
                     View::Creo(gallery) => gallery.show(ui, &tab.path),
                     View::Assembly(assembly) => {
+                        assembly.show_export(ui, &tab.path);
                         if let Some(model) = assembly.model_mut() {
                             show_model(ui, model);
                         } else {

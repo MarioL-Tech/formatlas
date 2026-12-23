@@ -1,10 +1,12 @@
 //! SOLIDWORKS saved occurrence inventory and display mesh. No link resolution or mates.
 mod container;
 mod graphics;
+mod inventory;
 mod parts;
 mod tree;
 
 pub(crate) use graphics::part::open as open_part;
+pub(crate) use inventory::Inventory;
 
 use std::{collections::HashSet, path::Path};
 
@@ -13,6 +15,7 @@ use eframe::egui::{self, RichText};
 use crate::{
     cad_renderer::CadMesh,
     component_tree,
+    export::{Export, ExportTarget},
     loaders::{self, LoadResult},
     model::Model,
     picture::Picture,
@@ -57,6 +60,7 @@ pub fn open(path: &Path) -> LoadResult<Saved> {
 }
 
 pub struct Assembly {
+    export: Export,
     tree: tree::Tree,
     picture: Option<Picture>,
     selected: Option<usize>,
@@ -144,6 +148,7 @@ impl SavedMesh {
 impl Saved {
     pub fn view(self, ctx: &egui::Context, renderer_available: bool) -> Assembly {
         Assembly {
+            export: Export::default(),
             tree: self.tree,
             picture: self
                 .image
@@ -172,6 +177,24 @@ impl Saved {
 }
 
 impl Assembly {
+    pub fn can_export(&self) -> bool {
+        !self.tree.parts.is_empty() && self.export.available()
+    }
+
+    pub fn request_export(&mut self, path: &Path) {
+        if self.can_export() {
+            self.export.request(
+                path,
+                ExportTarget::SavedParts(Inventory::snapshot(&self.tree)),
+            );
+        }
+    }
+
+    pub fn show_export(&mut self, ui: &mut egui::Ui, path: &Path) {
+        self.export.show_dialog(ui, path);
+        self.export.feedback(ui);
+    }
+
     pub fn model(&self) -> Option<&Model> {
         self.mesh
             .as_ref()
