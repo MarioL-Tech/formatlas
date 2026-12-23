@@ -152,9 +152,9 @@ TopoDS_Shape read_exchange(const char* path, const char* error,
     const auto shape = reader.OneShape();
     if constexpr (std::is_same_v<Reader, STEPControl_Reader>) {
         if (assembly) *components = step_components(reader, shape);
-        if (colors && (!assembly || !components->empty())) {
+        if (colors && components && (!assembly || !components->empty())) {
             try {
-                *colors = step_colors(reader, shape);
+                *colors = step_colors(reader, shape, *components);
             } catch (const Standard_Failure&) {
                 // Optional presentation data must not prevent geometry import.
             }
@@ -167,9 +167,9 @@ void write_colors(const TopoDS_Shape& shape, const FaceColors& colors) {
     if (colors.empty()) return;
     std::cout << "formatlas-colors-v1\n";
     std::vector<FaceColor> block;
-    for_each_face_mesh(shape, [&](const auto& face, const auto& mesh, const auto&) {
-        const auto it = colors.find(face.TShape().get());
-        block.assign(mesh->NbNodes(), it == colors.end() ? FaceColor{} : it->second);
+    std::size_t index = 0;
+    for_each_face_mesh(shape, [&](const auto&, const auto& mesh, const auto&) {
+        block.assign(mesh->NbNodes(), colors.at(index++));
         std::cout.write(reinterpret_cast<const char*>(block.data()), block.size() * sizeof(FaceColor));
     });
 }

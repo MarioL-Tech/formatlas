@@ -23,7 +23,7 @@ const MAX_CACHE_BYTES: u64 = (VERTEX_LIMIT * (VERTEX_BYTES + 4)
     + components::MAX_BYTES) as u64;
 const CACHE_BUDGET: u64 = 512 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 16;
-const CACHE_PREFIX: &str = "step-v6-";
+const CACHE_PREFIX: &str = "step-v7-";
 
 pub struct Geometry {
     pub vertices: Vec<[f32; 6]>,
@@ -291,6 +291,7 @@ fn evict_cache(dir: &Path, newest: &Path, budget: u64, limit: usize) -> std::io:
                 // Older meshes lack scale, assembly metadata or colors. Evict but never read them.
                 name == "step-v3.cache"
                     || (name.starts_with(CACHE_PREFIX)
+                        || name.starts_with("step-v6-")
                         || name.starts_with("step-v5-")
                         || name.starts_with("step-v4-")
                         || name.starts_with("step-v3-"))
@@ -530,12 +531,8 @@ mod tests {
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
 
-    #[test]
-    #[ignore = "requires formatlas-step-mesh on PATH"]
-    fn step_fill_and_face_override_follow_all_placed_copies_and_cache() {
-        // The four nested leaves share solid #64. Face #387 is its local +Z cap.
-        let base = include_str!("../tests/fixtures/nested.step");
-        let styles = "
+    // The four nested leaves share solid #64. Face #387 is its local +Z cap.
+    const FILLS: &str = "
 #415 = COLOUR_RGB('',0.2,0.6,0.8);
 #416 = FILL_AREA_STYLE_COLOUR('',#415);
 #417 = FILL_AREA_STYLE('',(#416));
@@ -556,16 +553,24 @@ mod tests {
 #432 = STYLED_ITEM('',(#421),#63);
 #433 = MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#432),#394);
 ";
+
+    fn styled_step(path: &Path, styles: &str) -> Geometry {
+        let base = include_str!("../tests/fixtures/nested.step");
+        let file = base.replace("ENDSEC;\nEND-ISO", &format!("{styles}ENDSEC;\nEND-ISO"));
+        fs::write(path, file).unwrap();
+        open_with_cache(path, path.parent(), || {
+            run("formatlas-step-mesh", &[], path)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn step_fill_and_face_override_follow_all_placed_copies_and_cache() {
+        let styles = FILLS;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("colors.step");
-        let load = |styles: &str| {
-            let file = base.replace("ENDSEC;\nEND-ISO", &format!("{styles}ENDSEC;\nEND-ISO"));
-            fs::write(&path, file).unwrap();
-            open_with_cache(&path, Some(dir.path()), || {
-                run("formatlas-step-mesh", &[], &path)
-            })
-            .unwrap()
-        };
+        let load = |styles: &str| styled_step(&path, styles);
         let plain = load("");
         let mesh = load(styles);
         let cached = open_with_cache(&path, Some(dir.path()), || panic!("cache miss")).unwrap();
@@ -599,6 +604,57 @@ mod tests {
             assert!(mesh.colors.is_empty());
             assert_eq!(mesh.vertices, plain.vertices);
             assert_eq!(mesh.indices, plain.indices);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn step_context_colors_follow_a_local_link_through_both_parent_placements() {
+        // #408 identifies Turned in Pair. #41 is its placement axis.
+        let context = "
+#434 = SHAPE_DEFINITION_REPRESENTATION(#408,#435);
+#435 = SHAPE_REPRESENTATION('',(#41),#394);
+#436 = PRESENTATION_STYLE_BY_CONTEXT((#437),#435);
+#437 = SURFACE_STYLE_USAGE(.BOTH.,#438);
+#438 = SURFACE_SIDE_STYLE('',(#439));
+#439 = SURFACE_STYLE_FILL_AREA(#440);
+#440 = FILL_AREA_STYLE('',(#441));
+#441 = FILL_AREA_STYLE_COLOUR('',#442);
+#442 = COLOUR_RGB('',0.4,0.2,0.8);
+#443 = OVER_RIDING_STYLED_ITEM('',(#436),#64,#422);
+#444 = MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#443),#394);
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("context.step");
+        let load = |s: &str| styled_step(&path, &format!("{s}{FILLS}"));
+        let mesh = load(context);
+        let cached = open_with_cache(&path, path.parent(), || panic!("cache miss")).unwrap();
+        assert_eq!(mesh.colors, cached.colors);
+        assert_eq!(mesh.colors.len(), 96);
+        for i in [2, 3, 5, 6] {
+            for &index in &mesh.indices[mesh.components[i].indices.clone()] {
+                let expected = if mesh.vertices[index as usize][5] > 0.99 {
+                    [255, 0, 0, 255]
+                } else if i == 3 || i == 6 {
+                    [102, 51, 204, 255]
+                } else {
+                    [51, 153, 204, 255]
+                };
+                assert_eq!(mesh.colors[index as usize], expected);
+            }
+        }
+        for invalid in [
+            context.replace("#408,#435", "#402,#435"),
+            context.replace("(#41),#394", "(#37),#394"),
+            context.replace("#64,#422", "#64,#430"),
+            context.replace("#64,#422", "#387,#422"),
+            context.replace("(#41),#394", "(#41),#45"),
+            format!("{context}#445 = SHAPE_DEFINITION_REPRESENTATION(#402,#435);\n"),
+        ] {
+            let fallback = load(&invalid);
+            assert!(fallback.colors.is_empty());
+            assert_eq!(mesh.vertices, fallback.vertices);
+            assert_eq!(mesh.indices, fallback.indices);
         }
     }
 

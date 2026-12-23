@@ -65,12 +65,13 @@ your camera position and measurement tools. Print snapshots use the chosen
 style. Large models may take a moment to prepare lines the first time.
 
 Shaded STEP views use saved opaque RGB fills on supported solids and
-faces, including explicit face overrides. Repeated parts share their
-definition's colors. Choose **Uniform blue** in the display menu to hide
-the colors for this tab, including in printed views. Unstyled faces use
-blue. If styles conflict or require unsupported features such as
-per-occurrence overrides, materials or transparency, Formatlas uses
-blue for the model instead.
+faces. Copies of a single-solid part can have different colors when the
+file links each fill to a specific placement. Explicit face colors take
+priority. A color assigned inside a subassembly repeats with that
+subassembly. Choose **Uniform blue** in the display menu to hide the
+colors for this tab, including in printed views. Unstyled faces use blue.
+If styles conflict or require unsupported materials or transparency,
+Formatlas uses blue for the model instead.
 
 Use **Section** to look inside a 3D model. Choose X, Y or Z and drag the
 slider along that axis. **Flip** keeps the opposite side and **Center**
