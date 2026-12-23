@@ -177,9 +177,11 @@ complex faces may omit the preview. Click to measure in gold. Hovering
 doesn't start a two-click measurement or replace an existing reading.
 
 **Pin** keeps a completed measurement visible while you take another.
-Drag a pinned label to move it. Use **Pinned** to remove individual
-measurements or clear all pins. Pins belong to the tab, disappear when
-you close it and are not written to the file or included in prints.
+Drag a pinned label to move it. In 3D and DXF, open **Pinned** to add
+a short note below a measurement. Your note appears in white; the measured
+value stays gold. Delete the text to clear just the note, or remove the
+pin to clear both. Pins and notes belong to the tab, disappear when you
+close it and are not written to the file or included in prints.
 
 If a STEP, IGES, or BREP mesh exceeds the display budget (3 million triangles
 or 4.5 million vertices), Formatlas tries a coarser mesh and labels it
