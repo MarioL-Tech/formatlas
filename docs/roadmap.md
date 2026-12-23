@@ -652,6 +652,13 @@ passed 103 Rust, 20 Python and 23 native tests.
   pin names under different axles, copy selection in 3D, a hidden NIST
   fastener and a suppressed reference in a Structure-only file. These
   are saved counts, not a resolved BOM or a new 3D format.
+- **CAD-12 — SOLIDWORKS Parts CSV (#117):** Files → Export writes the
+  full saved list, even from a filtered view. Reopened 24 exports in
+  the CSV parser and verified byte-identical serialization. Compared
+  all 122 groups and 350 occurrences with independent XML traversal.
+  Hidden and suppressed counts include inherited flags. Direct exclusions
+  do not apply a parent policy. Resolved part numbers, manufacturing
+  quantities and current external properties remain unverified.
 - **CAD-12 — [SOLIDWORKS assembly structure](solidworks.md#saved-assembly-structure):**
   read the indexed component XML and optional PNG. Independently
   checked 36 occurrences in the NIST MTC assembly and a subassembly

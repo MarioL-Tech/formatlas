@@ -8,6 +8,7 @@ destinations only; it never replaces the source or an existing file.
 
 | Conversion | Status | What to preserve or report |
 | --- | --- | --- |
+| SOLIDWORKS assembly → CSV | Implemented | [Saved part reference counts](solidworks.md#saved-assembly-structure), flags and configuration labels for the entire inventory. Not a manufacturing BOM. |
 | Inventor assembly (`.iam`) → STEP (`.step`) | Target | Read the assembly and its referenced parts and subassemblies. Preserve geometry, units, and component placement; keep the assembly structure where supported. Report missing references before writing an incomplete model. STEP does not preserve Inventor's feature history or assembly constraints. |
 | STEP → STL | Target | Export a triangle mesh for printing or visualization. Warn that STL has no standard unit metadata and does not preserve CAD features or assembly structure. |
 | DXF → SVG | Implemented | Export the model-space vector appearance, not editable CAD entities or paper-space layouts. |
