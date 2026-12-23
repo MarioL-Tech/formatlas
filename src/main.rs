@@ -3,6 +3,7 @@ mod cad_renderer;
 mod catproduct;
 mod component_tree;
 mod controls;
+mod creo;
 mod dimensions;
 mod documents;
 mod docx;
@@ -58,6 +59,7 @@ enum Kind {
     Docx,
     SolidWorksAssembly,
     CatProduct,
+    Creo,
     Cad(step::Format),
     Converted(step::Preview),
     Stl,
@@ -84,6 +86,7 @@ fn kind(path: &Path) -> Option<Kind> {
         "ipt" => Kind::Converted(step::Preview::Inventor),
         "iam" => Kind::Converted(step::Preview::InventorAssembly),
         "prt" => Kind::Converted(step::Preview::Nx),
+        _ if creo::numbered(path) => Kind::Creo,
         "ad_prt" => Kind::Converted(step::Preview::Alibre),
         "sldprt" => Kind::Converted(step::Preview::SolidWorks),
         "sldasm" => Kind::SolidWorksAssembly,
@@ -115,6 +118,7 @@ enum Loaded {
     Docx(Docx),
     Assembly(Box<sldasm::Saved>),
     CatProduct(Box<catproduct::Saved>),
+    Creo(Vec<egui::ColorImage>),
     Model(CadMesh, &'static str),
     Picture(egui::ColorImage, String),
     Dxf(loaders::DxfPreview),
@@ -129,6 +133,7 @@ enum View {
     Docx(Docx),
     Assembly(Box<sldasm::Assembly>),
     CatProduct(Box<catproduct::Product>),
+    Creo(creo::Gallery),
     Model(Model),
     Picture(Picture),
     Dxf(Box<dxf::Drawing>),
@@ -386,6 +391,10 @@ impl Formatlas {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
+            Kind::Creo => creo::open(&source).map(Loaded::Creo),
+            Kind::Converted(step::Preview::Nx) if creo::is_part(&source) => {
+                creo::open(&source).map(Loaded::Creo)
+            }
             Kind::Converted(step::Preview::SolidWorks) => sldasm::open_part(&source, stdin)
                 .map(|(mesh, label)| Loaded::Model(CadMesh::Step(mesh), label)),
             Kind::Converted(preview) => step::converted(&source, stdin).map(|mesh| {
@@ -605,6 +614,7 @@ impl Formatlas {
                         View::Assembly(Box::new(saved.view(ctx, self.cad_renderer.is_ok())))
                     }
                     Ok(Loaded::CatProduct(saved)) => View::CatProduct(Box::new(saved.view(ctx))),
+                    Ok(Loaded::Creo(images)) => View::Creo(creo::Gallery::new(ctx, images)),
                     Ok(Loaded::Model(mesh, description)) => {
                         View::Model(Model::new(mesh, description))
                     }
@@ -863,6 +873,7 @@ impl eframe::App for Formatlas {
                             match &mut tab.view {
                                 View::Assembly(assembly) => assembly.toolbar(ui),
                                 View::CatProduct(product) => product.toolbar(ui),
+                                View::Creo(gallery) => gallery.toolbar(ui),
                                 View::Model(model) if self.cad_renderer.is_ok() => {
                                     model.toolbar(ui)
                                 }
@@ -898,6 +909,7 @@ impl eframe::App for Formatlas {
                     View::Document(doc) => doc.show(ui),
                     View::Docx(doc) => doc.show(ui),
                     View::CatProduct(product) => product.show(ui, &tab.path),
+                    View::Creo(gallery) => gallery.show(ui, &tab.path),
                     View::Assembly(assembly) => {
                         if let Some(model) = assembly.model_mut() {
                             show_model(ui, model);

@@ -2,7 +2,8 @@
 
 Formatlas can orbit, section and print a picture of **one saved display
 mesh** in selected NX `.prt` files. It does not reconstruct the solid,
-measure features, evaluate history, load references or read Creo parts.
+measure features, evaluate history or load references. Creo shares the
+`.prt` extension but uses a separate reader for static saved pictures only.
 The mesh can be coarse or stale. It cannot establish the latest feature
 suppression, layer visibility or which Parasolid changes NX would apply
 on reopening. Export STEP from the original application for solid viewing
