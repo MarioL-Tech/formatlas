@@ -472,6 +472,21 @@ struct SharedSession {
 }
 
 impl SharedSession {
+    fn component_properties(&self, source: &MeasureSource, unit: LengthUnit) -> LoadResult<String> {
+        let bounds = parse(Tool::Bounds, &self.request(source, "bounds")?, unit)?.text;
+        if self.visible.bytes().filter(|&b| b == b'1').count() != 1 {
+            return Ok(bounds);
+        }
+        let other = match self.request(source, "properties") {
+            Ok(reply) => parse(Tool::Properties, &reply, unit)?.text,
+            Err(message) => {
+                source.verify()?;
+                message
+            }
+        };
+        Ok(format!("{bounds}\n{other}"))
+    }
+
     fn request(&self, source: &MeasureSource, command: &str) -> LoadResult<String> {
         let mut slot = self
             .worker
@@ -525,6 +540,20 @@ struct Pending {
 }
 
 impl Dimensions {
+    /// Share the imported CAD model, not the measurement tool's active filter.
+    pub fn component_properties(
+        &self,
+        ctx: &egui::Context,
+        source: &MeasureSource,
+        unit: LengthUnit,
+        mask: String,
+    ) -> Job<String> {
+        let mut session = self.session.clone();
+        session.visible = mask.into();
+        let source = source.clone();
+        Job::spawn(ctx, move || session.component_properties(&source, unit))
+    }
+
     pub fn set_visibility(&mut self, mask: String) {
         self.pending = None;
         self.hover = hover::Hover::default();
@@ -1160,6 +1189,35 @@ mod tests {
             matches!(face.marks, Marks::FirstFace(point) if point == Vec3::new(0.0, 0.0, 0.25))
         );
         assert!(parse(Tool::Auto, "ok unknown 1 2 3\n", unit).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn component_properties_do_not_change_the_active_measurement_scope() {
+        let model = crate::step::open(
+            std::path::Path::new("tests/fixtures/nested.step"),
+            crate::step::Format::Step,
+        )
+        .unwrap();
+        let source = model.measure_source.unwrap();
+        let active = SharedSession {
+            visible: "1100".into(),
+            ..Default::default()
+        };
+        let read = |s: &SharedSession| s.component_properties(&source, model.length_unit).unwrap();
+        assert_eq!(read(&active), "X 14 × Y 8 × Z 6 mm");
+        let mut part = active.clone();
+        part.visible = "1000".into();
+        assert_eq!(
+            read(&part),
+            "X 8 × Y 3 × Z 2 mm\nArea: 92 mm² · Volume: 48 mm³"
+        );
+        part.visible = "0100".into();
+        assert_eq!(
+            read(&part),
+            "X 3 × Y 8 × Z 2 mm\nArea: 92 mm² · Volume: 48 mm³"
+        );
+        assert_eq!(read(&active), "X 14 × Y 8 × Z 6 mm");
     }
 
     #[test]

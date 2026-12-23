@@ -2,6 +2,8 @@ use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use eframe::egui;
 
+mod properties;
+
 use crate::{
     cad_renderer::{CadMesh, explode::Placement},
     component_tree,
@@ -18,6 +20,7 @@ pub(super) struct Panel {
     hidden: HashSet<usize>,
     pub visible: Option<Arc<[Range<usize>]>>,
     pub(super) pending: Option<Job<Option<usize>>>,
+    properties: properties::Properties,
 }
 
 #[derive(Clone, Copy)]
@@ -148,38 +151,27 @@ impl Panel {
         mask
     }
 
-    fn controls(&self, ui: &mut egui::Ui, rows: &[Component]) -> Option<Action> {
+    fn controls(
+        &self,
+        ui: &mut egui::Ui,
+        selection: Option<&properties::Selection>,
+    ) -> Option<Action> {
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             ui.set_min_height(ui.spacing().interact_size.y);
-            if let Some(i) = self.selected {
-                let selection = &rows[i].indices;
-                let mut inside = false;
-                let mut outside = false;
-                let mut hidden = false;
-                for (j, row) in rows.iter().enumerate() {
-                    if is_group(rows, j) {
-                        continue;
-                    }
-                    if selection.contains(&row.indices.start) {
-                        hidden |= self.hidden.contains(&j);
-                        inside |= !self.hidden.contains(&j);
-                    } else {
-                        outside |= !self.hidden.contains(&j);
-                    }
-                }
-                if inside
+            if let Some(s) = selection {
+                if s.shown > 0
                     && ui
-                        .add_enabled(outside, egui::Button::new("Hide"))
+                        .add_enabled(s.outside, egui::Button::new("Hide"))
                         .on_disabled_hover_text("Keep at least one component visible.")
                         .clicked()
                 {
                     action = Some(Action::Hide);
                 }
-                if hidden && ui.button("Show").clicked() {
+                if s.shown < s.leaves && ui.button("Show").clicked() {
                     action = Some(Action::Show);
                 }
-                if i != 0 && ui.button("Isolate").clicked() {
+                if self.selected != Some(0) && ui.button("Isolate").clicked() {
                     action = Some(Action::Isolate);
                 }
             }
@@ -194,7 +186,13 @@ impl Panel {
         component_tree::visible_rows(rows.iter().map(|row| row.depth), &self.collapsed)
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, rows: &[Component]) -> Option<String> {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        model: &crate::step::Geometry,
+        dimensions: Option<&super::Dimensions>,
+    ) -> Option<String> {
+        let rows = &model.components;
         if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
             self.pending = None;
             if let Ok(index) = result {
@@ -224,9 +222,16 @@ impl Panel {
                         ui.spinner();
                     }
                 });
-                if let Some(action) = self.controls(ui, rows) {
+                let mut selection = self
+                    .selected
+                    .map(|i| properties::Selection::new(rows, i, &self.hidden));
+                if let Some(action) = self.controls(ui, selection.as_ref()) {
                     change = self.apply(rows, action);
+                    if change.is_some() {
+                        selection = None;
+                    }
                 }
+                self.properties.show(ui, model, selection, dimensions);
                 ui.separator();
                 let visible = self.visible_rows(rows);
                 let height = ui.spacing().interact_size.y;
