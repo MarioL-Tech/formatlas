@@ -24,6 +24,12 @@
 - Use the simplest solution that meets the need. Add complexity only when
   a concrete requirement calls for it.
 - Preserve unrelated changes. Verify your work and report what you tested.
+- Never run GUI tests on the real desktop or with shared host `/tmp`.
+  Before starting Xvfb or any test client, isolate the entire GUI harness
+  (including Nix wrappers) in a private mount namespace with private
+  `/tmp` and `/tmp/.X11-unix`, and a separate network namespace for
+  abstract sockets. Never bind host display sockets into the test.
+  Verify isolation before launch; skip GUI tests if it cannot be proven.
 
 ## Project docs
 

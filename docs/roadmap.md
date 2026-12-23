@@ -214,6 +214,16 @@ Keep measurement pins temporary and tab-local by default.
   among 242,498 prototype triangles one opposes all three saved normals,
   and four other prototypes fail edge pairing.
 
+- **CAD-11 — component properties (#116):** the 3D tree identifies the
+  selected occurrence by row and path, counts visible descendants and
+  shows display triangle totals. On STEP, **Measure selection** checks
+  assembly-axis bounds for the visible subset without changing the view.
+  One visible component with a single verified closed solid also gets
+  area and volume. Never use the mesh for those readings. Checked all
+  22 nonempty subsets across two assemblies and restored the whole
+  model after each. A turned 8 × 3 × 2 mm block reads 3 × 8 × 2 mm
+  with the same 92 mm² area and 48 mm³ volume.
+
 An isolated Open Cascade XCAF probe resolved a two-level STEP assembly
 with four occurrences of one block. The ordinary mesh reader reproduced
 all 32 placed corners (overall 30 × 20 × 16 mm), but a flattened STEP
@@ -771,6 +781,12 @@ passed 103 Rust, 20 Python and 23 native tests.
   FTC-07 fails a sphere check and FTC-08 a surface-distance check.
   CTC-04 has 16 unresolved scene entries. CTC-02 exceeds the current
   triangle limit. Do not treat a wider count field as sufficient.
+- **CATIA edge cross-check:** in those five scenes each face index
+  on an edge is independently encoded: a byte below 255 or a 255
+  marker followed by a little-endian 32-bit index. Verified 3,485 wide
+  indices, both directed trim uses on all 4,491 edges and all 2,814
+  endpoint records through the ends of both streams. This resolves
+  index framing only, not the surface or visibility checks above.
 
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
