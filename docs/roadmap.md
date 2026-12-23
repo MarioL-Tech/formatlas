@@ -354,6 +354,15 @@ STEP reader and matches local placements against the original transfer.
   positions without selection tint. This is a display layout, not a saved
   disassembly sequence. Radial centers can overlap; at 100% the axis
   layouts separate the component bounds along the chosen model axis.
+- **CAD-13 — [STEP placement colors](https://github.com/MarioL-Tech/formatlas/pull/114):**
+  Support two-sided opaque RGB fills linked to an individual single-solid
+  placement. Explicit face colors win over placement colors. Compared
+  78 faces across four generated assemblies with Open Cascade's XCAF
+  presentation, including a repeated nested link. Two copies kept gold
+  caps but had red and violet sides. Changing names or presentation
+  order did not change the result. All 34 altered contexts fell back
+  to blue without changing geometry. Group overrides, multi-solid
+  placement colors and transparency remain unsupported.
 - **CAD-13 — [STEP surface colors](https://github.com/MarioL-Tech/formatlas/pull/113):**
   20 SOLIDWORKS STEP exports had matching two-sided RGB fills on both
   the representation and each solid. Verified 2,998 vertex colors and
@@ -361,7 +370,7 @@ STEP reader and matches local placements against the original transfer.
   gold face twice beside a teal tower. Verified independent selection and
   hiding, sections and explosion. The selected copy printed in its saved
   colors through a mock portal without the amber tint. Conflicts,
-  per-occurrence styles, one-sided fills and unsupported material stacks
+  unsupported placement styles, one-sided fills and complex material stacks
   retain blue. This is not transparency support: the 50.2% transparency
   in the NIST CTC-02 AP242 sample belongs to an item explicitly listed
   in an invisibility record, not evidence for a visible translucent part.
