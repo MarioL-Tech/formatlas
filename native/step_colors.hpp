@@ -3,12 +3,14 @@
 #include <TopoDS_Shape.hxx>
 
 #include <array>
-#include <unordered_map>
+#include <vector>
 
 class STEPControl_Reader;
+struct Component;
 
-// Definition-level opaque sRGB. Unstyled faces use the viewer's default.
+// In placed face traversal order. Unstyled faces use the viewer's default.
 using FaceColor = std::array<unsigned char, 4>;
-using FaceColors = std::unordered_map<const TopoDS_TShape*, FaceColor>;
+using FaceColors = std::vector<FaceColor>;
 
-FaceColors step_colors(STEPControl_Reader& reader, const TopoDS_Shape& root);
+FaceColors step_colors(STEPControl_Reader& reader, const TopoDS_Shape& root,
+                       const std::vector<Component>& components);

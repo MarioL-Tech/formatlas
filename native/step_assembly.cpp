@@ -52,6 +52,7 @@ std::string name(const Definition& product, const Occurrence& occurrence) {
 // Use the original STEP transfer, never an XCAF import that can open other
 // files. Match local placements to actual compound children, not entity order.
 struct Assembly {
+    Handle(Interface_InterfaceModel) model;
     std::unordered_map<const StepBasic_ProductDefinition*,
                        std::unordered_map<TopoDS_Shape, Occurrence>> children;
     std::unordered_set<const StepRepr_NextAssemblyUsageOccurrence*> visited;
@@ -62,7 +63,8 @@ struct Assembly {
         if (depth > 32 || rows.size() >= max_nodes || product.IsNull()) return false;
         const auto group = children.find(product.get());
         const bool leaf = group == children.end();
-        rows.push_back({depth, name(product, occurrence), leaf ? shape : TopoDS_Shape()});
+        rows.push_back({depth, name(product, occurrence), leaf ? shape : TopoDS_Shape(),
+                        occurrence.IsNull() ? 0 : model->Number(occurrence)});
         if (leaf) return true;
         if (shape.ShapeType() != TopAbs_COMPOUND) return false;
         std::unordered_set<const StepRepr_NextAssemblyUsageOccurrence*> matched;
@@ -112,6 +114,7 @@ std::vector<Component> step_components(STEPControl_Reader& reader, const TopoDS_
     if (!transfer->CheckList(true).IsEmpty(true))
         throw std::runtime_error("STEP assembly transfer was incomplete.");
     Assembly tree;
+    tree.model = model;
     int count = 0;
     bool invalid = false;
     for (int i = 1; i <= model->NbEntities(); ++i) {
