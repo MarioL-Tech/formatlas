@@ -753,6 +753,19 @@ mod tests {
     }
 
     #[test]
+    fn saved_parts_csv_counts_expanded_references_not_parent_exclusions() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        let bytes = crate::sldasm::Inventory::snapshot(&tree).csv().unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert_eq!(text.lines().count(), 2);
+        assert_eq!(
+            text.lines().nth(1),
+            Some("1,Pin^Top.sldprt,Long,3,2,1,0,2,Active,true")
+        );
+        assert!(!text.contains("Example"));
+    }
+
+    #[test]
     fn parts_count_repeated_subassemblies_without_counting_the_group() {
         let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
         assert_eq!(tree.parts.len(), 1);
@@ -780,6 +793,15 @@ mod tests {
             assert_eq!(tree.parts.len(), 2);
             assert_eq!(tree.parts[0].copies, [1, 3]);
             assert_eq!(tree.parts[1].copies, [4]);
+            let bytes = crate::sldasm::Inventory::snapshot(&tree).csv().unwrap();
+            let csv = String::from_utf8(bytes).unwrap();
+            assert_eq!(csv.lines().count(), 3);
+            assert!(
+                csv.lines()
+                    .nth(2)
+                    .unwrap()
+                    .starts_with(&format!("2,Pin^Top.sldprt,{config},1,"))
+            );
             assert_eq!(tree.matching_parts("pin"), [(0, 1), (1, 4)]);
             assert_eq!(tree.matching_parts("pin-5"), [(1, 4)]);
         }

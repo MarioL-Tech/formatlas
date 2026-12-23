@@ -8,6 +8,7 @@ use crate::{
 };
 
 pub enum ExportTarget {
+    SavedParts(crate::sldasm::Inventory),
     PdfPage(usize),
     AnnotatedPdf(usize, Vec<crate::ink::Stroke>),
     AnnotatedImage(Vec<crate::ink::Stroke>),
@@ -19,11 +20,17 @@ impl ExportTarget {
         match self {
             Self::PdfPage(_) | Self::AnnotatedPdf(..) | Self::AnnotatedImage(_) => "png",
             Self::DxfModelSpace => "svg",
+            Self::SavedParts(_) => "csv",
         }
     }
 
     fn description(&self) -> String {
         match self {
+            Self::SavedParts(_) => concat!(
+                "Export all saved part references as CSV, including hidden, ",
+                "suppressed and excluded copies. Not a manufacturing BOM."
+            )
+            .into(),
             Self::PdfPage(page) => {
                 format!("Render page {page} as a PNG, up to 1800 pixels per side.")
             }
@@ -49,6 +56,7 @@ impl ExportTarget {
             Self::AnnotatedPdf(page, _) => format!("{stem}-page-{page}-marked.png"),
             Self::AnnotatedImage(_) => format!("{stem}-marked.png"),
             Self::DxfModelSpace => format!("{stem}.svg"),
+            Self::SavedParts(_) => format!("{stem}-saved-parts.csv"),
         }
     }
 
@@ -77,6 +85,7 @@ impl ExportTarget {
                 crate::ink::flatten(image, &ink)?
             }
             Self::DxfModelSpace => loaders::dxf_svg(source)?,
+            Self::SavedParts(inventory) => inventory.csv()?,
         };
         if output.is_empty() {
             return Err("The converter returned no output.".into());
@@ -173,6 +182,31 @@ impl Export {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_parts_csv_requires_a_new_csv_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Demo.SLDASM");
+        std::fs::write(&source, b"unchanged").unwrap();
+        let export = || ExportTarget::SavedParts(crate::sldasm::Inventory::example());
+        let name = export().suggested_name(&source);
+        assert_eq!(name, "Demo-saved-parts.csv");
+        let target = dir.path().join(name);
+        assert!(
+            export()
+                .write(&source, &dir.path().join("wrong.txt"))
+                .is_err()
+        );
+        export().write(&source, &target).unwrap();
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            crate::sldasm::Inventory::example().csv().unwrap()
+        );
+        std::fs::write(&target, b"edited").unwrap();
+        assert!(export().write(&source, &target).is_err());
+        assert_eq!(std::fs::read(target).unwrap(), b"edited");
+        assert_eq!(std::fs::read(source).unwrap(), b"unchanged");
+    }
 
     #[test]
     #[ignore = "requires Poppler and the ezdxf helper on PATH"]
