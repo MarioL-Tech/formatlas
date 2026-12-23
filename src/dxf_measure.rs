@@ -315,14 +315,14 @@ impl MeasureMode {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             paint(hovered, Color32::LIGHT_BLUE);
         }
-        let draw = |selection: &Selection, pin: Option<(usize, &mut Vec2)>| {
+        let draw = |selection: &Selection, pin: Option<&mut measurements::Annotation>| {
             paint(&selection.hit, Color32::GOLD);
             let anchor = image.min + selection.hit.anchor_uv.to_vec2() * image.size();
             painter.circle_filled(anchor, 3.0, Color32::GOLD);
             measurements::label(ui, painter, &selection.text, anchor, None, pin);
         };
-        for (index, reading, offset) in self.pins.iter_mut() {
-            draw(reading, Some((index, offset)));
+        for (reading, pin) in self.pins.iter_mut() {
+            draw(reading, Some(pin));
         }
         if let Some(selected) = &self.selected {
             draw(selected, None);

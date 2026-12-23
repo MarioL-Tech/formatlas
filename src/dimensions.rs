@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use eframe::egui::{self, Color32, Pos2, Shape, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Shape, Stroke};
 use glam::{DVec3, Vec3};
 
 use crate::{
@@ -821,9 +821,9 @@ impl Dimensions {
 
     pub fn paint(&mut self, ui: &egui::Ui, painter: &egui::Painter, view: CadView) {
         self.hover.paint(painter, view);
-        for (index, (mask, reading), offset) in self.pins.iter_mut() {
+        for ((mask, reading), pin) in self.pins.iter_mut() {
             if mask == &self.session.visible {
-                reading.paint(ui, painter, view, Some((index, offset)));
+                reading.paint(ui, painter, view, Some(pin));
             }
         }
         if let Some(Ok(reading)) = &self.result {
@@ -841,7 +841,7 @@ impl Reading {
         ui: &egui::Ui,
         painter: &egui::Painter,
         view: CadView,
-        pin: Option<(usize, &mut Vec2)>,
+        pin: Option<&mut measurements::Annotation>,
     ) {
         let dot = |point| {
             painter.circle(
