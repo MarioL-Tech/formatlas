@@ -683,6 +683,22 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### NX saved graphics and Creo
 
+- **CAD-12 — Creo saved pictures (#115):** selected Creo 4 and 10
+  parts open with the main 256 × 256 thumbnail and up to 16 saved
+  300 × 300 views. Each picture keeps its own pan and zoom. This is
+  a static gallery, not 3D geometry, dimensions or readable PMI.
+  Follow both UGC directories and validate the sections and checksums.
+  In 22 NIST parts, independently matched all 104 image offsets, lengths
+  and dimensions. Rejected 312 damaged payloads. Numbered saves work
+  without renaming; plain `.prt` still distinguishes NX from Creo.
+- **CAD-12 — solid import still blocked:** cadmpeg 0.7.13 admitted
+  417 of 651 candidate faces on Creo 10 CTC-02, up from 382. All 22
+  parts still report incomplete geometry. Both gzip and a separate LZW
+  reader rejected each `DispDataTable` within the first three codes;
+  both expanded all 44 neighboring primitive and persistence sections.
+  NX still reports unresolved changes on all 11 parts. No converter
+  upgrade: all 11 NX tessellation and DisplayJT comparisons against
+  0.7.12 were unchanged.
 - **CAD-12 — [NX part display](nx.md):** four of 11 NIST NX 1980 parts
   have a verified single-shape DisplayJT scene. CTC-01 and CTC-03
   match 139 display groups each, all 250 and 270 partition vertices,
@@ -745,6 +761,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   of any positional records. Do not use these fragments as previews.
 
 ### CATIA saved graphics
+
+- **CAD-12 — larger CATIA displays, still blocked:** read all face
+  packets through the first boundary table in five more NIST scenes.
+  CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
+  17,974 and 12,408 triangles. Every directed edge has exactly one
+  reverse by saved position. That does not verify surface ownership:
+  CTC-05 has opposing normals under the mechanical-tool interpretation,
+  FTC-07 fails a sphere check and FTC-08 a surface-distance check.
+  CTC-04 has 16 unresolved scene entries. CTC-02 exceeds the current
+  triangle limit. Do not treat a wider count field as sufficient.
 
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
