@@ -229,7 +229,8 @@ impl Model {
     ) {
         let selected = match self.mesh.as_ref() {
             CadMesh::Step(model) => {
-                if let Some(mask) = self.components.show(ui, &model.components) {
+                let dimensions = (!self.inspection_only()).then_some(self.dimensions.as_ref());
+                if let Some(mask) = self.components.show(ui, model, dimensions) {
                     self.dimensions.set_visibility(mask);
                 }
                 self.components.highlight(&model.components)

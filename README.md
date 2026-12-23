@@ -93,6 +93,15 @@ use only visible parts; the amber selection is not printed. Changing the
 filter ends the current measurement. Pins reappear when you restore the
 same set of visible parts. All these changes stay in the tab.
 
+Select a row to see its tree path, visible component count and display
+triangle count (including hidden descendants). On STEP assemblies,
+**Measure selection** checks the original CAD geometry without isolating
+the selection or changing your current measurement. It reports the size
+along the assembly axes for visible members only, plus area and volume
+for one visible component containing one valid closed solid. These
+measurements pause during sectioning and explosion. Saved mesh previews
+show the tree details only.
+
 Use **Explode** next to **Components** to spread parts apart. **Radial**
 moves them outward. If parts overlap or share a center, choose **X**, **Y**
 or **Z** and drag the slider to 100% to separate them along that axis.
