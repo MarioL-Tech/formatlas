@@ -1030,11 +1030,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   only. The separate tee handle remains blocked: source
   volume 74,544.589 mm³ versus 74,545.337 mm³ in the transfer exceeds
   the 0.001% limit. No tolerance change or native dimensions.
-- **CAD-12 — Inventor thread annotation (research only).** A separate
-  version-23 IPT has a saved smooth 17-face solid. Independent revolution
-  profile checks agree at 487.473078 mm³ and 843.888975 mm². The native
-  M14×0.75 annotation has an unread face pick, and the face appearance
-  is unresolved. Do not infer thread geometry or apply a material.
+- **CAD-12 — [Inventor thread annotation](inventor.md#thread-annotations)
+  (#122).** The standalone version-23 fishing reel bearing housing now
+  shows its smooth saved solid. Independent revolution profile checks
+  agree at 487.473078 mm³ and 843.888975 mm². The M14×0.75 annotation
+  has an unread face pick; no helix or face color is inferred. Verified
+  all 17 faces in both the 3,000-triangle conversion and the original
+  1,756-triangle display. Rejected 400 altered checks. Twelve of 68
+  public IPTs now open. The 11 NIST outcomes and supplied control were
+  unchanged. Non-GUI verification only.
 - **CAD-12 — [Inventor parameter display units](inventor.md#parameter-display-units)
   (#112).** Six shelving parts now open. Verified all 104 original
   face boxes against independent centimetre graphics, the analytic
