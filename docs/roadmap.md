@@ -222,6 +222,12 @@ Keep measurement pins temporary and tab-local by default.
   among 242,498 prototype triangles one opposes all three saved normals,
   and four other prototypes fail edge pairing.
 
+- **CAD-11 — rapid assembly selection (#119):** keep the latest click
+  behind a running component scan. Ignore superseded hits and misses;
+  changing visibility cancels both requests. Reproduced the lost click
+  on a synthetic 2,880,000-triangle grid and checked 40 bursts of 101
+  requests with three final hits and one miss per round. Non-GUI checks
+  only. Dropping stale answers does not interrupt an active scan.
 - **CAD-11 — component properties (#116):** the 3D tree identifies the
   selected occurrence by row and path, counts visible descendants and
   shows display triangle totals. On STEP, **Measure selection** checks
