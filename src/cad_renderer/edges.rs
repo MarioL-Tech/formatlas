@@ -28,6 +28,50 @@ fn position_ids(count: usize, point: impl Fn(u32) -> Vec3) -> LoadResult<Vec<u32
     Ok(ids)
 }
 
+// Group by the smaller endpoint in linear time, then sort each vertex's
+// incident corners by the other endpoint. Never allocate a whole-model
+// table per small leaf. The mesh budget bounds every corner offset to u32.
+fn sorted_corners(
+    range: Range<usize>,
+    vertices: usize,
+    key: impl Fn(u32) -> [u32; 2],
+) -> LoadResult<Vec<u32>> {
+    let mut corners = Vec::new();
+    corners.try_reserve_exact(range.len()).map_err(|_| MEMORY)?;
+    let items = range.start as u32..range.end as u32;
+    if range.len() < vertices || range.len() < 8192 {
+        corners.extend(items);
+        corners.sort_unstable_by_key(|&i| key(i));
+        return Ok(corners);
+    }
+
+    let mut offsets = Vec::new();
+    offsets.try_reserve_exact(vertices).map_err(|_| MEMORY)?;
+    offsets.resize(vertices, 0u32);
+    for i in items.clone() {
+        offsets[key(i)[0] as usize] += 1;
+    }
+    let mut sum = 0;
+    for count in &mut offsets {
+        let n = *count;
+        *count = sum;
+        sum += n;
+    }
+    corners.resize(range.len(), 0);
+    for i in items {
+        let next = &mut offsets[key(i)[0] as usize];
+        corners[*next as usize] = i;
+        *next += 1;
+    }
+    // The insertion cursors now point just past each bucket.
+    let mut start = 0;
+    for end in offsets {
+        corners[start..end as usize].sort_unstable_by_key(|&i| key(i)[1]);
+        start = end as usize;
+    }
+    Ok(corners)
+}
+
 #[derive(Default)]
 pub(super) struct Edges {
     pub indices: Vec<u32>,
@@ -94,10 +138,7 @@ impl Edges {
             let [a, b, c] = [first, first + 1, first + 2].map(|j| point(index(j)).as_dvec3());
             (b - a).cross(c - a).normalize_or_zero()
         };
-        let mut corners = Vec::new();
-        corners.try_reserve_exact(range.len()).map_err(|_| MEMORY)?;
-        corners.extend(range.start as u32..range.end as u32);
-        corners.sort_unstable_by_key(|&i| key(i));
+        let corners = sorted_corners(range.clone(), ids.len(), key)?;
         let start = self.indices.len();
         let mut creases_end = start;
         for group in corners.chunk_by(|&a, &b| key(a) == key(b)) {
@@ -183,6 +224,18 @@ mod tests {
             unit: LengthUnit::Source,
         };
         Edges::build(&CadMesh::Triangles(mesh)).unwrap()
+    }
+
+    #[test]
+    fn large_leaf_sort_preserves_all_corners_and_orders_both_endpoints() {
+        for (len, vertices) in [(8190, 100), (8193, 8194), (8193, 8193), (12000, 100)] {
+            let range = 21..21 + len;
+            let key = |i: u32| [if i.is_multiple_of(7) { 3 } else { 0 }, 4 + i % 96];
+            let mut corners = sorted_corners(range.clone(), vertices, key).unwrap();
+            assert!(corners.windows(2).all(|p| key(p[0]) <= key(p[1])));
+            corners.sort_unstable();
+            assert!(corners.into_iter().eq(range.map(|i| i as u32)));
+        }
     }
 
     #[test]
