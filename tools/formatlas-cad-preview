@@ -92,6 +92,10 @@ INVENTOR_RELATIONS = INVENTOR_RSE | {
     ("inventor", code, "warning", "feature_history_retained")
     for code in ("sketch.constraint-map-native", "sketch.design-constraint-native")
 }
+INVENTOR_THREAD = INVENTOR_RSE | {
+    ("inventor", "feature.thread-definition-partial", "warning", "feature_history_retained"),
+    ("inventor", "appearance.face-override-unresolved", "warning", "material_not_transferred"),
+}
 INVENTOR_EXPORT = EXPORT | {
     ("step", "pmi.annotation-not-written", "warning"),
     ("step", "asset.document-omitted", "info"),
@@ -566,6 +570,28 @@ def native_relations(report):
                                                  "sketch.design-constraint-native")]
 
 
+def thread_notes(report):
+    return [l for l in report["decode_report"]["losses"]
+            if l["code"]["value"]["code"] == "feature.thread-definition-partial"]
+
+
+def thread_annotation_only(report, notes):
+    # Never derive a cylinder, thread dimensions or face selection from a note.
+    model = report["check_report"]["entity_counts"]
+    step = report["export"]["census"]["counts"]
+    appearance = [l.get("message") for l in report["decode_report"]["losses"]
+                  if l["code"]["value"]["code"] == "appearance.face-override-unresolved"]
+    return (len(notes) == model.get("native.inventor.pm_dc_thread_definitions") == 1
+            and notes[0].get("message") == (
+                "Transferred 1 Inventor thread annotation(s) with face selections that are native or "
+                "historical; class, unresolved sizing, handedness, and termination operands remain native.")
+            and appearance in ([], ["Could not resolve 1 PmGraphics face appearance override(s): "
+                                    "primary color style is missing or ambiguous."])
+            and step.get("CONICAL_SURFACE") == 1 and not step.get("VERTEX_LOOP")
+            and 0 < step.get("PLANE", 0) < model["faces"] <= FACE_LIMIT
+            and 0 < step.get("CYLINDRICAL_SURFACE", 0) < model["faces"] - step["PLANE"])
+
+
 def parameter_display_only(report, warnings):
     # This warning concerns parameter text. Never accept unknown geometry
     # units, display-unit conflicts, or assumptions about expression values.
@@ -615,13 +641,15 @@ def inventor_face_checks(result, report, body, blends=None):
     return face_checks(result, report, body, blends, normalized_inventor(report))
 
 
-def face_checks(result, report, body, blends, normalized, *, shared_planes=False, shared_cylinders=False):
+def face_checks(result, report, body, blends, normalized, *, shared_planes=False, shared_cylinders=False,
+                single_cone=False):
     faces = result["measure"]["faces"]
     if not 1 <= len(faces) == report["check_report"]["entity_counts"]["faces"] <= FACE_LIMIT:
         raise ValueError(UNSUPPORTED)
     records = []
     seen = set()
     rings = 0
+    cones = 0
     cylinders = 0
     cylinder_ids = set()
     step = report["export"]["census"]["counts"]
@@ -643,7 +671,7 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
         if carrier["analytic"] is not True or kind not in ("torus", "plane", "cylinder", "cone", "sphere"):
             raise ValueError(UNSUPPORTED)
         record = [kind]
-        if not normalized and kind not in ("plane", "cylinder"):
+        if not normalized and kind not in ("plane", "cylinder") and not (single_cone and kind == "cone"):
             raise ValueError(UNSUPPORTED)
         if kind == "cylinder":
             cylinders += 1
@@ -660,6 +688,7 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
         elif kind == "sphere":
             record.append(display_quantity(carrier["parameters"]["radius"], "mm"))
         elif kind == "cone":
+            cones += 1
             angle = display_quantity(carrier["parameters"]["half_angle"], "rad")
             if angle >= math.pi/2:
                 raise ValueError(UNSUPPORTED)
@@ -669,6 +698,8 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
     if normalized:
         if not rings or rings != step.get("TOROIDAL_SURFACE", 0):
             raise ValueError(UNSUPPORTED)
+    elif single_cone and not cones == step.get("CONICAL_SURFACE") == 1:
+        raise ValueError(UNSUPPORTED)
     elif (len(cylinder_ids) if shared_cylinders else cylinders) != step.get("CYLINDRICAL_SURFACE", 0):
         raise ValueError(UNSUPPORTED)
     elif shared_planes:
@@ -676,7 +707,7 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
         # still has to verify each trimmed face in the original order.
         if not 1 <= step.get("PLANE", 0) <= len(faces) - cylinders:
             raise ValueError(UNSUPPORTED)
-    elif len(faces) - cylinders != step.get("PLANE", 0):
+    elif len(faces) - cylinders - cones != step.get("PLANE", 0):
         raise ValueError(UNSUPPORTED)
     checks = " ".join(records)
     if blends or len(checks) > 96 * 1024:  # Bound the single argument passed to the native reader.
@@ -753,6 +784,10 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
                 decode_policy = INVENTOR_ANALYTIC
         elif blends:
             return False
+        elif notes := thread_notes(report):
+            if not thread_annotation_only(report, notes):
+                return False
+            decode_policy = INVENTOR_THREAD
         elif relations := native_relations(report):
             # Provisional only. Match the warnings to the original symmetric
             # constraints and check each saved trim before emitting a preview.
@@ -812,7 +847,8 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         and step["EDGE_CURVE"] + poles == model["edges"]
         and step["ORIENTED_EDGE"] + poles == model["coedges"]
         and step["VERTEX_POINT"] == model["vertices"]
-        and allowed(decode_losses, decode_policy, match_kind=legacy or decode_policy is INVENTOR_RELATIONS)
+        and allowed(decode_losses, decode_policy, match_kind=legacy or decode_policy is INVENTOR_RELATIONS
+                    or decode_policy is INVENTOR_THREAD)
         and allowed(export_losses, export_policy)
     )
 
@@ -862,7 +898,8 @@ def preview(extension, *, legacy_body=None, sketch=False):
         measured = legacy_body if legacy else measure(report, extension)
         args.append(str(saved_volume(measured, result, volume_formats[extension])))
         relations = native_relations(result) if extension == "ipt" else []
-        if legacy or relations or (extension == "ipt" and parameter_units(result)):
+        thread = extension == "ipt" and bool(thread_notes(result))
+        if legacy or relations or thread or (extension == "ipt" and parameter_units(result)):
             body, = measured["measure"]["bodies"]
             entities = measure(report, extension, "--faces")
             faces = entities["measure"]
@@ -876,17 +913,30 @@ def preview(extension, *, legacy_body=None, sketch=False):
             if extension == "ipt":
                 sys.path.insert(0, "/reader")
                 import inventor_blends
-                if not allowed(entities["decode_report"]["losses"], INVENTOR_RSE, match_kind=True):
+                losses = entities["decode_report"]["losses"]
+                if thread:
+                    # Geometry-only decoding omits the annotation, but must
+                    # agree on every other warning, including any lost style.
+                    note, = thread_notes(result)
+                    if losses != [l for l in result["decode_report"]["losses"] if l is not note]:
+                        sys.exit(UNSUPPORTED)
+                elif not allowed(losses, INVENTOR_RSE, match_kind=True):
                     sys.exit(UNSUPPORTED)
                 doc = inventor_blends.read_geometry(result)
+                version = 24
                 if relations:
                     inventor_blends.verify_symmetry(doc, result, relations)
-                inventor_blends.verify_scale(doc, result, measured["measure"], faces, tight_bounds,
-                                             version=22 if relations else 24)
+                    version = 22
+                elif thread:
+                    inventor_blends.verify_thread(doc)
+                    if not repeated_moment(measured["measure"]["document"], body):
+                        sys.exit(UNSUPPORTED)
+                    version = 23
+                inventor_blends.verify_scale(doc, result, measured["measure"], faces, tight_bounds, version=version)
             args.append(body_checks([body]))
             args.append(face_checks(entities, result, body["body"], {}, False,
                                     shared_planes=legacy or bool(relations),
-                                    shared_cylinders=extension == "ipt"))
+                                    shared_cylinders=extension == "ipt", single_cone=thread))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends

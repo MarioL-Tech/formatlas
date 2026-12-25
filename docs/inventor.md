@@ -66,6 +66,16 @@ then verifies each trimmed plane and cylinder against the conversion.
 Two distinct faces may share a plane. This previews the saved solid,
 not a rebuilt sketch, and does not enable native measurements.
 
+### Thread annotations
+
+Some version-23 parts store a thread as an annotation on a smooth
+revolved solid. Formatlas shows **only the saved solid**. It does not
+draw a helix, infer a bore diameter or identify the threaded face.
+The annotation and its face collection must belong to the same feature.
+The reader checks the solid independently, including the cone angle,
+every trimmed face and the saved graphics bounds. An unresolved face
+color is not applied. Do not use this preview to determine thread fit.
+
 ### Saved blends
 
 Selected Inventor 2021 parts also have up to four internal circular

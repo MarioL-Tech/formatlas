@@ -276,6 +276,25 @@ class ConversionTests(unittest.TestCase):
             with self.subTest(change=change), patch.dict(record, change), self.assertRaises(ValueError):
                 checks()
 
+    def test_single_cone_trim_is_opt_in_and_counted_separately(self):
+        area = dict(status="measured", value=12, unit="mm2")
+        box = dict(status="measured", unit="mm", kind="tight",
+                   min=dict(x=0, y=0, z=0), max=dict(x=3, y=4, z=1))
+        angle = dict(status="measured", value=0.5, unit="rad")
+        faces = [dict(face=i, body="solid", status="measured", orientation=dict(consistent=True),
+                      carrier=dict(kind="plane", analytic=True), measures=dict(bbox=box, area=area),
+                      caveats=[]) for i in range(6)]
+        faces[0]["carrier"] = dict(kind="cone", analytic=True, parameters=dict(half_angle=angle))
+        self.step.update(PLANE=5, CONICAL_SURFACE=1)
+        args = (dict(measure=dict(faces=faces)), self.report, "solid", {}, False)
+        with self.assertRaises(ValueError):
+            helper["face_checks"](*args)
+        self.assertTrue(helper["face_checks"](*args, single_cone=True).startswith("cone 0.5 "))
+        for target, change in [(self.step, dict(CONICAL_SURFACE=2)), (angle, dict(unit="deg")),
+                               (self.step, dict(PLANE=6)), (faces[1], dict(carrier=faces[0]["carrier"]))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                helper["face_checks"](*args, single_cone=True)
+
     def test_solidworks_multibody_requires_each_saved_solid(self):
         self.solidworks()
         self.model.update(bodies=2, regions=2, shells=2)
@@ -365,6 +384,48 @@ class ConversionTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 helper["preview"]("ipt")
             run.assert_not_called()
+
+    def test_thread_annotation_requires_one_note_and_one_cone(self):
+        self.inventor()
+        self.model["native.inventor.pm_dc_thread_definitions"] = 1
+        self.step.update(PLANE=2, CYLINDRICAL_SURFACE=2, CONICAL_SURFACE=1)
+        item = loss("inventor", "feature.thread-definition-partial")
+        item["code"]["value"]["kind"] = "feature_history_retained"
+        item["message"] = ("Transferred 1 Inventor thread annotation(s) with face selections that are native "
+                           "or historical; class, unresolved sizing, handedness, and termination operands "
+                           "remain native.")
+        self.source["losses"] = [item]
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(self.source, dict(losses=[item, item])),
+                               (self.step, dict(CONICAL_SURFACE=2)), (self.step, dict(VERTEX_LOOP=1)),
+                               (item, dict(message=item["message"] + " Missing faces.")),
+                               (item["code"]["value"], dict(kind="geometry_not_transferred"))]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
+    def test_thread_note_owner_and_input_collection_must_match(self):
+        note = dict(save_version_major=23, segment_token="a", standard="Metric", designation="M8",
+                    header=dict(owner=dict(index=4, qualified=True)))
+        prop = dict(id="p", segment_token="a", save_version_major=23, record_ordinal=10,
+                    kind=dict(family="face_collection"))
+        source = dict(id="inventor:pmdc:feature#a-3", segment_token="a", save_version_major=23, record_ordinal=3,
+                      properties=dict(references=[dict(index=11, qualified=True)]))
+        face = dict(picks=dict(kind="unread"), at=dict(kind="input"), native=["p"])
+        spec = dict(standard=dict(standard="Metric", size=dict(kind="literal", value="M8")))
+        feature = dict(id="inventor:design:feature#a-3", native_ref=source["id"],
+                       suppressed=dict(kind="literal", value=False),
+                       definition=dict(operation=dict(kind="thread", value=dict(face=face, spec=spec))))
+        features = [dict(definition=dict(operation=dict(kind="revolve"))), feature,
+                    dict(definition=dict(operation=dict(kind="chamfer")))]
+        native = dict(pm_dc_thread_definitions=[note], pm_dc_feature_properties=[prop], pm_dc_features=[source])
+        doc = dict(native=dict(inventor=native), design=dict(features=features))
+        verify = blends["verify_thread"]
+        verify(doc)
+        for target, change in [(note, dict(designation="M6")), (note["header"]["owner"], dict(index=2)),
+                               (prop, dict(record_ordinal=3)), (source, dict(segment_token="b")),
+                               (face, dict(at=dict(kind="output"))), (feature["suppressed"], dict(value=True))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify(doc)
 
     def test_native_constraints_need_both_warnings_and_no_geometry_loss(self):
         self.inventor()

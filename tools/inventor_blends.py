@@ -214,8 +214,9 @@ def checked_part(doc, report, body, entities, version):
     product, = doc["model"]["product_definitions"]
     active, = doc["native"]["inventor"]["active_carrier"]
     link, = doc["native"]["inventor"]["body_native_keys"]
+    schema = {22: 41, 23: 42, 24: 43, 25: 43}[version]
     require(active["enabled"] is True and active["family"] == "asm" and active["state"] == "selected"
-            and active["segment_version_major"] == version and active["schema"] == (41 if version == 22 else 43)
+            and active["segment_version_major"] == version and active["schema"] == schema
             and link["source_brep"] == f'B{active["segment_token"]}:record:{active["record_ordinal"]}'
             and link["body"] == solid["id"] == body["body"] and solid["kind"] == "solid"
             and product["kind"] == "part" and product["bodies"] == [solid["id"]]
@@ -261,6 +262,38 @@ def verify_symmetry(doc, report, warnings):
             and {(w["code"]["value"]["code"], w["message"]) for w in warnings} == expected)
 
 
+def verify_thread(doc):
+    """Corroborate a retained note on a revolved solid, not a modeled helix."""
+    native = doc["native"]["inventor"]
+    note, = native["pm_dc_thread_definitions"]
+    features = doc["design"]["features"]
+    operations = [f["definition"]["operation"]["kind"] for f in features]
+    require([k for k in operations if k not in ("datum", "sketch")] == ["revolve", "thread", "chamfer"])
+    feature = features[operations.index("thread")]
+    thread = feature["definition"]["operation"]["value"]
+    token = note["segment_token"]
+    owner = note["header"]["owner"]
+    suffix = f'{token}-{owner["index"] - 1}'
+    require(note["save_version_major"] == 23 and owner["qualified"] is True and owner["index"] > 0
+            and feature["id"] == f"inventor:design:feature#{suffix}"
+            and feature["native_ref"] == f"inventor:pmdc:feature#{suffix}"
+            and feature["suppressed"] == {"kind": "literal", "value": False}
+            and thread["face"]["picks"] == {"kind": "unread"}
+            and thread["face"]["at"] == {"kind": "input"}
+            and note["standard"] and note["designation"]
+            and thread["spec"]["standard"] == {"standard": note["standard"],
+                                                "size": {"kind": "literal", "value": note["designation"]}})
+    prop, = thread["face"]["native"]
+    selection = indexed(native["pm_dc_feature_properties"])[prop]
+    source = indexed(native["pm_dc_features"])[feature["native_ref"]]
+    require(source["segment_token"] == selection["segment_token"] == token
+            and source["save_version_major"] == selection["save_version_major"] == 23
+            and source["record_ordinal"] == owner["index"] - 1
+            and source["properties"]["references"][0] == {
+                "index": selection["record_ordinal"] + 1, "qualified": True}
+            and selection["kind"]["family"] == "face_collection")
+
+
 def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24):
     """Match the selected ASM trims (mm) to their saved PmGraphics boxes (cm)."""
     body, = measured["bodies"]
@@ -268,7 +301,7 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24):
     # Long, thin parts can have unresolved principal directions. None of
     # these axes supply the part placement, scale, or a displayed dimension.
     require(measured["caveats"] == [] and summary["work"]["exhausted"] is False
-            and (summary["unavailable"] == {} or version == 24 and
+            and (summary["unavailable"] == {} or version in (23, 24) and
                  summary["unavailable"] == {"undefined": {"mass.principal-axes-degenerate": 2}})
             and tight_bounds(summary["bbox"]) == tight_bounds(body["bbox"]))
     geometry = checked_part(doc, report, body, entities, version)
@@ -290,6 +323,8 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24):
             and len({(g["segment_token"], g["parent_reference"]) for g in graphics.values()}) == 1
             and len({g["surface_reference"] for g in graphics.values()}) == len(faces))
     kinds = {"plane": 1161822208, "cylinder": 1178599424}
+    if version == 23:
+        kinds["cone"] = 1212153856
     for face in entities["faces"]:
         name, carrier = face["face"], face["carrier"]
         g = graphics[links[name]["asm_face_key"]]
