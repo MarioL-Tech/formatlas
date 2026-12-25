@@ -7,9 +7,11 @@ mod properties;
 use crate::{
     cad_renderer::{CadMesh, explode::Placement},
     component_tree,
-    loaders::Job,
+    loaders::{Job, LoadResult},
     step::Component,
 };
+
+type Pick = Box<dyn FnOnce() -> LoadResult<Option<usize>> + Send>;
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -20,6 +22,7 @@ pub(super) struct Panel {
     hidden: HashSet<usize>,
     pub visible: Option<Arc<[Range<usize>]>>,
     pub(super) pending: Option<Job<Option<usize>>>,
+    queued: Option<Pick>,
     properties: properties::Properties,
 }
 
@@ -45,27 +48,55 @@ impl Panel {
         plane: glam::Vec4,
         placements: Option<Arc<[Placement]>>,
     ) {
-        if self.pending.is_some() {
-            return;
-        }
         let mesh = mesh.clone();
         let visible = self.visible.clone();
-        self.pending = Some(Job::spawn(ctx, move || {
-            let CadMesh::Step(model) = mesh.as_ref() else {
-                return Ok(None);
-            };
-            Ok(super::pick::occurrence(
-                model,
-                visible.as_deref(),
-                origin,
-                direction,
-                plane,
-                placements.as_deref(),
-            ))
-        }));
+        self.submit_pick(
+            ctx,
+            Box::new(move || {
+                let CadMesh::Step(model) = mesh.as_ref() else {
+                    return Ok(None);
+                };
+                Ok(super::pick::occurrence(
+                    model,
+                    visible.as_deref(),
+                    origin,
+                    direction,
+                    plane,
+                    placements.as_deref(),
+                ))
+            }),
+        );
+    }
+
+    fn submit_pick(&mut self, ctx: &egui::Context, pick: Pick) {
+        // Keep only the latest click behind a running triangle scan.
+        if self.pending.is_some() {
+            self.queued = Some(pick);
+        } else {
+            self.pending = Some(Job::spawn(ctx, pick));
+        }
+    }
+
+    fn poll_pick(&mut self, ctx: &egui::Context, rows: &[Component]) {
+        let Some(result) = self.pending.as_ref().and_then(Job::poll) else {
+            return;
+        };
+        self.pending = None;
+        if let Some(pick) = self.queued.take() {
+            // Never flash the obsolete hit or clear selection for an old miss.
+            self.submit_pick(ctx, pick);
+        } else if let Ok(index) = result {
+            if let Some(i) = index {
+                self.reveal(rows, i);
+            } else {
+                self.selected = None;
+            }
+            ctx.request_repaint();
+        }
     }
 
     pub fn cancel_pick(&mut self) {
+        self.queued = None;
         self.pending = None;
     }
 
@@ -193,17 +224,7 @@ impl Panel {
         dimensions: Option<&super::Dimensions>,
     ) -> Option<String> {
         let rows = &model.components;
-        if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
-            self.pending = None;
-            if let Ok(index) = result {
-                if let Some(i) = index {
-                    self.reveal(rows, i);
-                } else {
-                    self.selected = None;
-                }
-                ui.ctx().request_repaint();
-            }
-        }
+        self.poll_pick(ui.ctx(), rows);
         if !self.open || rows.is_empty() {
             return None;
         }
@@ -280,6 +301,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rapid_picks_run_only_first_and_last_and_apply_only_last() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+
+        let ctx = egui::Context::default();
+        let rows = [0, 1, 1].map(|depth| Component {
+            depth,
+            indices: 0..3,
+            name: "Repeated".into(),
+        });
+        for (first, last) in [(Some(1), None), (None, Some(2))] {
+            let mut panel = Panel {
+                selected: Some(0),
+                ..Panel::default()
+            };
+            let (tx, rx) = mpsc::channel();
+            for i in 0..100 {
+                let tx = tx.clone();
+                panel.submit_pick(
+                    &ctx,
+                    Box::new(move || {
+                        tx.send(i).unwrap();
+                        Ok(if i == 0 { first } else { last })
+                    }),
+                );
+            }
+            drop(tx);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while panel.pending.is_some() {
+                assert!(Instant::now() < deadline);
+                assert_eq!(panel.selected, Some(0));
+                assert!(!panel.open);
+                panel.poll_pick(&ctx, &rows);
+                std::thread::yield_now();
+            }
+            assert!(panel.queued.is_none());
+            assert_eq!(rx.try_iter().collect::<Vec<_>>(), [0, 99]);
+            assert_eq!(panel.selected, last);
+            assert_eq!(panel.open, last.is_some());
+        }
+    }
+
+    #[test]
     fn saved_visibility_replaces_manual_filter_and_clears_pick() {
         let rows =
             [(0, 0..12), (1, 0..3), (1, 3..6), (1, 6..9), (1, 9..12)].map(|(depth, indices)| {
@@ -297,10 +363,14 @@ mod tests {
         assert_eq!(panel.apply(&rows, Action::Isolate).as_deref(), Some("0001"));
         assert_eq!(panel.apply_saved_visibility(&rows, &mask), "1101");
         panel.selected = Some(2);
-        panel.pending = Some(Job::spawn(&egui::Context::default(), || Ok(Some(2))));
+        let ctx = egui::Context::default();
+        panel.submit_pick(&ctx, Box::new(|| Ok(Some(2))));
+        panel.submit_pick(&ctx, Box::new(|| Ok(Some(4))));
+        assert!(panel.queued.is_some());
         assert_eq!(panel.apply_saved_visibility(&rows, &mask), "1101");
         assert!(panel.selected.is_none());
         assert!(panel.pending.is_none());
+        assert!(panel.queued.is_none());
         assert_eq!(panel.apply_saved_visibility(&rows, &[false; 4]), "0000");
         assert_eq!(panel.visible.as_deref(), Some(&[][..]));
         assert_eq!(panel.apply(&rows, Action::All).as_deref(), Some(""));
