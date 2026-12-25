@@ -360,6 +360,59 @@ class ConversionTests(unittest.TestCase):
             kernel_unknown_records=0, kernel_unknown_surface_faces=0,
         )
 
+    def test_incomplete_inventor_sector_stops_before_conversion(self):
+        with patch.object(Path, "stat", return_value=Mock(st_size=4095)), patch("subprocess.run") as run:
+            with self.assertRaises(SystemExit):
+                helper["preview"]("ipt")
+            run.assert_not_called()
+
+    def test_native_constraints_need_both_warnings_and_no_geometry_loss(self):
+        self.inventor()
+        self.model["design.sketch_constraints"] = 2
+        self.step.update(PLANE=3, CYLINDRICAL_SURFACE=2)
+        summary, detail = [loss("inventor", "sketch." + name + "-native")
+                           for name in ("constraint-map", "design-constraint")]
+        assumed = loss("inventor", "feature.result-body-assumed")
+        for item in (summary, detail, assumed):
+            item["code"]["value"]["kind"] = "feature_history_retained"
+        self.source["losses"] = [summary, detail]
+        self.assertTrue(supported(self.report, "ipt"))
+        for extra in ([summary], [detail], [detail, detail], [summary, summary],
+                      [summary, detail, assumed]):
+            with patch.dict(self.source, losses=extra):
+                self.assertFalse(supported(self.report, "ipt"))
+        with patch.dict(detail["code"]["value"], kind="geometry_not_transferred"):
+            self.assertFalse(supported(self.report, "ipt"))
+
+    def test_symmetry_warning_matches_native_operands_and_sketch(self):
+        self.model["design.sketch_constraints"] = 1
+        name = "inventor:design:sketch-constraint#seg-9"
+        ref = "inventor:pmdc:sketch-constraint#seg-9"
+        entities = [dict(id=f"inventor:design:sketch-entity#seg-{i}", sketch="profile") for i in range(3)]
+        kind = {k: dict(index=i, qualified=True) for i, k in enumerate(("first", "second", "axis"), 1)}
+        kind["form"] = "symmetric"
+        record = dict(id=ref, segment_token="seg", record_ordinal=9, save_version_major=22, kind=kind)
+        value = dict(kind="inventor:symmetric", operands=[dict(kind="entity", value=e["id"]) for e in entities],
+                     values=[])
+        c = dict(id=name, native_ref=ref, sketch="profile", relation=dict(kind="native", value=value))
+        doc = dict(design=dict(sketch_constraints=[c], sketch_entities=entities),
+                   native=dict(inventor=dict(pm_dc_sketch_constraints=[record])))
+        summary = loss("inventor", "sketch.constraint-map-native")
+        summary["message"] = ("Transferred 1 Inventor sketch relation(s) as native relations with their "
+                              "operands: the constraint maps stay native, their locus semantics outside "
+                              "the solved solver hints unresolved.")
+        detail = loss("inventor", "sketch.design-constraint-native")
+        detail["message"] = (f"Sketch constraint {name} (inventor:symmetric): Native relation semantics "
+                             "and source details without a typed home are not stated.")
+        verify = blends["verify_symmetry"]
+        verify(doc, self.report, [detail, summary])
+        for target, change in [(kind["first"], dict(index=2)), (kind["axis"], dict(qualified=False)),
+                               (record, dict(save_version_major=24)), (entities[2], dict(sketch="other")),
+                               (value, dict(kind="inventor:parallel")), (summary, dict(message="unresolved")),
+                               (detail, dict(message=detail["message"] + " Missing body."))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify(doc, self.report, [summary, detail])
+
     def test_only_parameter_display_units_can_request_extra_scale_checks(self):
         self.inventor()
         self.model["design.parameters"] = 12

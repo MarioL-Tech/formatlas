@@ -56,6 +56,16 @@ literals or a missing face block this path.
 This was verified on six [shelving parts](https://github.com/autodesk-platform-services/aps-inventor-configurator/tree/732cf787d220f22b3758f578a05a5d67d7f56ef8/UpdateIPTParam/Shelving)
 with 104 faces and 46 holes. It does not enable the shelving assembly.
 
+### Saved sketch symmetry
+
+Selected version-22 parts can open even when the converter cannot
+replay symmetric sketch constraints. Formatlas matches each warning to
+the saved relation, its two operands and its axis in the same sketch.
+It checks the selected solid against the saved graphics bounds as above,
+then verifies each trimmed plane and cylinder against the conversion.
+Two distinct faces may share a plane. This previews the saved solid,
+not a rebuilt sketch, and does not enable native measurements.
+
 ### Saved blends
 
 Selected Inventor 2021 parts also have up to four internal circular

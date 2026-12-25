@@ -88,6 +88,10 @@ INVENTOR_RSE = {
     ("inventor", code, "warning", "record_not_typed")
     for code in ("rse.auxiliary-section-untyped", "rse.segment-pair-untyped")
 }
+INVENTOR_RELATIONS = INVENTOR_RSE | {
+    ("inventor", code, "warning", "feature_history_retained")
+    for code in ("sketch.constraint-map-native", "sketch.design-constraint-native")
+}
 INVENTOR_EXPORT = EXPORT | {
     ("step", "pmi.annotation-not-written", "warning"),
     ("step", "asset.document-omitted", "info"),
@@ -556,6 +560,12 @@ def parameter_units(report):
             if loss["code"]["value"]["code"] == "parameter.display-unit-assumed"]
 
 
+def native_relations(report):
+    return [loss for loss in report["decode_report"]["losses"]
+            if loss["code"]["value"]["code"] in ("sketch.constraint-map-native",
+                                                 "sketch.design-constraint-native")]
+
+
 def parameter_display_only(report, warnings):
     # This warning concerns parameter text. Never accept unknown geometry
     # units, display-unit conflicts, or assumptions about expression values.
@@ -743,6 +753,16 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
                 decode_policy = INVENTOR_ANALYTIC
         elif blends:
             return False
+        elif relations := native_relations(report):
+            # Provisional only. Match the warnings to the original symmetric
+            # constraints and check each saved trim before emitting a preview.
+            if not (2 <= len(relations) <= model.get("design.sketch_constraints", 0) + 1
+                    and sum(l["code"]["value"]["code"] == "sketch.constraint-map-native"
+                            for l in relations) == 1
+                    and 0 < step.get("PLANE", 0) < model["faces"] <= FACE_LIMIT
+                    and 0 < step.get("CYLINDRICAL_SURFACE", 0) <= model["faces"] - step["PLANE"]):
+                return False
+            decode_policy = INVENTOR_RELATIONS
         elif warnings := parameter_units(report):
             if not parameter_display_only(report, warnings):
                 return False
@@ -792,7 +812,7 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         and step["EDGE_CURVE"] + poles == model["edges"]
         and step["ORIENTED_EDGE"] + poles == model["coedges"]
         and step["VERTEX_POINT"] == model["vertices"]
-        and allowed(decode_losses, decode_policy, match_kind=legacy)
+        and allowed(decode_losses, decode_policy, match_kind=legacy or decode_policy is INVENTOR_RELATIONS)
         and allowed(export_losses, export_policy)
     )
 
@@ -814,6 +834,10 @@ def measure(report, extension, *selectors):
 
 
 def preview(extension, *, legacy_body=None, sketch=False):
+    # Only CFB3 Inventor parts are supported. The converter can otherwise
+    # accept a truncated last sector when the missing bytes are padding.
+    if extension == "ipt" and Path("/input.ipt").stat().st_size % 512:
+        sys.exit(UNSUPPORTED)
     report = Path("/tmp/report.json")
     step = Path("/tmp/part.step")
     cache_app = solidcraft_cache("/input.sc") if extension == "sc" else None
@@ -837,7 +861,8 @@ def preview(extension, *, legacy_body=None, sketch=False):
     if extension in volume_formats:
         measured = legacy_body if legacy else measure(report, extension)
         args.append(str(saved_volume(measured, result, volume_formats[extension])))
-        if legacy or (extension == "ipt" and parameter_units(result)):
+        relations = native_relations(result) if extension == "ipt" else []
+        if legacy or relations or (extension == "ipt" and parameter_units(result)):
             body, = measured["measure"]["bodies"]
             entities = measure(report, extension, "--faces")
             faces = entities["measure"]
@@ -853,11 +878,15 @@ def preview(extension, *, legacy_body=None, sketch=False):
                 import inventor_blends
                 if not allowed(entities["decode_report"]["losses"], INVENTOR_RSE, match_kind=True):
                     sys.exit(UNSUPPORTED)
-                inventor_blends.verify_scale(inventor_blends.read_geometry(result), result,
-                                             measured["measure"], faces, tight_bounds)
+                doc = inventor_blends.read_geometry(result)
+                if relations:
+                    inventor_blends.verify_symmetry(doc, result, relations)
+                inventor_blends.verify_scale(doc, result, measured["measure"], faces, tight_bounds,
+                                             version=22 if relations else 24)
             args.append(body_checks([body]))
             args.append(face_checks(entities, result, body["body"], {}, False,
-                                    shared_planes=legacy, shared_cylinders=extension == "ipt"))
+                                    shared_planes=legacy or bool(relations),
+                                    shared_cylinders=extension == "ipt"))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends

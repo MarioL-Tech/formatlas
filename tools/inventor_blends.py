@@ -215,7 +215,7 @@ def checked_part(doc, report, body, entities, version):
     active, = doc["native"]["inventor"]["active_carrier"]
     link, = doc["native"]["inventor"]["body_native_keys"]
     require(active["enabled"] is True and active["family"] == "asm" and active["state"] == "selected"
-            and active["segment_version_major"] == version and active["schema"] == 43
+            and active["segment_version_major"] == version and active["schema"] == (41 if version == 22 else 43)
             and link["source_brep"] == f'B{active["segment_token"]}:record:{active["record_ordinal"]}'
             and link["body"] == solid["id"] == body["body"] and solid["kind"] == "solid"
             and product["kind"] == "part" and product["bodies"] == [solid["id"]]
@@ -223,16 +223,55 @@ def checked_part(doc, report, body, entities, version):
     return g
 
 
-def verify_scale(doc, report, measured, entities, tight_bounds):
+def verify_symmetry(doc, report, warnings):
+    """Only native symmetric sketch relations, not missing result geometry."""
+    design = doc["design"]
+    constraints = indexed(design["sketch_constraints"])
+    require(len(constraints) == report["check_report"]["entity_counts"]["design.sketch_constraints"])
+    native = indexed(doc["native"]["inventor"]["pm_dc_sketch_constraints"])
+    entities = indexed(design["sketch_entities"])
+    expected = set()
+    for name, constraint in constraints.items():
+        relation = constraint["relation"]
+        if relation["kind"] != "native":
+            continue
+        record = native[constraint["native_ref"]]
+        token = record["segment_token"]
+        suffix = f'{token}-{record["record_ordinal"]}'
+        require(record["save_version_major"] == 22 and record["kind"]["form"] == "symmetric"
+                and name == f"inventor:design:sketch-constraint#{suffix}"
+                and record["id"] == f"inventor:pmdc:sketch-constraint#{suffix}")
+        operands = []
+        for field in ("first", "second", "axis"):
+            ref = record["kind"][field]
+            key = f'inventor:design:sketch-entity#{token}-{ref["index"] - 1}'
+            require(ref["qualified"] is True and ref["index"] > 0
+                    and entities[key]["sketch"] == constraint["sketch"])
+            operands.append({"kind": "entity", "value": key})
+        require(relation["value"] == {"kind": "inventor:symmetric", "operands": operands, "values": []})
+        expected.add(("sketch.design-constraint-native",
+                      f"Sketch constraint {name} (inventor:symmetric): Native relation semantics "
+                      "and source details without a typed home are not stated."))
+    require(expected)
+    expected.add(("sketch.constraint-map-native",
+                  f"Transferred {len(expected)} Inventor sketch relation(s) as native relations with their "
+                  "operands: the constraint maps stay native, their locus semantics outside the solved "
+                  "solver hints unresolved."))
+    require(len(warnings) == len(expected)
+            and {(w["code"]["value"]["code"], w["message"]) for w in warnings} == expected)
+
+
+def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24):
     """Match the selected ASM trims (mm) to their saved PmGraphics boxes (cm)."""
     body, = measured["bodies"]
     summary = measured["document"]
     # Long, thin parts can have unresolved principal directions. None of
     # these axes supply the part placement, scale, or a displayed dimension.
     require(measured["caveats"] == [] and summary["work"]["exhausted"] is False
-            and summary["unavailable"] in ({}, {"undefined": {"mass.principal-axes-degenerate": 2}})
+            and (summary["unavailable"] == {} or version == 24 and
+                 summary["unavailable"] == {"undefined": {"mass.principal-axes-degenerate": 2}})
             and tight_bounds(summary["bbox"]) == tight_bounds(body["bbox"]))
-    geometry = checked_part(doc, report, body, entities, 24)
+    geometry = checked_part(doc, report, body, entities, version)
     native = doc["native"]["inventor"]
     active, = native["active_carrier"]
     require(active["selected_key"] == 0x80000001 + active["record_ordinal"])
@@ -259,7 +298,7 @@ def verify_scale(doc, report, measured, entities, tight_bounds):
                 and faces[name]["surface"] == carrier["surface"]
                 and surface["kind"] == "solved" and carrier["placement"] == {"class": "identity"}
                 and surface["value"]["kind"] == carrier["kind"] in kinds
-                and g["segment_version_major"] == 24 and g["parent_reference_qualified"] is True
+                and g["segment_version_major"] == version and g["parent_reference_qualified"] is True
                 and g["parent_reference"] > 0 and g["surface_reference"] > 0
                 and g["state"] == g["visibility_state"] == 0 and g["flags"] == kinds[carrier["kind"]])
         bounds = tight_bounds(face["measures"]["bbox"])
