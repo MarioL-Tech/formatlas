@@ -398,6 +398,14 @@ STEP reader and matches local placements against the original transfer.
   retain blue. This is not transparency support: the 50.2% transparency
   in the NIST CTC-02 AP242 sample belongs to an item explicitly listed
   in an invisibility record, not evidence for a visible translucent part.
+- **CAD-13 — faster display edges (#120):** group large ranges by
+  their smaller endpoint ID before sorting incident corners. Small
+  leaves keep the original sort. Across five runs on a synthetic
+  2,996,352-triangle grid, median CPU edge preparation fell from
+  1,722 to 415 ms. This is not file-open time. Checked 3,600 independent
+  edge sets and matched per-leaf wire and crease endpoints on CATIA
+  FTC-06, Inventor CTC-05 and the nested yaw assembly. Non-GUI checks
+  only. The temporary table uses four bytes per vertex slot.
 - **CAD-13 — [3D display styles](https://github.com/MarioL-Tech/formatlas/pull/106):**
   match exact display mesh endpoints per occurrence, including across normal
   seams. Outline borders, non-manifold edges and bends over 30°. CAD
