@@ -880,7 +880,7 @@ _R21_HEADER = (b'OSMX\xa4\x82\x00G\x00\x00\x00NOTHING-CNEXTINFOS-UpdateVersion-S
                b'SafeEarlyBlock-StrongEarly&V5R21SP0HF0 built on 04-14-2011.20.00\xe7\x04')
 
 
-def _pad_output(body, kinds, fields, owned):
+def _pad_output(body, kinds, fields, owned, *, sketch_group=None):
     """Follow one Pad to its owned Solid and back to the single hidden sketch."""
     def only(kind):
         ident, = (i for i, name in kinds.items() if name == kind)
@@ -890,7 +890,12 @@ def _pad_output(body, kinds, fields, owned):
     output = fields(pad, body, _FtrList=tuple, Direction=int, ResultOUT=int, EndLimit=int,
                     Profile=int, StartLimit=int, SymRel=int, ThickThin1=int, ThickThin2=int)
     members = output.pop('_FtrList', ())
-    _require(len(members) == len(set(members)) == 11 and sketch in members
+    if sketch_group is None:
+        _require(len(members) == 11 and sketch in members)
+    else:
+        _require(len(members) == 9 and sketch not in members)
+        owned(sketch, sketch_group)
+    _require(len(members) == len(set(members))
              and output.get('ResultOUT') == solid and output.get('Profile') == profile
              and output.get('Direction') == only('Axis1') and output.get('SymRel') == only('RelationSymetric')
              and len(set(output.values())) == 8 and set(output.values()) <= set(members))
@@ -948,14 +953,19 @@ def _socket_history(body, kinds, fields, owners):
     return steps
 
 
-def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, high, socket):
+def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, high, socket, box=False):
     """One direct Solid with empty sibling, a single Pad, or a linked socket history."""
     entities = _unique_entities(rows)
     classes = ('CATCatalogManager', 'MechanicalPart', 'HybridBody', 'DefaultValuesBag',
                'MechanicalPartProperties', 'VOLUME', 'AREA', 'MASS') + ('GSMPlane', 'GSMInternal')*3
     kinds = {i: _class_name(prt, info, catalog) for i, info in entities.items()}
+    if box:
+        classes = classes[:2] + ('GSMTool', 'MechanicalTool') + classes[3:]
     _require(tuple(kinds.values())[:len(classes)] == classes)
-    _, part, body, defaults, properties, volume, area, mass, *construction = list(entities)[:len(classes)]
+    base = list(entities)[:len(classes)]
+    if box:
+        _require(not socket and sibling == base.pop(2) and high == max(entities)+1)
+    _, part, body, defaults, properties, volume, area, mass, *construction = base
     objects = [graph.frame(9) for _ in rows]
     _require(graph.at == graph.end and all(r.at < r.end for r in objects))
 
@@ -994,8 +1004,8 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
             owners[ident] = parent
         steps = _socket_history(body, kinds, fields, owners)
         current = result = steps[-1]
-    elif sibling is None:
-        _require(high == max(entities))
+    elif sibling is None or box:
+        _require(box or high == max(entities))
         allowed = {'PRTSketch', 'SolveManager', 'SketchSupport', '2DAxis_Origin', '2DAxis_HDirection',
                    '2DAxis_VDirection', '2DLine', '2DPoint', '2DCircle', 'ConstraintDYS', 'LENGTH',
                    'Pad', 'Solid', 'Limit', 'PrismLimitType', 'Profile', 'Axis1', 'RelationSymetric',
@@ -1005,7 +1015,10 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
             i = entities[ident][0]
             _owned_payload(prt, entities[ident], sources[i], objects[i], parent)
 
-        result, _ = _pad_output(body, kinds, fields, owned)
+        result, sketch = _pad_output(body, kinds, fields, owned, sketch_group=sibling)
+        if box:
+            children = (*planes, sibling, body, properties)
+            _require(fields(sibling, part, _FtrList=tuple) == {'_FtrList': (sketch,)})
         current = result
     else:
         _require(high == 16 and tuple(kinds.values()) == classes + ('GSMTool', 'Solid'))
@@ -1019,24 +1032,34 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
                   _DefaultValuesObject=int, _PartProperties=int, _ReferencePlanes=tuple)
     _require(root == dict(MainTool=body, CurrentFeature=current, _FtrList=children,
                           _DefaultValuesObject=defaults, _PartProperties=properties, _ReferencePlanes=planes))
-    _require(fields(body, part, _FtrList=tuple).get('_FtrList') == (steps if socket else (result,)))
+    if box:
+        _require(fields(body, part, _FtrList=tuple, ResultOUT=_FieldOf) ==
+                 dict(_FtrList=(result,), ResultOUT=_FieldOf(result, 'ResultOUT')))
+    else:
+        _require(fields(body, part, _FtrList=tuple).get('_FtrList') == (steps if socket else (result,)))
     for plane, internal in zip(planes, construction[1::2]):
         _require(fields(plane, part, TypeObject=int).get('TypeObject') == internal)
-    values = fields(properties, part, _FtrList=tuple, ResultIN=int, Volume=int, WetArea=int, Mass=int)
-    _require(values == dict(_FtrList=(volume, mass, area), ResultIN=body, Volume=volume, WetArea=area, Mass=mass))
+    values = fields(properties, part, _FtrList=tuple, ResultIN=_FieldOf if box else int,
+                    Volume=int, WetArea=int, Mass=int)
+    source = _FieldOf(body, 'ResultOUT') if box else body
+    _require(values == dict(_FtrList=(volume, mass, area), ResultIN=source, Volume=volume, WetArea=area, Mass=mass))
 
-    # No overrides on the main path. Sketch styles are local to the
-    # hidden sketch; never interpret them as flags on the Pad.
+    # The box's tool has an appearance but no show override (C4).
+    # The hidden sketch's CD is local, not a flag on the Pad.
     for ident, kind in kinds.items():
         expected = []
         if ident in planes:
             expected.append(('VPGlobal', b'\x8e\xe9\x84\x09\0'))
-        if ident == sibling:
+        if box and ident == body:
+            expected = [('VPGlobal', b'\x8e\xea\x84\xc4\xff\1'), ('VPMesh', b'\x8e\xec\x84\3\xc3\xc3\xc3\0')]
+        if not box and ident == sibling:
             expected.append(('VPGlobal', b'\x8e\xea\x84\xc4\xff\0'))
-        if ident in planes or (sibling and ident == result):
+        if ident in planes or (sibling and not box and ident == result):
             expected.append(('FromArtToShape', b'\x83\x82'))
         if kind == 'PRTSketch':
-            expected = [('VPLine', b'\x8e\xeb\x84\x01\xff\xff\xff'), ('VPGlobal', b'\x8e\xea\x84\xcd\xff\0')]
+            if not box:
+                expected.append(('VPLine', b'\x8e\xeb\x84\x01\xff\xff\xff'))
+            expected.append(('VPGlobal', b'\x8e\xea\x84\xcd\xff\0'))
         if kind in ('SketchSupport', '2DAxis_Origin', '2DAxis_HDirection', '2DAxis_VDirection',
                     '2DLine', '2DPoint', '2DCircle', 'ConstraintDYS'):
             count = visual.integer('visual')-1
@@ -1057,7 +1080,7 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
             continue
         _require(visual.integer('visual') == 1+len(expected))
         for key, packet in expected:
-            index = visual.selector(extended_visual=sibling is None)
+            index = visual.selector(extended_visual=box or sibling is None)
             _require(index < len(catalog) and catalog[index] == key
                      and prt[visual.skip(len(packet)):visual.at] == packet)
     _require(visual.at == visual.end)
@@ -1139,7 +1162,7 @@ def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, h
 
 
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
-                     mixed=False, r21=False, socket=False, chamfer=False, compact=False) -> None:
+                     mixed=False, r21=False, socket=False, chamfer=False, compact=False, box=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -1196,7 +1219,7 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     if r21:
         if chamfer:
             return _chamfer_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high, compact)
-        return _check_r21(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling, high, socket)
+        return _check_r21(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling, high, socket, box)
     if mixed:
         _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3, 10)
                  and all(type(i) is int and 0 < i < 1 << 32 for i in datums)

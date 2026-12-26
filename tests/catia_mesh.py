@@ -408,6 +408,22 @@ class SavedDisplay(unittest.TestCase):
         with self.assertRaises(ValueError):
             reader.pad_roster(data, 30, surf, bounds)
 
+    def test_box_plane_checks_orientation_width_and_end_limits(self):
+        axes = [(-3., 3.), (-2., 2.), (-4., 4.)]
+        planes = list(reader.box_planes(axes))
+        self.assertEqual(len(planes), 6)
+        values = [-3., 2., 0., 0x5e, 1., 1., 0., 6., -4., 4.]
+        for _ in range(2):
+            values[0] = math.nextafter(values[0], -math.inf)
+        reader.check_box_plane(pack("<3dB6d", *values), *planes[0])
+        for i in range(len(values)):
+            bad = values.copy()
+            bad[i] = bad[i]-1 if i == 3 else math.nextafter(bad[i], -math.inf) if i == 0 else bad[i]+.001
+            with self.subTest(field=i), self.assertRaises(ValueError):
+                reader.check_box_plane(pack("<3dB6d", *bad), *planes[0])
+        with self.assertRaises(ValueError):
+            reader.check_box_plane(pack("<3dB2d", 0., 0., -4., 0xee, 1., 1.), *planes[-1])
+
     def test_packed_normal_axes_and_signed_components(self):
         # -X with two components, exact +Y and -Z, then +Z with two.
         def table(tags=b"\x81\x4b", words=4, a=8192, detail=.2):
