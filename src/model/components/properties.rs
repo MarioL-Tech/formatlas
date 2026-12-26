@@ -3,7 +3,9 @@ use crate::{dimensions::Dimensions, loaders::LoadResult, step::Geometry};
 use eframe::egui;
 
 pub(super) struct Selection {
-    index: usize,
+    pub(super) index: usize,
+    path: String,
+    parent: Option<usize>,
     mask: String,
     pub(super) leaves: usize,
     pub(super) shown: usize,
@@ -13,7 +15,7 @@ pub(super) struct Selection {
 
 impl Selection {
     pub(super) fn new(rows: &[Component], index: usize, hidden: &HashSet<usize>) -> Self {
-        let mut mask = String::new();
+        let mut mask = String::with_capacity(rows.len());
         let mut leaves = 0;
         let mut shown = 0;
         let mut visible_triangles = 0;
@@ -33,21 +35,10 @@ impl Selection {
             }
             mask.push(if visible { '1' } else { '0' });
         }
-        Self {
-            index,
-            mask,
-            leaves,
-            shown,
-            visible_triangles,
-            outside,
-        }
-    }
-
-    fn path(&self, rows: &[Component]) -> (String, Option<usize>) {
-        let mut depth = rows[self.index].depth;
-        let mut path = vec![rows[self.index].name.as_str()];
+        let mut depth = rows[index].depth;
+        let mut path = vec![rows[index].name.as_str()];
         let mut parent = None;
-        for (i, row) in rows[..self.index].iter().enumerate().rev() {
+        for (i, row) in rows[..index].iter().enumerate().rev() {
             if depth == 0 {
                 break;
             }
@@ -58,7 +49,16 @@ impl Selection {
             }
         }
         path.reverse();
-        (path.join(" › "), parent)
+        Self {
+            index,
+            path: path.join(" › "),
+            parent,
+            mask,
+            leaves,
+            shown,
+            visible_triangles,
+            outside,
+        }
     }
 }
 
@@ -91,11 +91,11 @@ impl Properties {
         &mut self,
         ui: &mut egui::Ui,
         model: &Geometry,
-        selection: Option<Selection>,
+        selection: Option<&Selection>,
         dimensions: Option<&Dimensions>,
     ) -> Option<usize> {
         let rows = &model.components;
-        self.update(selection.as_ref().filter(|_| dimensions.is_some()));
+        self.update(selection.filter(|_| dimensions.is_some()));
         let s = selection?;
         let mut jump = None;
         let height = if model.measure_source.is_some() {
@@ -114,10 +114,9 @@ impl Properties {
                         } else {
                             "Component"
                         };
-                        let (path, parent) = s.path(rows);
                         ui.horizontal_wrapped(|ui| {
                             ui.strong(format!("{kind} · #{}", s.index + 1));
-                            if let Some(i) = parent
+                            if let Some(i) = s.parent
                                 && ui
                                     .small_button(format!("Parent #{}", i + 1))
                                     .on_hover_text(format!("Select {}", rows[i].name))
@@ -126,7 +125,7 @@ impl Properties {
                                 jump = Some(i);
                             }
                         });
-                        ui.label(path);
+                        ui.label(&s.path);
                         ui.label(format!("Visible: {} / {}", s.shown, s.leaves))
                             .on_hover_text(
                                 "Visible components in this selection. Groups are not counted.",
@@ -155,7 +154,7 @@ impl Properties {
         &mut self,
         ui: &mut egui::Ui,
         model: &Geometry,
-        s: Selection,
+        s: &Selection,
         dimensions: Option<&Dimensions>,
     ) {
         let Some(dimensions) = dimensions else {
@@ -180,7 +179,7 @@ impl Properties {
                     model.length_unit,
                     s.mask.clone(),
                 ));
-                self.target = Some((s.index, s.mask));
+                self.target = Some((s.index, s.mask.clone()));
             }
         }
     }
@@ -216,7 +215,10 @@ mod tests {
         assert_eq!((group.leaves, group.shown, group.outside), (2, 1, true));
         assert_eq!(group.mask, "010");
         let part = Selection::new(&rows, 5, &hidden);
-        assert_eq!(part.path(&rows), ("Root › Pair › Block".into(), Some(4)));
+        assert_eq!(
+            (part.path.as_str(), part.parent),
+            ("Root › Pair › Block", Some(4))
+        );
         assert_eq!(part.mask, "001");
         assert_eq!(Selection::new(&rows, 2, &hidden).shown, 0);
         let root = Selection::new(&rows, 0, &hidden);
@@ -238,9 +240,50 @@ mod tests {
         ];
         for (i, (parent, triangles)) in expected.into_iter().enumerate() {
             let selection = Selection::new(&rows, i, &hidden);
-            assert_eq!(selection.path(&rows).1, parent);
+            assert_eq!(selection.parent, parent);
             assert_eq!(selection.visible_triangles, triangles);
         }
+    }
+
+    #[test]
+    fn selection_survives_redraws_but_not_changes_to_the_same_rows_visibility() {
+        use super::super::{Action, Panel};
+
+        let rows = rows();
+        let mut panel = Panel::default();
+        panel.reveal(&rows, 1);
+        panel.refresh_selection(&rows);
+        let mask = panel.selection.as_ref().unwrap().mask.as_ptr();
+        panel.refresh_selection(&rows);
+        assert_eq!(panel.selection.as_ref().unwrap().mask.as_ptr(), mask);
+
+        panel.apply_saved_visibility(&rows, &[false, true, true]);
+        panel.reveal(&rows, 1);
+        panel.refresh_selection(&rows);
+        let group = panel.selection.as_ref().unwrap();
+        assert_eq!((group.mask.as_str(), group.visible_triangles), ("010", 1));
+        panel.apply(&rows, Action::Isolate).unwrap();
+        assert!(panel.selection.is_none());
+        panel.reveal(&rows, 1);
+        panel.refresh_selection(&rows);
+        let group = panel.selection.as_ref().unwrap();
+        assert_eq!((group.mask.as_str(), group.visible_triangles), ("110", 4));
+        assert!(!group.outside);
+        panel.apply(&rows, Action::ExitIsolation).unwrap();
+        panel.reveal(&rows, 1);
+        panel.refresh_selection(&rows);
+        assert_eq!(panel.selection.as_ref().unwrap().mask, "010");
+
+        panel.reveal(&rows, 4);
+        panel.refresh_selection(&rows);
+        let other = panel.selection.as_ref().unwrap();
+        assert_eq!(
+            (other.path.as_str(), other.mask.as_str()),
+            ("Root › Pair", "001")
+        );
+        panel.selected = None;
+        panel.refresh_selection(&rows);
+        assert!(panel.selection.is_none());
     }
 
     #[test]
