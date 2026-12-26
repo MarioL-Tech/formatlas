@@ -783,6 +783,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   after packing, and both areas agree within 5 ppm. But the scenes
   declare 8,041 and 3,132 polygons while only 6,451 and 2,460 triangles
   are accounted for. A closed mesh alone does not explain the gaps.
+- **CAD-12 — NX MTC fasteners remain blocked:** the 91274A118 screw
+  has 14,036 triangles and all 39 partition vertices match within
+  0.000001 mm. But its 32 display groups run from 0 to 32 without
+  group 20. Even independently of that gap and a narrow triangle
+  with normal alignment 0.882, 405 directed segments lack a reverse
+  after seam comparison. The other three fasteners have only a plain
+  cached body, not the corroborating partition. Two contain actual
+  edges shorter than 0.00005 mm, not virtual comparison intervals.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22
@@ -951,6 +959,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   remain unverified.
 
 ### Older SOLIDWORKS parts
+
+- **CAD-12 — [saved chamfer history](solidworks.md#saved-solids-with-incomplete-sketch-history)
+  (#123).** The standalone version-11000 ArmRobot3DOF link opens as
+  a checked conversion. The 5,304 converted triangles and the separate
+  1,068-triangle assembly display match the same 16 analytic trims.
+  Independent volume and area: 2,038,650.264916 mm³ and 164,460.104448
+  mm². Rejected 1,552 altered state/container cases on this route and
+  114 altered face checks. One new result among 73 public parts; both
+  supplied parts unchanged. Non-GUI checks only. No native dimensions.
 
 - **CAD-12 — [saved solids with incomplete sketch history](solidworks.md#saved-solids-with-incomplete-sketch-history)
   (#111).** The BALL-E servo arm and ArmRobot3DOF base open as checked
