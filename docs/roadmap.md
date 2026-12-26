@@ -40,31 +40,40 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `11f12f8` (#128), the package passed 193 Rust and 151 Python
-tests. The following checks are separate from that total. The desktop
-gate is still open; do not infer acceptance from a package build.
+At `b8a9edf` (#134), the package passed 200 Rust and 157 Python
+tests. Three tests in `src/cad_open.rs` use the same background file job
+as opening a tab. With the helpers on PATH, run
+`cargo test --locked cad_open:: -- --include-ignored`. They check
+mixed-case IGES and FreeCAD, the 20 × 14 × 6 mm IGES display bounds,
+original measurement source, component export eligibility, GLB and 3MF
+units, a required-extension refusal, DXF model geometry and unchanged
+source bytes. No window is created. The desktop gate is still open.
 
 | Deliverable | Evidence checked | Remaining gate |
 | --- | --- | --- |
 | Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: #123–125. The toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles. | BALL-E still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
-| Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06; `tools/nx_display.py` loaded CTC-01. These are existing layouts. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08 and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
+| Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06 and the new #129 stepped support (348 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
 | Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`. Package checks covered measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume and nested CSV. | Check export dialog, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
 | Faster assembly loading and interaction | `src/step.rs` and `src/model/pick.rs`: #126–127 benchmarks below. Package tests covered clipped and displaced picks and exact stream length. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness and interleaved meshes. |
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
-The offline matrix exercised the CAD branches of `src/main.rs` in a
-test build, not a window or the installed GUI. Of 64 inputs, 23 returned
-indexed meshes, five returned triangle files, two SOLIDWORKS assemblies
-had meshes and one had only structure. One CATProduct returned structure,
+The separate offline matrix exercised `Formatlas::load_file` in a
+test build, not a window or the installed GUI. All 64 earlier outcomes
+matched. The 16 additions included the Inventor washer and split collar,
+the five-part robot assembly and four standalone robot parts (three
+opened), plus new CATIA checks and aliases. Of 80 inputs, 32 returned
+indexed meshes, five returned triangle files, three SOLIDWORKS assemblies
+had meshes and one had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
 space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 29 refusals comprise 22 invalid-file
-controls and seven unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
-panel CATProduct, multi-component Fusion, stale SolidCraft and required
-3MF extensions. A refusal checks the boundary, not format support.
+Source hashes were unchanged. The 34 refusals comprise 22 invalid-file
+controls and 12 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+panel CATProduct, multi-component Fusion, stale SolidCraft, required
+3MF extensions, the CATIA spur gear, Inventor pivot pin, robot part 3
+and NX MTC plate and box. A refusal checks the boundary, not format support.
 
 ## Next and blocked
 
@@ -72,6 +81,16 @@ panel CATProduct, multi-component Fusion, stale SolidCraft and required
 and assemblies, Inventor and CATIA. CAD-01–08 evaluated readers; that
 did not finish CAD support.
 Keep measurement pins temporary and tab-local by default.
+
+- **Inventor rear coupling — research only:** the current two-state
+  body link checks pass, but the outer rims at opposite ends do not fit
+  the washer profile. Independent axial integration matched all six
+  face areas and volume (2,346.311742 mm³). A separate OCCT probe
+  matched all six trims, 6,860 triangles and 3,868 vertices. The extra
+  edge-inventory warning arises when the first feature's reference
+  slot 12 is nonzero; here it points to a Boolean property, not an
+  identified edge. Keep refused pending a separate profile with
+  warning, ownership, geometry and negative checks.
 
 - **CAD annotations (#118):** In 3D and DXF, open **Pinned** to add
   an editable note of up to 80 characters below a measured value. The
