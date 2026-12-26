@@ -107,8 +107,11 @@ to avoid double-counting. Visibility reflects this tab when you request
 the export. SOLIDWORKS assemblies instead export their saved Parts list.
 Neither inventory is a manufacturing BOM.
 
-Select a row to see its tree path, visible component count and display
-triangle count (including hidden descendants). On STEP assemblies,
+Select a row to see its tree path, component count and display triangle
+count. When a selection includes hidden parts, both counts show
+visible and total numbers. Use **Parent** (for example, **Parent #4**)
+to select the containing group without changing the search or visibility.
+Use it again to move up another level. On STEP assemblies,
 **Measure selection** checks the original CAD geometry without isolating
 the selection or changing your current measurement. It reports the size
 along the assembly axes for visible members only, plus area and volume

@@ -329,7 +329,10 @@ impl Panel {
                         selection = None;
                     }
                 }
-                self.properties.show(ui, model, selection, dimensions);
+                if let Some(parent) = self.properties.show(ui, model, selection, dimensions) {
+                    self.cancel_pick();
+                    self.reveal(rows, parent);
+                }
                 ui.separator();
                 let visible = self.visible_rows(rows);
                 if visible.is_empty() {

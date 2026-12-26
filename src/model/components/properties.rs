@@ -7,6 +7,7 @@ pub(super) struct Selection {
     mask: String,
     pub(super) leaves: usize,
     pub(super) shown: usize,
+    visible_triangles: usize,
     pub(super) outside: bool,
 }
 
@@ -15,6 +16,7 @@ impl Selection {
         let mut mask = String::new();
         let mut leaves = 0;
         let mut shown = 0;
+        let mut visible_triangles = 0;
         let mut outside = false;
         for (i, row) in rows.iter().enumerate() {
             if is_group(rows, i) {
@@ -26,6 +28,9 @@ impl Selection {
             outside |= !member && enabled;
             leaves += usize::from(member);
             shown += usize::from(visible);
+            if visible {
+                visible_triangles += row.indices.len() / 3;
+            }
             mask.push(if visible { '1' } else { '0' });
         }
         Self {
@@ -33,24 +38,27 @@ impl Selection {
             mask,
             leaves,
             shown,
+            visible_triangles,
             outside,
         }
     }
 
-    fn path(&self, rows: &[Component]) -> String {
+    fn path(&self, rows: &[Component]) -> (String, Option<usize>) {
         let mut depth = rows[self.index].depth;
         let mut path = vec![rows[self.index].name.as_str()];
-        for row in rows[..self.index].iter().rev() {
+        let mut parent = None;
+        for (i, row) in rows[..self.index].iter().enumerate().rev() {
             if depth == 0 {
                 break;
             }
             if row.depth < depth {
+                parent.get_or_insert(i);
                 path.push(&row.name);
                 depth = row.depth;
             }
         }
         path.reverse();
-        path.join(" › ")
+        (path.join(" › "), parent)
     }
 }
 
@@ -85,10 +93,11 @@ impl Properties {
         model: &Geometry,
         selection: Option<Selection>,
         dimensions: Option<&Dimensions>,
-    ) {
+    ) -> Option<usize> {
         let rows = &model.components;
         self.update(selection.as_ref().filter(|_| dimensions.is_some()));
-        let Some(s) = selection else { return };
+        let s = selection?;
+        let mut jump = None;
         let height = if model.measure_source.is_some() {
             215.0
         } else {
@@ -105,24 +114,41 @@ impl Properties {
                         } else {
                             "Component"
                         };
-                        ui.strong(format!("{kind} · #{}", s.index + 1));
-                        ui.label(s.path(rows));
+                        let (path, parent) = s.path(rows);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(format!("{kind} · #{}", s.index + 1));
+                            if let Some(i) = parent
+                                && ui
+                                    .small_button(format!("Parent #{}", i + 1))
+                                    .on_hover_text(format!("Select {}", rows[i].name))
+                                    .clicked()
+                            {
+                                jump = Some(i);
+                            }
+                        });
+                        ui.label(path);
                         ui.label(format!("Visible: {} / {}", s.shown, s.leaves))
                             .on_hover_text(
                                 "Visible components in this selection. Groups are not counted.",
                             );
-                        ui.weak(format!(
-                            "{} display triangles",
-                            rows[s.index].indices.len() / 3
-                        ))
+                        let total = rows[s.index].indices.len() / 3;
+                        ui.weak(if s.visible_triangles == total {
+                            format!("{total} display triangles")
+                        } else {
+                            format!(
+                                "{} / {total} display triangles visible",
+                                s.visible_triangles
+                            )
+                        })
                         .on_hover_text(
-                            "Full selection, including hidden components. Not a CAD face count.",
+                            "Component visibility only, before clipping. Not a CAD face count.",
                         );
                         if model.measure_source.is_some() && s.shown > 0 {
                             self.measure(ui, model, s, dimensions);
                         }
                     });
             });
+        jump
     }
 
     fn measure(
@@ -190,12 +216,31 @@ mod tests {
         assert_eq!((group.leaves, group.shown, group.outside), (2, 1, true));
         assert_eq!(group.mask, "010");
         let part = Selection::new(&rows, 5, &hidden);
-        assert_eq!(part.path(&rows), "Root › Pair › Block");
+        assert_eq!(part.path(&rows), ("Root › Pair › Block".into(), Some(4)));
         assert_eq!(part.mask, "001");
         assert_eq!(Selection::new(&rows, 2, &hidden).shown, 0);
         let root = Selection::new(&rows, 0, &hidden);
         assert_eq!(root.mask, "011");
         assert!(!root.outside);
+    }
+
+    #[test]
+    fn parent_is_the_actual_ancestor_even_when_names_and_ranges_repeat() {
+        let rows = rows();
+        let hidden = HashSet::from([2]);
+        let expected = [
+            (None, 4),
+            (Some(0), 1),
+            (Some(1), 0),
+            (Some(1), 1),
+            (Some(0), 3),
+            (Some(4), 3),
+        ];
+        for (i, (parent, triangles)) in expected.into_iter().enumerate() {
+            let selection = Selection::new(&rows, i, &hidden);
+            assert_eq!(selection.path(&rows).1, parent);
+            assert_eq!(selection.visible_triangles, triangles);
+        }
     }
 
     #[test]
