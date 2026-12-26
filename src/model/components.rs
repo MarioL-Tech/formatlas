@@ -23,6 +23,7 @@ pub(super) struct Panel {
     pub visible: Option<Arc<[Range<usize>]>>,
     pub(super) pending: Option<Job<Option<usize>>>,
     queued: Option<Pick>,
+    bounds: Arc<super::pick::Bounds>,
     properties: properties::Properties,
 }
 
@@ -50,6 +51,7 @@ impl Panel {
     ) {
         let mesh = mesh.clone();
         let visible = self.visible.clone();
+        let bounds = self.bounds.clone();
         self.submit_pick(
             ctx,
             Box::new(move || {
@@ -58,6 +60,7 @@ impl Panel {
                 };
                 Ok(super::pick::occurrence(
                     model,
+                    &bounds,
                     visible.as_deref(),
                     origin,
                     direction,
