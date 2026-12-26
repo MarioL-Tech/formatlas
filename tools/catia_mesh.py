@@ -7,7 +7,7 @@ import math
 import re
 import struct
 
-from catia_cgm import ChamferRing, CompactRing, Shell, Socket, Support, check_normal, check_ring, references
+from catia_cgm import ChamferRing, CompactRing, RootRing, Shell, Socket, Support, check_normal, check_ring, references
 from catia_visibility import check_visibility
 
 
@@ -460,7 +460,9 @@ def ring_directory(data, *, compact=False):
     return result
 
 
-def ring_scene(outer, display, main, surf, slot, *, compact=False):
+def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
+    compact = profile is CompactRing
+    root_style = profile is RootRing
     data = one(s for name, s in outer if name == "Data")
     part, geom, seen, graphics = [one(declarations(data, key)) for key in
                                   (b"CATPrtCont", b"CGMGeom", b"CATSeeBodyCont", b"CATCGRCont")]
@@ -469,31 +471,36 @@ def ring_scene(outer, display, main, surf, slot, *, compact=False):
     g = content(outer, data, geom, storage_only=True)
     require(g[0] == 1 and le(g, 1) == len(g)-5 and g[5:49] == (b"\x12\0\0\0" + b"2011Spring@3ds.com")*2
             and g[53:59] == struct.pack("<BBBHB", 1, 129, 24, slot, 23))
-    profile = CompactRing if compact else ChamferRing
     layout = profile(g, allocation_records(g, 71), slot)
     mid, r = layout.height/2, layout.outer+.1
     sphere = FRAME + struct.pack("<x5f", math.hypot(mid+.1, r, r), 0., mid, 0., 0.)
     h = 103 if compact else 252
-    ancestors = [le(main, p+28) for p in (9, 56, h)]
-    require(main[6:9] == b"\0\0\4" and all(main.startswith(sphere, p) for p in (9, 56, h, h+52))
-            and main[41:56] == b"\xff\3\1\0\0\xff\3\0\0\0\0\x62\0\x30\4"
+    tool = 205 if root_style else 56
+    ancestors = [le(main, p+28) for p in (9, tool, h)]
+    require(main[6:9] == (b"\0\0\5" if root_style else b"\0\0\4")
+            and all(main.startswith(sphere, p) for p in (9, tool, h, h+52))
+            and main[tool-9:tool] == b"\3\0\0\0\0\x62\0\x30\4"
             and main[h-9:h] == b"\1\0\0\0\0\x62\0\x30\4"
             and main[h+32:h+45] == b"\xff\3\1\0\0\xff\1\0\0\0\0\x95\xff"
             and main[h+49:h+52] == b"\0\x30\4" and le(main, h+80) == slot)
-    if compact:
-        require(main[88:94] == b"\xff\3\1\0\0\xff")
-    else:
-        require(main[88:95] == b"\xff\3\1\1\1\0\1"
-                and all(math.isfinite(x) for x in struct.unpack_from("<15f", main, 95))
-                and main[155:164] == b"\0\0\1\1\5\0\0\0\0"
-                and main[164:240] == struct.pack("<3f", 1, 1, 1) + struct.pack("<f12x", 1)*4
-                and main[240:243] == b"\1\0\xff")
+    styled = None if compact else (9 if root_style else tool)
+    for pos in (9, tool):
+        start = pos+32
+        if pos != styled:
+            require(main[start:start+6] == b"\xff\3\1\0\0\xff")
+            continue
+        style = main[start:start+155]
+        require(style[:7] == b"\xff\3\1\1\1\0\1"
+                and all(math.isfinite(x) for x in struct.unpack_from("<15f", style, 7))
+                and style[67:76] == b"\0\0\1\1\5\0\0\0\0"
+                and style[76:152] == struct.pack("<3f", 1, 1, 1) + struct.pack("<f12x", 1)*4
+                and style[152:] == b"\1\0\xff")
     end = h+45 + le(main, h+45)
     empty = b"\x62\0\0\x14" + FRAME[:-1] + struct.pack("<xxf20x", 1.) + b"\xff\xff\1\0\0\xff" + bytes(4)
     first = 0 if compact else 1
     require(main[end:] == bytes((1, first)) + empty + bytes((1, first+1)) + empty + struct.pack("<f", 1.))
     check_visibility(content(outer, data, part, companion=True), ancestors, r21=True,
-                     chamfer=True, compact=compact)
+                     chamfer=True, compact=compact, root_style=root_style)
     return main[h+84:end], surf, layout, False
 
 
@@ -521,7 +528,10 @@ def representation(data):
         return ring_scene(outer, display, main, surf, slots[0])
     if count == 1 and main[6:9] == b"\0\0\4" and main[41:51] == b"\xff\3\1\0\0\xff\3\0\0\0":
         require(ring_directory(data, compact=True) == outer)
-        return ring_scene(outer, display, main, surf, slots[0], compact=True)
+        return ring_scene(outer, display, main, surf, slots[0], profile=CompactRing)
+    if count == 1 and main[6:9] == b"\0\0\5" and main[41:48] == b"\xff\3\1\1\1\0\1":
+        require(ring_directory(data, compact=True) == outer)
+        return ring_scene(outer, display, main, surf, slots[0], profile=RootRing)
 
     def group(pos, prefix, children, frame=FRAME):
         require(main.startswith(prefix + frame, pos))
@@ -1628,9 +1638,11 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     require(len(used) == len(points) and len(curved) == len(normals))
     if chamfer:
         unique = sum(n for _, _, n in layout.rings)
-        require(width == 1 and len(points) == (200 if isinstance(layout, CompactRing) else 228)
+        require(width == 1 and len(points) == layout.handles
                 and len(set(points)) == len(layout.stations) == unique
                 and len(layout.bases) == 2 and len(triangles) == 2*unique)
+        if isinstance(layout, RootRing):
+            layout.check_seams(faces, points, normals)
     if stepped:
         require(len(triangles) == 348 and len(set(points)) == 176
                 and sum(s is not None for s in surfaces) == 8)

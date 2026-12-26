@@ -195,6 +195,7 @@ class ChamferRing(Shell):
     angle = math.radians(37.5)
     height, bore, outer, bevel = .5, 1.6, 3.5, .1875
     divisions = 30, 42
+    handles = 228
 
     @property
     def shoulder(self):
@@ -295,7 +296,39 @@ class ChamferRing(Shell):
         wall.sign = 1
 
 
+class RootRing(ChamferRing):
+    """Appearance on the part root, with split handles along half-turn seams."""
+    handles = 236
+
+    @staticmethod
+    def check_seams(faces, points, normals):
+        # A cap can borrow a wall handle. Along a half-turn seam the
+        # two patches can share one handle or use adjacent identical ones.
+        owners = defaultdict(list)
+        shared = defaultdict(list)
+        for i, (cells, frame) in enumerate(faces):
+            ids = {k for triangle in cells for k in triangle}
+            require(len(ids) == len({points[k] for k in ids}))
+            if frame is None:
+                for k in ids:
+                    owners[k].append(i)
+        for k, pair in enumerate(zip(points, normals, strict=True)):
+            require(k in owners)
+            shared[pair].append(k)
+        splits = []
+        joins = []
+        for ids in shared.values():
+            if len(ids) > 1:
+                require(len(ids) == 2 and ids[1] == ids[0]+1 and all(len(owners[k]) == 1 for k in ids))
+                splits.append(tuple(sorted(owners[k][0] for k in ids)))
+            elif len(owners[ids[0]]) > 1:
+                joins.append(tuple(owners[ids[0]]))
+        require(sorted(splits) == [(0, 1)]*2 + [(3, 4)]*4 + [(5, 6)]*2)
+        require(sorted(joins) == [(0, 1)]*2 + [(5, 6)]*2)
+
+
 class CompactRing(ChamferRing):
+    handles = 200
     height, bore, outer, bevel = .3, 1.1, 2.5, .1125
     divisions = 24, 36
 
