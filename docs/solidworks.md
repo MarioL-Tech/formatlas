@@ -233,8 +233,8 @@ bounds within 0.001 mm. The preview has no native CAD measurements.
 
 ### Saved solids with incomplete sketch history
 
-Two more single-state layouts can show the saved solid even when a
-sketch or cut cannot be replayed. Formatlas never guesses the operation.
+Selected single-state layouts can show the saved solid even when a
+sketch, cut or chamfer cannot be replayed. Formatlas never guesses the operation.
 It checks the current Default configuration, the saved display records
 and their feature references. For version 11000 the main and active
 configuration headers must also agree. The display cache must be
@@ -248,6 +248,11 @@ show an independently checked saved mesh. Version 10000 cannot.
 Verified the version-10000 BALL-E servo arm (11 faces) and a version-11000
 robot base (25 faces). The base's stored mesh misses the solid bounds by
 0.216 mm. It still fails the mesh check; the converted solid passes.
+The version-11000 robot arm link uses a separate 12-record state. Its
+two warnings must concern the edge list and reference face of the same
+chamfer. The saved solid has 16 trims on 15 surfaces, including two
+cones, two rounded ends and two trims on a shared cylinder. Each trim
+is checked independently. The conversion supplies no native dimensions.
 Opening a part does not establish that its assembly can open in 3D.
 
 ## Older part meshes

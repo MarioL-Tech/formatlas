@@ -24,19 +24,20 @@ pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static 
         return Ok((mesh, label));
     };
 
-    let mode = match layout {
-        container::PartLayout::Sketch(10000) => "--sketch-part=10000",
-        container::PartLayout::Sketch(11000) => "--sketch-part=11000",
-        container::PartLayout::Legacy(10000) => "--legacy-part=10000",
-        container::PartLayout::Legacy(11000) => "--legacy-part",
-        container::PartLayout::Legacy(9000) => "--check-display",
+    use container::PartLayout::*;
+    let (mode, version) = match layout {
+        Sketch(10000) => ("--sketch-part=10000", 10000),
+        Sketch(11000) => ("--sketch-part=11000", 11000),
+        Chamfer11000 => ("--chamfer-part=11000", 11000),
+        Legacy(10000) => ("--legacy-part=10000", 10000),
+        Legacy(11000) => ("--legacy-part", 11000),
+        Legacy(9000) => ("--check-display", 9000),
         _ => return Err(INVALID.into()),
     };
     let reply = loaders::run_with_stdin("formatlas-cad-preview", &["--watch", mode], path, stdin)?;
     if loaders::source_stamp(path).as_ref() != Some(&stamp) {
         return Err("The part changed. Reopen it to see the new version.".into());
     }
-    let (container::PartLayout::Legacy(version) | container::PartLayout::Sketch(version)) = layout;
     preview(&display, &reply, version)
 }
 
@@ -69,6 +70,7 @@ pub(in crate::sldasm) fn single_state(
     let layout = match (version, count) {
         (10000, 6 | 7) => container::PartLayout::Legacy(version),
         (10000, 9) | (11000, 11) => container::PartLayout::Sketch(version),
+        (11000, 12) => container::PartLayout::Chamfer11000,
         _ => return None,
     };
     let unit = |input: &mut &[u8]| {
@@ -511,6 +513,13 @@ mod tests {
             container::part_display(&data, eligible).unwrap().0
         };
         assert_eq!(read(&xml, &header, &header, &state), Sketch(11000));
+        let chamfer = visual(11000, 12);
+        assert_eq!(
+            read(&xml, &header, &header, &chamfer),
+            container::PartLayout::Chamfer11000
+        );
+        assert_eq!(read(XML, &header, &header, &chamfer), Legacy(11000));
+        assert!(single_state(&visual(11000, 13), 11000).is_none());
         assert_eq!(read(XML, &header, &header, &state), Legacy(11000));
         assert_eq!(
             read(&xml, &header, &header, &visual(10000, 9)),
