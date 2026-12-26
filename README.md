@@ -81,7 +81,7 @@ included in print snapshots. It clips the displayed surfaces, with no
 filled caps or new CAD faces. The percentage is a display position, not
 a dimension. Turn off **Section** to restore measurements and pins.
 
-For supported STEP assemblies, multi-part FreeCAD previews, multi-body
+For supported STEP and Inventor assemblies, multi-part FreeCAD previews, multi-body
 SOLIDWORKS parts and [saved assembly meshes](docs/solidworks.md#saved-assembly-mesh),
 click a visible part in the model to reveal it in
 **Components**, or select a part or group in the tree.
@@ -92,6 +92,13 @@ model. Closing the panel keeps the filter. Measurements and printed views
 use only visible parts; the amber selection is not printed. Changing the
 filter ends the current measurement. Pins reappear when you restore the
 same set of visible parts. All these changes stay in the tab.
+
+Use **Files → Export** to save the loaded **Components** tree as CSV,
+including hidden rows. Row and parent numbers distinguish repeated
+copies. Group totals include their descendants; sum only component rows
+to avoid double-counting. Visibility reflects this tab when you request
+the export. SOLIDWORKS assemblies instead export their saved Parts list.
+Neither inventory is a manufacturing BOM.
 
 Select a row to see its tree path, visible component count and display
 triangle count (including hidden descendants). On STEP assemblies,

@@ -134,7 +134,7 @@ enum View {
     Assembly(Box<sldasm::Assembly>),
     CatProduct(Box<catproduct::Product>),
     Creo(creo::Gallery),
-    Model(Model),
+    Model(Box<Model>),
     Picture(Picture),
     Dxf(Box<dxf::Drawing>),
     Media(Box<Media>),
@@ -190,6 +190,7 @@ impl Tab {
             View::Picture(picture) => picture.can_export(),
             View::Dxf(drawing) => drawing.can_export(),
             View::Assembly(assembly) => assembly.can_export(),
+            View::Model(model) => model.can_export(),
             _ => false,
         }
     }
@@ -203,6 +204,7 @@ impl Tab {
             View::Picture(picture) => picture.request_export(&self.path),
             View::Dxf(drawing) => drawing.request_export(&self.path),
             View::Assembly(assembly) => assembly.request_export(&self.path),
+            View::Model(model) => model.request_export(&self.path),
             _ => {}
         }
     }
@@ -618,7 +620,7 @@ impl Formatlas {
                     Ok(Loaded::CatProduct(saved)) => View::CatProduct(Box::new(saved.view(ctx))),
                     Ok(Loaded::Creo(images)) => View::Creo(creo::Gallery::new(ctx, images)),
                     Ok(Loaded::Model(mesh, description)) => {
-                        View::Model(Model::new(mesh, description))
+                        View::Model(Box::new(Model::new(mesh, description)))
                     }
                     Ok(Loaded::Picture(image, description)) => View::Picture(Picture::new(
                         ctx,
@@ -920,7 +922,10 @@ impl eframe::App for Formatlas {
                             assembly.show_structure(ui, &tab.path);
                         }
                     }
-                    View::Model(model) => show_model(ui, model),
+                    View::Model(model) => {
+                        model.show_export(ui, &tab.path);
+                        show_model(ui, model);
+                    }
                     View::Error(error) => {
                         ui.colored_label(ui.visuals().error_fg_color, error);
                     }
