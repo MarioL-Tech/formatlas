@@ -12,6 +12,7 @@ struct Row {
     leaves: usize,
     shown: usize,
     triangles: usize,
+    visible_triangles: usize,
 }
 
 fn label(name: &str) -> String {
@@ -43,13 +44,16 @@ impl Inventory {
             let group = components
                 .get(i + 1)
                 .is_some_and(|next| next.depth > component.depth);
+            let visible = !group && !hidden.contains(&i);
+            let triangles = component.indices.len() / 3;
             rows.push(Row {
                 parent: ancestors.last().copied(),
                 name: label(&component.name),
                 group,
                 leaves: usize::from(!group),
-                shown: usize::from(!group && !hidden.contains(&i)),
-                triangles: component.indices.len() / 3,
+                shown: usize::from(visible),
+                triangles,
+                visible_triangles: if visible { triangles } else { 0 },
             });
             ancestors.push(i);
         }
@@ -58,6 +62,7 @@ impl Inventory {
             if let Some(parent) = rows[i].parent {
                 rows[parent].leaves += rows[i].leaves;
                 rows[parent].shown += rows[i].shown;
+                rows[parent].visible_triangles += rows[i].visible_triangles;
             }
         }
         Self(rows)
@@ -76,6 +81,7 @@ impl Inventory {
                 "Components",
                 "Visible components",
                 "Display triangles",
+                "Visible display triangles",
             ])
             .map_err(|e| e.to_string())?;
         for (i, row) in self.0.into_iter().enumerate() {
@@ -88,6 +94,7 @@ impl Inventory {
                     row.leaves,
                     row.shown,
                     row.triangles,
+                    row.visible_triangles,
                 ))
                 .map_err(|e| e.to_string())?;
         }

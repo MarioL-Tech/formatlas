@@ -17,7 +17,10 @@ destinations only; it never replaces the source or an existing file.
 
 **Components CSV** uses one-based row and parent numbers in tree order.
 The root has no parent. Each group reports total and visible leaf counts
-and all display triangles in its branch, including hidden descendants.
+and triangle counts. `Display triangles` includes hidden descendants.
+The appended `Visible display triangles` column counts only visible
+leaves in that branch. A hidden component keeps its full triangle count
+and reports zero visible triangles.
 Only sum rows of type `Component`. Visibility means the tab's hide/show
 filter when export was requested, not whether a part is in front of the
 camera or cut by the section plane. The file lists loaded occurrences,

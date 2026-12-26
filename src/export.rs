@@ -222,6 +222,34 @@ mod tests {
     }
 
     #[test]
+    fn visible_triangles_follow_leaf_sizes_not_component_counts() {
+        let rows =
+            [(0, 0..30), (1, 0..27), (2, 0..6), (2, 6..27), (1, 27..30)].map(|(depth, indices)| {
+                crate::step::Component {
+                    depth,
+                    name: "Copy".into(),
+                    indices,
+                }
+            });
+        for (hidden, expected) in [
+            (vec![], [10, 9, 2, 7, 1]),
+            (vec![2], [8, 7, 0, 7, 1]),
+            (vec![3], [3, 2, 2, 0, 1]),
+            (vec![2, 3, 4], [0; 5]),
+        ] {
+            let bytes = Inventory::snapshot(&rows, &hidden.into_iter().collect())
+                .csv()
+                .unwrap();
+            let mut reader = csv::Reader::from_reader(&bytes[..]);
+            let counts: Vec<_> = reader
+                .records()
+                .map(|r| r.unwrap()[7].parse::<usize>().unwrap())
+                .collect();
+            assert_eq!(counts, expected);
+        }
+    }
+
+    #[test]
     #[ignore = "requires formatlas-step-mesh on PATH"]
     fn freecad_csv_uses_loaded_labels_instead_of_brep_slot_numbers() {
         let path = Path::new("tests/fixtures/placements.FCStd");
@@ -256,14 +284,14 @@ mod tests {
         let dest = dir.path().join(name);
         export.write(&source, &dest).unwrap();
         let expected = concat!(
-            "Row,Parent row,Type,Label,Components,Visible components,Display triangles\r\n",
-            "1,,Group,Frame,4,1,48\r\n",
-            "2,1,Group,Left / Pair,2,1,24\r\n",
-            "3,2,Component,Long / Block,1,1,12\r\n",
-            "4,2,Component,Turned / Block,1,0,12\r\n",
-            "5,1,Group,Right / Pair,2,0,24\r\n",
-            "6,5,Component,Long / Block,1,0,12\r\n",
-            "7,5,Component,Turned / Block,1,0,12\r\n",
+            "Row,Parent row,Type,Label,Components,Visible components,Display triangles,Visible display triangles\r\n",
+            "1,,Group,Frame,4,1,48,12\r\n",
+            "2,1,Group,Left / Pair,2,1,24,12\r\n",
+            "3,2,Component,Long / Block,1,1,12,12\r\n",
+            "4,2,Component,Turned / Block,1,0,12,0\r\n",
+            "5,1,Group,Right / Pair,2,0,24,0\r\n",
+            "6,5,Component,Long / Block,1,0,12,0\r\n",
+            "7,5,Component,Turned / Block,1,0,12,0\r\n",
         );
         for path in [&dest, &dir.path().join("wrong.txt")] {
             let all = ExportTarget::Components(Inventory::snapshot(&mesh.components, &hidden));
