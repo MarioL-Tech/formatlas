@@ -228,6 +228,15 @@ Keep measurement pins temporary and tab-local by default.
   on a synthetic 2,880,000-triangle grid and checked 40 bursts of 101
   requests with three final hits and one miss per round. Non-GUI checks
   only. Dropping stale answers does not interrupt an active scan.
+- **CAD-10 — reopening cached STEP assemblies (#127):** read vertices
+  and indices directly into their final buffers. In an 11-read synthetic
+  benchmark with 1,000 leaf rows and three million triangles, peak RSS
+  fell from 277 to 140 MiB. With 2.16 million triangles repeated from a
+  colored nested STEP fixture, median read and decode fell from 241 to
+  95 ms and peak RSS from 307 to 159 MiB. These are warm cache reads,
+  not the first Open Cascade transfer or whole application timings.
+  Compared four IAM, IPT and CATPart outputs and 2,400 altered or
+  truncated inputs: identical decoder decisions and accepted arrays.
 - **CAD-11 — bounding boxes for component picks (#126):** for at least
   4,096 triangles, bound groups of 256 on demand in the pick worker.
   Compare the current ray with the transformed boxes, then test only
@@ -793,9 +802,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   to two separate JT documents. The first has 16,661 triangles and
   405 groups for 405 partition faces. The second is a planar disk
   with 19 triangles, 19 open boundary edges and a 17.5 mm rim radius.
-  None of its 20 positions occurs in the first mesh. Both decoder
-  versions agreed. The disk's role and visibility are unresolved:
-  neither discard it nor append it to the solid by default.
+  None of its 20 positions occurs in the first mesh. Exact rational
+  clipping of the decoded coordinates nevertheless places every disk
+  triangle completely on coplanar group 134 with the same winding.
+  The two JT documents have separate partition and shape bindings.
+  Coincidence does not establish the disk's role or effective visibility.
+  The primary scene also fails its own area test: all 576 partition
+  vertices match, but the wide sum differs by 14.93 ppm and the
+  face-ordered binary32 sum by eight ULPs (limit two). Neither discard
+  the disk nor append it to the solid by default.
 - **CAD-12 — older NX MTC displays remain blocked:** the cover and
   polycarbonate window contain JT 9.4 DM 9.8 scenes with stored temporary
   filenames. No paths were resolved. Both cadmpeg versions returned
