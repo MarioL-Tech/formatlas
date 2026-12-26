@@ -262,6 +262,33 @@ class SavedDisplay(unittest.TestCase):
         ring.cone(tuple(values), wall, trim, [(0, 0, 1)])
         self.assertEqual(wall.sign, 1)
 
+    def test_compact_ring_checks_the_stored_binary32_apex(self):
+        ring = object.__new__(cgm.CompactRing)
+        apex = .3 + 2.3875*math.tan(ring.angle)
+        lo, hi = (r/math.cos(ring.angle) for r in (2.3875, 2.5))
+        values = (apex, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 0, ring.angle, 0, 0, 0, lo, hi, 100, 1, 0, 0, 0)
+        trim = pack("<4d4IB6f", 0, lo, math.pi*100, hi, 1, 1, 1, 1, 1,
+                    ring.shoulder-.1, .4, -2.6, 2.6, -.1, 2.6)
+        for offset in (-2**-22, 2**-22, 0):
+            wall = reader.Revolution(pack(">7xB6f40xB", 52, apex+offset, 0, 0, -1, 0,
+                                          math.pi/2-ring.angle, 255), 0)
+            if offset:
+                with self.assertRaises(ValueError):
+                    ring.cone(values, wall, trim, [(0, 0, 1)])
+            else:
+                ring.cone(values, wall, trim, [(0, 0, 1)])
+                self.assertEqual(wall.sign, 1)
+
+    def test_compact_ring_phase_marks_outer_arcs_only(self):
+        ring = object.__new__(cgm.CompactRing)
+        for ring.shifted in (False, True):
+            for r in (1.1, 2.5, 2.3875):
+                a, b = (0., r, 0.), (0., -r, 0.)
+                self.assertEqual(ring.edge_tail(a, b, 1, 18), b"\x21" if ring.shifted and r != 1.1 else b"\1")
+                self.assertEqual(ring.edge_tail(a, b, 2, 2), b"\1")
+                with self.assertRaises(ValueError):
+                    ring.edge_tail(a, (0., -2., 0.), 1, 18)
+
     def test_support_short_handles_with_long_word_tables_and_a_planar_suffix(self):
         coords = (b"\xff\xff\2\0\1" + pack("<BIx", 184, 176) + bytes(46)
                   + b"\xff" + pack("<I", 552) + pack("<3f", 1., 2., 3.)*184)

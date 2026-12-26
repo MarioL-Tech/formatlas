@@ -1063,10 +1063,14 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
     _require(visual.at == visual.end)
 
 
-def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high):
+def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high, compact):
     entities = _unique_entities(rows)
     objects = [graph.frame(9) for _ in rows]
-    _require(graph.at == graph.end and high == max(entities))
+    _require(graph.at == graph.end)
+    if compact:
+        _require((high, max(entities), len(rows)) == (126, 109, 88))
+    else:
+        _require(high == max(entities))
     kinds = {i: _class_name(prt, info, catalog) if info[1] is not None else None
              for i, info in entities.items()}
     path = ('MechanicalPart', 'MechanicalTool', 'PRTSketch', 'Pad', 'Solid', 'Chamfer', 'Solid')
@@ -1077,13 +1081,18 @@ def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, h
 
     def fields(i, parent, **schema):
         j = entities[i][0]
-        payload = _owned_payload(prt, entities[i], sources[j], objects[j], parent, tool=True, mechanical=i == tool)
+        payload = _owned_payload(prt, entities[i], sources[j], objects[j], parent,
+                                 tool=True, mechanical=i == tool and not compact)
         return _graph_fields(objects[j], catalog, schema, payload=payload)
 
-    _require(fields(root, None, MainTool=int, CurrentFeature=int) == dict(MainTool=tool, CurrentFeature=tool))
+    _require(fields(root, None, MainTool=int, CurrentFeature=int) ==
+             dict(MainTool=tool, CurrentFeature=chamfer if compact else tool))
     result = fields(tool, root, ResultOUT=_FieldOf, _FtrList=tuple)
-    _require(result['ResultOUT'] == _FieldOf(chamfer, 'ResultOUT')
-             and result['_FtrList'] == (sketch, pad, chamfer, high) and kinds[high] == 'String')
+    roster = (sketch, pad, chamfer)
+    if not compact:
+        _require(kinds[high] == 'String')
+        roster += (high,)
+    _require(result['ResultOUT'] == _FieldOf(chamfer, 'ResultOUT') and result['_FtrList'] == roster)
     _require(fields(pad, tool, ResultOUT=int) == dict(ResultOUT=first))
     _require(fields(chamfer, tool, ResultIN=_FieldOf, ResultOUT=int) ==
              dict(ResultIN=_FieldOf(pad, 'ResultOUT'), ResultOUT=solid))
@@ -1096,6 +1105,10 @@ def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, h
     styles = {pad: edge, chamfer: edge, tool: [
         ('VPEdge', b'\x8e\xe9\x81\x23\0'), ('VPMesh', b'\x8e\xed\x81\x19\0\0\0\1\2'),
         ('PointVisuAttr', b'\x8e\xec\x81\3\x83\xaa\xd6\xff')]}
+    if compact:
+        styles[pad] = styles[chamfer] = [('VPMesh', b'\x8e\xe9\x81\1\0')]
+        styles[tool] = [('VPMesh', b'\x8e\xe9\x81\x23\0'), ('VPEdge', b'\x8e\xec\x81\3\x83\xaa\xd6\xff'),
+                        ('PointVisuAttr', b'\x8e\xed\x81\x19\0\0\0\1\2')]
     for i, kind in kinds.items():
         count = visual.integer('visual') - 1
         _require(0 <= count <= 5)
@@ -1126,7 +1139,7 @@ def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, h
 
 
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
-                     mixed=False, r21=False, socket=False, chamfer=False) -> None:
+                     mixed=False, r21=False, socket=False, chamfer=False, compact=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -1182,7 +1195,7 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
     if r21:
         if chamfer:
-            return _chamfer_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high)
+            return _chamfer_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high, compact)
         return _check_r21(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling, high, socket)
     if mixed:
         _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3, 10)
