@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `b9ca906` (#152), the package passed 212 Rust and 170 Python
+At `fc620ee` (#153), the package passed 212 Rust and 170 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -70,7 +70,9 @@ expected color counts and identical vertex, index and color arrays
 on reopening. The front and rear SOLIDWORKS axles
 returned 698 and 4,832 triangles. KUKA returned eight structure rows
 without geometry. At #151 the rebuilt test matrix retained all 102
-outcomes and added two numbered Creo 9 bars. Of 104 inputs, 43 returned indexed meshes, nine
+outcomes and added two numbered Creo 9 bars. At #153 only the Inventor
+pivot pin changed, from refusal to 500 triangles without measurement
+authority. Of 104 inputs, 44 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -78,10 +80,10 @@ space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 40 refusals comprise 23 invalid-file
-controls and 17 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+Source hashes were unchanged. The 39 refusals comprise 23 invalid-file
+controls and 16 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
 panel CATProduct, multi-component Fusion, stale SolidCraft, required
-3MF extensions, the CATIA spur gear, Inventor pivot pin, robot part 3
+3MF extensions, the CATIA spur gear, robot part 3
 and NX MTC plate and box, plus the panel, 17-face and sleeve
 CATParts and both Creo 9 bars. A refusal checks
 the boundary, not format support.
@@ -1542,6 +1544,28 @@ passed 103 Rust, 20 Python and 23 native tests.
   area agree yet two individual areas miss by 144.04 and 25.81 ppm
   against a 10 ppm limit. Do not select by total volume, substitute the
   other shoe or widen the shared checks.
+- **CAD-12 — [Inventor pivot pins](inventor.md#pivot-pins-with-two-chamfered-ends)
+  (#153).** The second naming-bound feature ends at ordinal 3, delta
+  36. The current timeline names ordinal 4, identifier zero. The pinned
+  decoder checks the feature result against current topology before
+  retaining it at this position. Require both links and the selected
+  kernel body independently. The 12.7 mm pin's analytic profile gave
+  43.697587 mm³ and 89.482799 mm² and reproduced all five face areas.
+  Verified outward normals and 1,500 reverse-paired directed segments
+  at six decimal places in mm. Rejected 284 altered decoded fields
+  and 37 changed OCCT arguments. Only the pin changed across 68 public
+  IPTs (19 open); 11 NIST results and the supplied part were unchanged.
+  No GUI checks during recovery.
+- **Intake plate investigation, not shipped.** Five features bind
+  ordinals 1, 3, 4, 6 and 7; four earlier evaluations lead to the
+  current position at ordinal 8. The 22 face checks passed in isolation
+  (1,945 triangles; 155 altered arguments refused). All 103 edge uses
+  form continuous loops. The lone point edge matches the cone apex.
+  The rational quadratic trim lies on the bottom plane and the cone:
+  all five homogeneous residual coefficients are below 6e-13 mm².
+  STEP retained the poles, weights, knots and apex. Still need a
+  separate admission check for this history, shared plane, vertex
+  loop and trim, and actual file-job verification.
 - **CAD-12 — [Inventor rounded washers](inventor.md#two-state-rounded-washers)
   (#131).** The flywheel washer opens as a geometry-only conversion.
   Both history records agree with their feature bindings; the second
