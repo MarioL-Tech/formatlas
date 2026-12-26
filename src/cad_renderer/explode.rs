@@ -22,7 +22,7 @@ pub struct Placement {
 
 #[cfg(test)]
 pub fn spread_for_test(model: &Geometry, axis: usize) -> Arc<[Placement]> {
-    arrange(&bounds(model), Some(axis), 1.0)
+    arrange(&bounds(model, || false).unwrap(), Some(axis), 1.0)
 }
 
 /// Input ranges are unions of complete leaves, already filtered for visibility.
@@ -44,7 +44,7 @@ pub fn pieces(
         )
 }
 
-fn bounds(model: &Geometry) -> Vec<Bounds> {
+fn bounds(model: &Geometry, mut cancelled: impl FnMut() -> bool) -> Option<Vec<Bounds>> {
     let mut parts = Vec::new();
     for (i, row) in model.components.iter().enumerate() {
         if model
@@ -56,10 +56,15 @@ fn bounds(model: &Geometry) -> Vec<Bounds> {
         }
         let mut lo = Vec3::splat(f32::INFINITY);
         let mut hi = Vec3::splat(f32::NEG_INFINITY);
-        for &idx in &model.indices[row.indices.clone()] {
-            let point = Vec3::from_slice(&model.vertices[idx as usize]);
-            lo = lo.min(point);
-            hi = hi.max(point);
+        for block in model.indices[row.indices.clone()].chunks(8192) {
+            if cancelled() {
+                return None;
+            }
+            for &idx in block {
+                let point = Vec3::from_slice(&model.vertices[idx as usize]);
+                lo = lo.min(point);
+                hi = hi.max(point);
+            }
         }
         parts.push(Bounds {
             indices: row.indices.clone(),
@@ -67,7 +72,7 @@ fn bounds(model: &Geometry) -> Vec<Bounds> {
             half: (hi - lo) * 0.5,
         });
     }
-    parts
+    Some(parts)
 }
 
 // Include hidden leaves in the layout so isolating or showing a part never
@@ -115,7 +120,7 @@ pub struct Explosion {
     percent: u32,
     axis: Option<usize>,
     bounds: Option<Vec<Bounds>>,
-    pending: Option<Job<Vec<Bounds>>>,
+    pending: Option<(Job<Vec<Bounds>>, Arc<()>)>,
     pub placements: Option<Arc<[Placement]>>,
 }
 
@@ -171,7 +176,7 @@ impl Explosion {
         changed |= ui.add(egui::Slider::new(&mut self.percent, 1..=100).suffix("%"))
             .on_hover_text("Display separation, not a physical distance. Use an axis to separate parts with the same center.")
             .changed();
-        if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
+        if let Some(result) = self.pending.as_ref().and_then(|(job, _)| job.poll()) {
             self.pending = None;
             match result {
                 Ok(parts) => {
@@ -194,13 +199,19 @@ impl Explosion {
             }
         } else {
             if self.pending.is_none() {
-                let mesh = mesh.clone();
-                self.pending = Some(Job::spawn(ui.ctx(), move || {
+                // Other workers can outlive the tab and retain the mesh.
+                let lifetime = Arc::new(());
+                let request = Arc::downgrade(&lifetime);
+                let mesh = Arc::downgrade(mesh);
+                let job = Job::spawn(ui.ctx(), move || {
+                    let mesh = mesh.upgrade().ok_or("Closed model.")?;
                     let CadMesh::Step(model) = mesh.as_ref() else {
                         unreachable!()
                     };
-                    Ok(bounds(model))
-                }));
+                    bounds(model, || request.strong_count() == 0)
+                        .ok_or_else(|| "Closed model.".into())
+                });
+                self.pending = Some((job, lifetime));
             }
             ui.spinner();
         }
@@ -211,6 +222,42 @@ impl Explosion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_during_a_large_leaf_discards_even_completed_leaves() {
+        use crate::step::{Component, LengthUnit};
+        let mut model = Geometry {
+            vertices: vec![[0.; 6], [1.; 6]],
+            indices: vec![0; 9003],
+            components: [0..3, 3..9003]
+                .into_iter()
+                .map(|indices| Component {
+                    name: "Part".into(),
+                    depth: 0,
+                    indices,
+                })
+                .collect(),
+            display_bounds: [Vec3::ZERO, Vec3::ONE],
+            colors: vec![],
+            coarse: false,
+            units_per_normalized: 1.,
+            length_unit: LengthUnit::Millimeters,
+            measure_source: None,
+        };
+        model.indices[9002] = 1;
+        let mut checks = 0;
+        assert!(
+            bounds(&model, || {
+                checks += 1;
+                checks == 3
+            })
+            .is_none()
+        );
+        assert_eq!(checks, 3);
+        let complete = bounds(&model, || false).unwrap();
+        assert_eq!(complete.len(), 2);
+        assert_eq!(complete[1].center, Vec3::splat(0.5));
+    }
 
     fn parts() -> [Bounds; 3] {
         // Out of spatial order, two coincident copies and a distant part.
