@@ -30,6 +30,7 @@ pub(super) struct Panel {
     pick_lifetime: Option<Arc<()>>,
     queued: Option<Pick>,
     bounds: Arc<super::pick::Bounds>,
+    selection: Option<properties::Selection>,
     properties: properties::Properties,
 }
 
@@ -195,6 +196,7 @@ impl Panel {
     fn set_hidden(&mut self, rows: &[Component], hidden: HashSet<usize>) -> String {
         self.cancel_pick();
         self.selected = None;
+        self.selection = None;
         self.hidden = hidden;
         if self.hidden.is_empty() {
             self.visible = None;
@@ -221,6 +223,16 @@ impl Panel {
         }
         self.visible = Some(visible.into());
         mask
+    }
+
+    // The panel belongs to one immutable tree. Visibility changes go through
+    // set_hidden, even when a saved state immediately reselects the same row.
+    fn refresh_selection(&mut self, rows: &[Component]) {
+        if self.selection.as_ref().map(|s| s.index) != self.selected {
+            self.selection = self
+                .selected
+                .map(|i| properties::Selection::new(rows, i, &self.hidden));
+        }
     }
 
     fn controls(
@@ -395,16 +407,14 @@ impl Panel {
                         });
                     });
                 }
-                let mut selection = self
-                    .selected
-                    .map(|i| properties::Selection::new(rows, i, &self.hidden));
-                if let Some(action) = self.controls(ui, selection.as_ref()) {
+                self.refresh_selection(rows);
+                if let Some(action) = self.controls(ui, self.selection.as_ref()) {
                     change = self.apply(rows, action);
-                    if change.is_some() {
-                        selection = None;
-                    }
                 }
-                if let Some(parent) = self.properties.show(ui, model, selection, dimensions) {
+                if let Some(parent) =
+                    self.properties
+                        .show(ui, model, self.selection.as_ref(), dimensions)
+                {
                     self.cancel_pick();
                     self.reveal(rows, parent);
                 }
