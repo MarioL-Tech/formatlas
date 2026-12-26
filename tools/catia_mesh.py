@@ -7,7 +7,8 @@ import math
 import re
 import struct
 
-from catia_cgm import ChamferRing, CompactRing, RootRing, Shell, Socket, Support, check_normal, check_ring, references
+from catia_cgm import (ChamferRing, CompactRing, RootRing, Shell, SmallRootRing, Socket, Support,
+                       check_normal, check_ring, references)
 from catia_visibility import check_visibility
 
 
@@ -462,7 +463,7 @@ def ring_directory(data, *, compact=False):
 
 def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
     compact = profile is CompactRing
-    root_style = profile is RootRing
+    root_style = profile in (RootRing, SmallRootRing)
     data = one(s for name, s in outer if name == "Data")
     part, geom, seen, graphics = [one(declarations(data, key)) for key in
                                   (b"CATPrtCont", b"CGMGeom", b"CATSeeBodyCont", b"CATCGRCont")]
@@ -473,11 +474,14 @@ def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
             and g[53:59] == struct.pack("<BBBHB", 1, 129, 24, slot, 23))
     layout = profile(g, allocation_records(g, 71), slot)
     mid, r = layout.height/2, layout.outer+.1
+    if profile is SmallRootRing:
+        # This scene stores the sphere of the binary32 padded extents.
+        r, = struct.unpack("<f", struct.pack("<f", r))
     sphere = FRAME + struct.pack("<x5f", math.hypot(mid+.1, r, r), 0., mid, 0., 0.)
     h = 103 if compact else 252
     tool = 205 if root_style else 56
     ancestors = [le(main, p+28) for p in (9, tool, h)]
-    require(main[6:9] == (b"\0\0\5" if root_style else b"\0\0\4")
+    require(main[6:9] == (b"\0\0\5" if profile is RootRing else b"\0\0\4")
             and all(main.startswith(sphere, p) for p in (9, tool, h, h+52))
             and main[tool-9:tool] == b"\3\0\0\0\0\x62\0\x30\4"
             and main[h-9:h] == b"\1\0\0\0\0\x62\0\x30\4"
@@ -525,6 +529,8 @@ def representation(data):
     box_pad = special and count == 1 and main[6:9] == b"\0\0\4" and le(main, 47) == 2
     if special and not box_pad:
         require(count == 1)
+        if main[41:48] == b"\xff\3\1\1\1\0\1":
+            return ring_scene(outer, display, main, surf, slots[0], profile=SmallRootRing)
         return ring_scene(outer, display, main, surf, slots[0])
     if count == 1 and main[6:9] == b"\0\0\4" and main[41:51] == b"\xff\3\1\0\0\xff\3\0\0\0":
         require(ring_directory(data, compact=True) == outer)
@@ -1547,6 +1553,7 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     socket = isinstance(layout, Socket)
     stepped = isinstance(layout, Support)
     chamfer = isinstance(layout, ChamferRing)
+    small_root = isinstance(layout, SmallRootRing)
     shell = socket or stepped or chamfer
     require((shell or layout in (NO_DATUM, RING, DRILLED, PLACED, TOOL, PLANAR, PAD)) and (not mixed or layout)
             and (layout not in (DRILLED, PLACED, TOOL) or mixed))
@@ -1610,9 +1617,9 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
                     require(normal is None)  # Checked with both complete fans below.
                 else:
                     require(normal)
-                    if socket:
-                        check_normal(normal, tags[i], normals[i], ring=ring)
-                    if not ring:
+                    if socket or small_root:
+                        check_normal(normal, tags[i], normals[i], ring=ring or small_root)
+                    if not (ring or small_root):
                         require(math.dist(normal, normals[i]) < 1e-4)
                 curved.add(i)
         support = next_face
@@ -1643,6 +1650,8 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
                 and len(layout.bases) == 2 and len(triangles) == 2*unique)
         if isinstance(layout, RootRing):
             layout.check_seams(faces, points, normals)
+        if small_root:
+            require(len(set(zip(points, normals))) == len(points))
     if stepped:
         require(len(triangles) == 348 and len(set(points)) == 176
                 and sum(s is not None for s in surfaces) == 8)

@@ -358,6 +358,16 @@ class CompactRing(ChamferRing):
         return b"\1"
 
 
+class SmallRootRing(CompactRing):
+    """Unsplit seams; only the outer base rim has the half-period shift."""
+    handles = 192
+
+    def edge_tail(self, a, b, group, support):
+        require(self.shifted)
+        marker = super().edge_tail(a, b, group, support)
+        return marker if a[0] == b[0] == 0 else b"\1"
+
+
 class Socket(Shell):
     """One stepped body, one axial bore and one transverse cut."""
     faces, loop_count, edges, vertex_count = 22, 24, 66, 44
