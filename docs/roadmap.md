@@ -1099,11 +1099,26 @@ passed 103 Rust, 20 Python and 23 native tests.
   0.000015 ppm. This is a field-specific observation, not a general
   scalar rule. Isolated checks caught 240 changed native joins, 50
   body/unit/property edits and 180 decoded range or sense changes.
-  These are diagnostic checks, not loader tests. Still need to check
-  original curve sample arrays omitted from neutral geometry and
-  effective visibility, including rollback flags. DispDataTable remains
-  unreadable; neither diagnostic output nor a six-face count authorizes
-  an import.
+  These are diagnostic checks, not loader tests.
+- **CAD-12 — Creo 9 bar prototype, not enabled:** decoded the original
+  four-column curve samples rather than using the converter's partial
+  coordinate list. Across the five bars, lifting both face charts at
+  all 432 pairs agrees within 1e-10 mm. All 120 oriented endpoints
+  match the vertex records. Changing any one of the 1,728 decoded
+  coordinates by 0.0001 breaks agreement. All six face owner tails
+  match the body. The separate post-rollback and post-regeneration
+  records repeat its ID, type and exact outline, whereas the earlier
+  outline belongs to the other bar length. The diagnostic rejected
+  441 single-byte changes across the paired records.
+  An offline 96-segments-per-semicircle prototype fed the Rust
+  `step::decode` reader five 776-triangle meshes. Each had 2,328
+  reverse-paired directed edges, outward normals and the expected
+  polygonal area and volume, with no measurement source. This does
+  not exercise the tab loader. Feature 79 has zero current and backup
+  layer IDs, but the separate 14-layer array includes a rule-based
+  SURFACE layer. Its effective membership and display precedence are
+  unverified. DispDataTable remains unreadable. Do not infer visibility
+  from the active body or from agreement with the saved properties.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22
