@@ -12,6 +12,7 @@ import zlib
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import inventor_assembly as iam
+import inventor_flat as flat
 import inventor_nested as nested
 
 
@@ -565,6 +566,41 @@ class AssemblyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 iam.check_directions(native, matrices)
             obj[key] = old
+
+    def test_separate_shells_are_counted_and_checked_individually(self):
+        _, _, _, data, _ = scene()
+        vertices = [struct.unpack_from("<6f", data, i*32) for i in range(4)]
+        cells = list(struct.unpack_from("<12H", data, 128))
+        def copy(offset):
+            return [(v[0]+offset, *v[1:]) for v in vertices]
+        both = cells+[i+4 for i in cells]
+        iam.validate(vertices+copy(3), both, (), shells=2)
+        with self.assertRaises(ValueError):
+            iam.validate(vertices+copy(3), both, ())
+        with self.assertRaises(ValueError):
+            iam.validate(vertices+copy(1), both, (), shells=2)
+        with self.assertRaises(ValueError):
+            iam.validate(vertices, cells, (), shells=2)
+        # A smaller inward shell must fail even with positive total volume.
+        inward = [(3+x/2, y/2, z/2, -a, -b, -c) for x, y, z, a, b, c in vertices]
+        with self.assertRaises(ValueError):
+            iam.validate(vertices+inward, cells+[i+4 for i in reversed(cells)], (), shells=2)
+
+    def test_projected_reference_warning_is_specific_and_not_a_blanket_exemption(self):
+        native = dict(am_dc_constraints=[dict(segment_token="segment")])
+        first = [f"inventor:assembly:constraint#segment-{k} (kind 11 is a projected reference)"
+                 for k in (72, 79, 86)]
+        warning = dict(severity="warning", code=dict(kind="namespaced", value=dict(
+            namespace="inventor", code="assembly.constraint-projection-native", kind="feature_history_retained")),
+            message="7 assembly constraint(s) keep their native records; first: " + "; ".join(first))
+        other = dict(severity="error")
+        report = dict(decode_report=dict(losses=[warning, other]))
+        self.assertEqual(flat.projections(native, report)["decode_report"]["losses"], [other])
+        self.assertEqual(len(report["decode_report"]["losses"]), 2)
+        for bad in ([], [warning, warning], [dict(warning, severity="error")],
+                    [dict(warning, message=warning["message"].replace("segment-72", "other-72"))]):
+            with self.assertRaises(ValueError):
+                flat.projections(native, dict(decode_report=dict(losses=bad)))
 
     def test_body_roster_preserves_two_boxes_under_one_occurrence(self):
         def body(key, high):

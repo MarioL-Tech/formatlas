@@ -1078,7 +1078,7 @@ def sandbox(source, flags, check_display, legacy):
     else:
         programs = [("cadmpeg", "/cadmpeg")]
         if extension in ("iam", "prt"):
-            modules = ("inventor_assembly.py", "inventor_nested.py") if extension == "iam" else ("nx_display.py",)
+            modules = ("inventor_assembly.py", "inventor_nested.py", "inventor_flat.py") if extension == "iam" else ("nx_display.py",)
             for module in modules:
                 args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
         elif not check_display and (not legacy or shutil.which("formatlas-step-mesh")):
