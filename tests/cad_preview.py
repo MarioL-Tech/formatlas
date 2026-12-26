@@ -508,12 +508,50 @@ class ConversionTests(unittest.TestCase):
         items[1]["message"] = items[1]["message"].replace("1 typed", "2 typed")
         items[2]["message"] = items[2]["message"].replace("1 feature", "2 feature")
         items.append(dict(items[0], message=items[0]["message"].replace("-12", "-13").replace("state 1", "state 3")))
-        self.assertEqual(verify(doc, report, rounded=True), 24)
+        self.assertEqual(verify(doc, report, count=2), 24)
         for target, change in [(active, dict(delta_state=9)), (link["body"], dict(index=5)),
                                (items[-1], dict(message=items[0]["message"])),
                                (history, dict(state_after=dict(ordinal=1, state_id=10)))]:
             with patch.dict(target, change), self.assertRaises(ValueError):
-                verify(doc, report, rounded=True)
+                verify(doc, report, count=2)
+
+        active.update(record_ordinal=6, selected_key=0x80000007, history_reference=0x80000008, delta_state=14)
+        link["body"]["index"] = 7
+        third = dict(source, id="inventor:pmdc:feature#model-14", record_ordinal=14, header=dict(source_index=52))
+        native["pm_dc_features"].append(third)
+        native["history_states"].append(dict(ordinal=5, identifier=14))
+        native["feature_history_states"].append(dict(history, feature=third["id"], source_index=52,
+                                                     state_before=4, state_after=dict(ordinal=5, state_id=14)))
+        features = doc["design"]["features"]
+        features.insert(2, dict(feature, id="inventor:design:feature#model-14", native_ref=third["id"]))
+        features.extend([others[-1]]*2)
+        items[1]["message"] = items[1]["message"].replace("2 typed", "3 typed")
+        items[2]["message"] = items[2]["message"].replace("2 feature", "3 feature")
+        items.append(dict(items[0], message=items[0]["message"].replace("-12", "-14").replace("state 1", "state 5")))
+        self.assertEqual(verify(doc, report, count=3), 24)
+        for target, change in [(active, dict(delta_state=11)), (link["body"], dict(index=6)),
+                               (items[-1], dict(message=items[-2]["message"])),
+                               (native["history_states"][1], dict(identifier=14))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify(doc, report, count=3)
+
+    def test_cone_slot_checks_the_whole_curve_not_only_its_endpoints(self):
+        # Rational section of x² + y² = (5-z)² by x=3, with t from 1/2 to 1/3.
+        poles = [dict(point=dict(x=3, y=y, z=z), weight=w)
+                 for y, z, w in [(-4, 0, 1.5), (-3, .8, 5/3), (-2.25, 1.25, 16/9)]]
+        curve = dict(kind="nurbs", degree=2, periodic=False, knots=[0]*3+[1]*3,
+                     poles=dict(kind="rational", points=poles))
+        ends = [p["point"].copy() for p in poles[::2]]
+
+        def verify():
+            blends["cone_trim"](curve, [0, 1], ends, 3, 5, 1, 1.25)
+
+        verify()
+        for target, change in [(poles[1], dict(weight=1.6)), (poles[1]["point"], dict(y=-3.01)),
+                               (poles[1]["point"], dict(x=3.01)), (ends[1], dict(z=1)),
+                               (curve, dict(periodic=True)), (curve, dict(knots=[0]*3+[2]*3))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify()
 
     def test_incomplete_inventor_sector_stops_before_conversion(self):
         with patch.object(Path, "stat", return_value=Mock(st_size=4095)), patch("subprocess.run") as run:
@@ -541,6 +579,27 @@ class ConversionTests(unittest.TestCase):
                                (self.model, {"native.inventor.history_states": 1}),
                                (self.step, dict(TOROIDAL_SURFACE=1)),
                                (self.model, dict(procedural_curves=1))]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
+    def test_three_state_collar_requires_two_solved_trims_and_complete_history(self):
+        self.inventor()
+        self.step.update(PLANE=4, CYLINDRICAL_SURFACE=1, CONICAL_SURFACE=1,
+                         CIRCLE=4, LINE=6, B_SPLINE_CURVE_WITH_KNOTS=2)
+        self.model.update(procedural_curves=2, procedural_surfaces=0)
+        for key in ("feature_history_states", "history_states"):
+            self.model["native.inventor." + key] = 3
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_WRAPPER"]:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.extend([item]*(3 if name == "feature.result-body-assumed" else 1))
+        self.source["losses"] = warnings
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(self.source, dict(losses=warnings[:-1])),
+                               (self.model, {"native.inventor.feature_history_states": 2}),
+                               (self.step, dict(B_SPLINE_CURVE_WITH_KNOTS=1)),
+                               (self.model, dict(procedural_surfaces=1))]:
             with patch.dict(target, change):
                 self.assertFalse(supported(self.report, "ipt"))
 

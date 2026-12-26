@@ -624,6 +624,13 @@ def wrapper_candidate(report):
                for l in report["decode_report"]["losses"])
 
 
+def wrapper_states(step):
+    # Distinct candidate profiles, not a general rule for Inventor history.
+    if step.get("CONICAL_SURFACE"):
+        return 3
+    return 2 if step.get("TOROIDAL_SURFACE") else 1
+
+
 def parameter_display_only(report, warnings):
     # This warning concerns parameter text. Never accept unknown geometry
     # units, display-unit conflicts, or assumptions about expression values.
@@ -808,8 +815,19 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             # Provisional only: never use the inferred feature output.
             # Require an independent, current body link before tessellation.
             codes = [l["code"]["value"]["code"] for l in decode_losses]
-            rounded = step.get("TOROIDAL_SURFACE", 0) != 0
-            if rounded:
+            states = wrapper_states(step)
+            if states == 3:
+                if (any(step.get(k) != n for k, n in {
+                        "PLANE": 4, "CYLINDRICAL_SURFACE": 1, "CONICAL_SURFACE": 1,
+                        "CIRCLE": 4, "LINE": 6, "B_SPLINE_CURVE_WITH_KNOTS": 2,
+                    }.items()) or step.get("TOROIDAL_SURFACE") or step.get("VERTEX_LOOP")
+                        or any(model.get(k) != n for k, n in {
+                            "faces": 6, "edges": 12, "vertices": 8, "loops": 6, "coedges": 24,
+                            "procedural_curves": 2, "procedural_surfaces": 0,
+                            "native.inventor.feature_history_states": 3, "native.inventor.history_states": 3,
+                        }.items())):
+                    return False
+            elif states == 2:
                 if (not all(step.get(k) == 2 for k in ("PLANE", "CYLINDRICAL_SURFACE", "TOROIDAL_SURFACE"))
                         or any(model.get(k) != n for k, n in {
                             "faces": 6, "edges": 6, "vertices": 6, "loops": 12, "coedges": 12,
@@ -820,8 +838,8 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             elif step.get("PLANE", 0) + step.get("CYLINDRICAL_SURFACE", 0) != model["faces"]:
                 return False
             if (blends or not 1 <= model["faces"] <= FACE_LIMIT
-                    or len(codes) != len(INVENTOR_WRAPPER) + int(rounded)
-                    or codes.count("feature.result-body-assumed") != (2 if rounded else 1)
+                    or len(codes) != len(INVENTOR_WRAPPER) + states - 1
+                    or codes.count("feature.result-body-assumed") != states
                     or set(codes) != {x[1] for x in INVENTOR_WRAPPER}):
                 return False
             decode_policy = INVENTOR_WRAPPER
@@ -983,7 +1001,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
         relations = native_relations(result) if extension == "ipt" else []
         thread = extension == "ipt" and bool(thread_notes(result))
         wrapper = extension == "ipt" and wrapper_candidate(result)
-        rounded = wrapper and result["export"]["census"]["counts"].get("TOROIDAL_SURFACE") == 2
+        states = wrapper_states(result["export"]["census"]["counts"]) if wrapper else 0
         if legacy or relations or thread or wrapper or (extension == "ipt" and parameter_units(result)):
             body, = measured["measure"]["bodies"]
             entities = measure(report, extension, "--faces")
@@ -1014,7 +1032,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                 doc = inventor_blends.read_geometry(result)
                 version = 24
                 if wrapper:
-                    version = inventor_blends.verify_wrapper(doc, result, rounded=rounded)
+                    version = inventor_blends.verify_wrapper(doc, result, count=states)
                     if measured["measure"]["document"]["unavailable"] and not repeated_moment(
                             measured["measure"]["document"], body):
                         sys.exit(UNSUPPORTED)
@@ -1027,13 +1045,13 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                         sys.exit(UNSUPPORTED)
                     version = 23
                 inventor_blends.verify_scale(doc, result, measured["measure"], faces, tight_bounds,
-                                             version=version, rounded=rounded)
+                                             version=version, states=states)
             if chamfer:
                 chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
-            args.append(face_checks(entities, result, body["body"], {}, chamfer or rounded,
+            args.append(face_checks(entities, result, body["body"], {}, chamfer or states == 2,
                                     shared_planes=legacy or bool(relations),
-                                    shared_cylinders=extension == "ipt", single_cone=thread))
+                                    shared_cylinders=extension == "ipt", single_cone=thread or states == 3))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends

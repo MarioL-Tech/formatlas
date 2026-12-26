@@ -64,6 +64,17 @@ of the rounded annulus. Open Cascade also checks all six transferred
 faces. This is a geometry-only preview, not general multi-state part
 support or a source of native measurements.
 
+### Three-state split taper collars
+
+The version-24 flywheel taper collar has three bound features and a
+different active kernel record from the washer. The verified conversion
+requires four planes, a bore and a cone. Each side of the slot meets
+the cone along an exact rational quadratic. Formatlas checks the two
+curves over their full spans, their original endpoints and the adjoining
+face loops. It does not reconstruct the slot from a sketch or use the
+inferred feature results. Only the saved solid is previewed, without
+native dimensions or assembly placement.
+
 ### Parameter display units
 
 Some Inventor parts lack a known unit for displaying parameter text.
