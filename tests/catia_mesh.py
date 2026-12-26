@@ -279,6 +279,35 @@ class SavedDisplay(unittest.TestCase):
                 ring.cone(values, wall, trim, [(0, 0, 1)])
                 self.assertEqual(wall.sign, 1)
 
+    def test_root_ring_only_splits_identical_handles_between_matching_halves(self):
+        points = []
+        patches = [[] for _ in range(7)]
+        for a, b, splits in ((0, 1, 2), (3, 4, 4), (5, 6, 2)):
+            for i in range(4):
+                p = (a, i, 0)
+                patches[a].append(len(points))
+                points.append(p)
+                if i < splits:
+                    points.append(p)
+                patches[b].append(len(points)-1)
+        normals = [(0, 1, 0)] * len(points)
+        faces = []
+        for ids in patches:
+            if ids:
+                a, b, c, d = ids
+                faces.append(([(a, b, c), (c, b, d)], None))
+            else:
+                faces.append(([], (1, 0, 0)))
+        check = cgm.RootRing.check_seams
+        check(faces, points, normals)
+        with self.assertRaises(ValueError):
+            check(faces, points, [(0, -1, 0), *normals[1:]])
+        with self.assertRaises(ValueError):
+            check(faces, [points[2], *points[1:]], normals)
+        faces[1], faces[4] = faces[4], faces[1]
+        with self.assertRaises(ValueError):
+            check(faces, points, normals)
+
     def test_compact_ring_phase_marks_outer_arcs_only(self):
         ring = object.__new__(cgm.CompactRing)
         for ring.shifted in (False, True):

@@ -97,11 +97,14 @@ a self-contained STEP file from the original application.
   Chamfer back to its Pad and check the selected eight-face shell.
   The two native cone frames are left-handed. Check their orientation,
   trim intervals and positions against the saved normals and all five
-  circular stations. Keep all 372 original triangles. A smaller
+  circular stations. Keep all 372 original triangles. A second layout
+  stores appearance on the part instead of the tool. Its eight extra
+  display handles must repeat the same positions and normals on the
+  matching halves of the bore, chamfer and outside wall. A smaller
   312-triangle variant has no unnamed range or tool appearance block.
   Its current feature is the Chamfer itself. Check the shorter coordinate
   table, full normal table and outer edge markers against the saved
-  base circle's start parameter. Neither layout enables arbitrary
+  base circle's start parameter. These layouts do not enable arbitrary
   chamfers, materials or native dimensions.
 - For the ring layouts, verify the main body's single Solid or its
   current fillet after a pocket, plus a separate coordinate system

@@ -346,7 +346,7 @@ def _mixed_terminal_row(source, graph, options, catalog):
     return (identity, delimiter), owner
 
 
-def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=False, mechanical=False):
+def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=False, styled=False):
     """Bind a compact class's paired 7C09 payload to its separator head."""
     entity = _Reader(prt, source.at, source.end)
     _require(entity.byte() in (0, 2))
@@ -364,11 +364,12 @@ def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=Fa
         head.byte()
     runtime = prt[start:head.at]
     tag = definition.end - len(runtime) - 1
-    if mechanical:
-        _require(prt[tag-2:tag+1] == b'\0\x82\x56' and lead == 0x14
+    if styled:
+        prefix = b'\x82\x3a' if parent is None else b'\x82\x56'
+        _require(prt[tag-2:tag+1] == b'\0' + prefix and lead == (4 if parent is None else 0x14)
                  and prt[tag+1:definition.end] == runtime)
         tag -= 2
-        runtime = b'\x82\x56' + runtime
+        runtime = prefix + runtime
     _require(tag >= info[2]+5 and prt[tag] in ((0, 3) if tool else (3,))
              and prt[tag+1:definition.end] == runtime, 'mismatched CATPrtCont runtime class')
     if dimension:
@@ -1086,11 +1087,13 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
     _require(visual.at == visual.end)
 
 
-def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high, compact):
+def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high, compact, root_style):
     entities = _unique_entities(rows)
     objects = [graph.frame(9) for _ in rows]
     _require(graph.at == graph.end)
-    if compact:
+    if root_style:
+        _require(not compact and (high, max(entities), len(rows)) == (127, 127, 88))
+    elif compact:
         _require((high, max(entities), len(rows)) == (126, 109, 88))
     else:
         _require(high == max(entities))
@@ -1105,14 +1108,21 @@ def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, h
     def fields(i, parent, **schema):
         j = entities[i][0]
         payload = _owned_payload(prt, entities[i], sources[j], objects[j], parent,
-                                 tool=True, mechanical=i == tool and not compact)
+                                 tool=True, styled=not compact and i == (root if root_style else tool))
         return _graph_fields(objects[j], catalog, schema, payload=payload)
 
-    _require(fields(root, None, MainTool=int, CurrentFeature=int) ==
-             dict(MainTool=tool, CurrentFeature=chamfer if compact else tool))
+    if root_style:
+        _require(kinds[high] == 'String')
+        fields(high, root)
+        fields(sketch, tool)
+        _require(fields(root, None, MainTool=int, CurrentFeature=int, _FtrList=tuple) ==
+                 dict(MainTool=tool, CurrentFeature=chamfer, _FtrList=(3, 5, 7, tool, 11, 20, high)))
+    else:
+        _require(fields(root, None, MainTool=int, CurrentFeature=int) ==
+                 dict(MainTool=tool, CurrentFeature=chamfer if compact else tool))
     result = fields(tool, root, ResultOUT=_FieldOf, _FtrList=tuple)
     roster = (sketch, pad, chamfer)
-    if not compact:
+    if not compact and not root_style:
         _require(kinds[high] == 'String')
         roster += (high,)
     _require(result['ResultOUT'] == _FieldOf(chamfer, 'ResultOUT') and result['_FtrList'] == roster)
@@ -1128,7 +1138,7 @@ def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, h
     styles = {pad: edge, chamfer: edge, tool: [
         ('VPEdge', b'\x8e\xe9\x81\x23\0'), ('VPMesh', b'\x8e\xed\x81\x19\0\0\0\1\2'),
         ('PointVisuAttr', b'\x8e\xec\x81\3\x83\xaa\xd6\xff')]}
-    if compact:
+    if compact or root_style:
         styles[pad] = styles[chamfer] = [('VPMesh', b'\x8e\xe9\x81\1\0')]
         styles[tool] = [('VPMesh', b'\x8e\xe9\x81\x23\0'), ('VPEdge', b'\x8e\xec\x81\3\x83\xaa\xd6\xff'),
                         ('PointVisuAttr', b'\x8e\xed\x81\x19\0\0\0\1\2')]
@@ -1162,7 +1172,8 @@ def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, h
 
 
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
-                     mixed=False, r21=False, socket=False, chamfer=False, compact=False, box=False) -> None:
+                     mixed=False, r21=False, socket=False, chamfer=False, compact=False, box=False,
+                     root_style=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -1218,7 +1229,8 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
     if r21:
         if chamfer:
-            return _chamfer_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high, compact)
+            return _chamfer_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high,
+                                       compact, root_style)
         return _check_r21(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling, high, socket, box)
     if mixed:
         _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3, 10)
