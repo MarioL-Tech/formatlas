@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `e880a1a` (#150), the package passed 210 Rust and 170 Python
+At `0513340` (#151), the package passed 211 Rust and 170 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -69,7 +69,8 @@ Three colored STEP assemblies had the
 expected color counts and identical vertex, index and color arrays
 on reopening. The front and rear SOLIDWORKS axles
 returned 698 and 4,832 triangles. KUKA returned eight structure rows
-without geometry. Of 102 inputs, 43 returned indexed meshes, nine
+without geometry. At #151 the rebuilt test matrix retained all 102
+outcomes and added two numbered Creo 9 bars. Of 104 inputs, 43 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -77,12 +78,12 @@ space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 38 refusals comprise 23 invalid-file
-controls and 15 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+Source hashes were unchanged. The 40 refusals comprise 23 invalid-file
+controls and 17 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
 panel CATProduct, multi-component Fusion, stale SolidCraft, required
 3MF extensions, the CATIA spur gear, Inventor pivot pin, robot part 3
 and NX MTC plate and box, plus the panel, 17-face and sleeve
-CATParts. A refusal checks
+CATParts and both Creo 9 bars. A refusal checks
 the boundary, not format support.
 
 For exact-size binary STL, #143 reads up to 1,024 triangles at once.
@@ -323,6 +324,14 @@ Keep measurement pins temporary and tab-local by default.
   and CSV snapshots across 4,138 rows in STEP, FreeCAD, IAM, SOLIDWORKS
   and a deep synthetic tree. Verify button interaction and wrapping
   after desktop recovery.
+- **CAD-11 — component search navigation (#151):** Prev and Next wrap
+  through direct hits only, including hidden parts and matching groups.
+  Selection cancels outstanding picks. Verified 147,246 jumps across
+  STEP, FreeCAD, IAM, SOLIDWORKS and a 4,096-row synthetic hierarchy
+  with checks on folds, visibility, isolation snapshots, paths and CSV
+  output. Compared direct hits and ancestor paths for 4,000 generated
+  filters against a forward traversal. Live button layout and scrolling
+  still need a safely isolated display after recovery.
 - **CAD-11 — 3D component search (#137):** find names or one-based
   rows such as `#12`, including hidden occurrences and parent paths.
   Searching does not change the visibility mask or narrow group actions.
