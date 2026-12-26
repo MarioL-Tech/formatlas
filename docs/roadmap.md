@@ -82,15 +82,17 @@ and assemblies, Inventor and CATIA. CAD-01–08 evaluated readers; that
 did not finish CAD support.
 Keep measurement pins temporary and tab-local by default.
 
-- **Inventor rear coupling — research only:** the current two-state
-  body link checks pass, but the outer rims at opposite ends do not fit
-  the washer profile. Independent axial integration matched all six
-  face areas and volume (2,346.311742 mm³). A separate OCCT probe
-  matched all six trims, 6,860 triangles and 3,868 vertices. The extra
-  edge-inventory warning arises when the first feature's reference
-  slot 12 is nonzero; here it points to a Boolean property, not an
-  identified edge. Keep refused pending a separate profile with
-  warning, ownership, geometry and negative checks.
+- **CAD-12 — [Inventor rear coupling](inventor.md#two-state-rounded-couplings)
+  (#135):** opens as geometry only. Verified two-state body ownership,
+  opposite outer rounds and the exact missing edge-inventory warning.
+  The first feature's slot 12 points to a Boolean, not a selected edge.
+  Independent axial integration matched all six face areas and volume
+  (2,346.311742 mm³). Checked all 6,860 triangles and 3,868 vertex
+  slots against six trims. Rejected 192 record changes and 42 altered
+  face checks. All six face areas passed at ±8 ppm and failed at
+  ±12 ppm with the original 10 ppm limit. Only this part changed
+  among 68 public IPTs (17 open); 11 NIST outcomes and the supplied
+  part were unchanged. All 359 package tests passed. Non-GUI only.
 
 - **CAD annotations (#118):** In 3D and DXF, open **Pinned** to add
   an editable note of up to 80 characters below a measured value. The
@@ -956,7 +958,13 @@ passed 103 Rust, 20 Python and 23 native tests.
   23 handles already disagree in that prefix, and all 14 discrepant
   FTC-08 handles have a coincident handle on a second curved face.
   Neither analytic normal matches the discrepant stored direction
-  within 0.0001. Do not weld those seams or widen the normal test.
+  within 0.0001. On the two seams with face 192, spherical faces
+  163 and 177 repeat exactly the same decoded normals at nine
+  stations (9° through 81°). Both disagree at the same seven stations;
+  averaging the two analytic directions at each point does not explain
+  them. FTC-07 also has 20 faces covering 2,560 triangles without
+  analytic payloads in the display roster. Do not weld those seams
+  or widen the normal test.
 
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
