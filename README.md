@@ -85,6 +85,13 @@ For supported STEP and Inventor assemblies, multi-part FreeCAD previews, multi-b
 SOLIDWORKS parts and [saved assembly meshes](docs/solidworks.md#saved-assembly-mesh),
 click a visible part in the model to reveal it in
 **Components**, or select a part or group in the tree.
+In **Components**, type part of a name or a row number such as `#12`.
+Search includes hidden parts and shows the parents of matches. **×**
+restores the folded tree. Picking a part outside the results clears
+the search. Row numbers match the loaded component CSV, not SOLIDWORKS
+Parts groups. Search does not hide geometry or restrict group actions,
+measurements, printing or exports.
+
 Click empty space to clear the highlight. While measuring, clicks go
 to the measurement tool. **Hide**, **Show** and **Isolate** affect that
 occurrence, not other copies of the part. **Show all** restores the whole

@@ -20,6 +20,25 @@ pub fn visible_rows(depths: impl Iterator<Item = usize>, collapsed: &HashSet<usi
     visible
 }
 
+/// Keep matches and their ancestors without modifying the saved folds.
+pub fn matching_rows<T>(
+    rows: &[T],
+    depth: impl Fn(&T) -> usize,
+    matches: impl Fn(usize, &T) -> bool,
+) -> Vec<usize> {
+    let mut indices = Vec::new();
+    let mut below = 0;
+    for (i, row) in rows.iter().enumerate().rev() {
+        let level = depth(row);
+        if level < below || matches(i, row) {
+            indices.push(i);
+            below = level;
+        }
+    }
+    indices.reverse();
+    indices
+}
+
 pub fn reveal(index: usize, depth_at: impl Fn(usize) -> usize, collapsed: &mut HashSet<usize>) {
     let mut depth = depth_at(index);
     for i in (0..index).rev() {
