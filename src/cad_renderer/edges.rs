@@ -5,6 +5,15 @@ use crate::loaders::LoadResult;
 const MEMORY: &str = "Not enough memory to prepare display edges.";
 const POSITION_SAMPLE: usize = 8192;
 
+// Check between phases, leaves and batches, never inside a comparison.
+// In particular a sort already in progress must finish before we stop.
+fn checkpoint(i: usize, cancelled: impl Fn() -> bool) -> LoadResult<()> {
+    if i.is_multiple_of(8192) && cancelled() {
+        return Err("Closed model.".into());
+    }
+    Ok(())
+}
+
 // Also called on both sides of each comparison in the sort fallback.
 #[inline(always)]
 fn position_key(p: Vec3) -> [u32; 3] {
@@ -14,22 +23,28 @@ fn position_key(p: Vec3) -> [u32; 3] {
 // Expanded triangle lists typically repeat each point several times.
 // Reuse the sort buffer as a table of original indices. Hashes choose
 // slots only: a match still requires identical coordinates.
-fn match_positions(slots: &mut [u32], ids: &mut [u32], point: impl Fn(u32) -> Vec3) -> bool {
+fn match_positions(
+    slots: &mut [u32],
+    ids: &mut [u32],
+    point: impl Fn(u32) -> Vec3,
+    cancelled: impl Fn() -> bool + Copy,
+) -> LoadResult<bool> {
     use std::hash::{BuildHasher, RandomState};
     let hash = RandomState::new();
     let mut budget = slots.len();
     let mut repeated = false;
     for (i, id) in ids.iter_mut().enumerate() {
+        checkpoint(i, cancelled)?;
         // Avoid filling the table on meshes of disconnected triangles.
         if i == POSITION_SAMPLE && !repeated {
-            return false;
+            return Ok(false);
         }
         let p = point(i as u32);
         let mut slot = hash.hash_one(position_key(p)) as usize % slots.len();
         while slots[slot] != u32::MAX && point(slots[slot]) != p {
             // Bound total collision work before reverting to sorting.
             if budget == 0 {
-                return false;
+                return Ok(false);
             }
             budget -= 1;
             slot = (slot + 1) % slots.len();
@@ -41,13 +56,19 @@ fn match_positions(slots: &mut [u32], ids: &mut [u32], point: impl Fn(u32) -> Ve
         }
         *id = slots[slot];
     }
-    true
+    Ok(true)
 }
 
 // Different faces often have separate vertices at the same position.
 // Compare compact IDs when sorting the much larger set of triangle edges.
 // These IDs are for matching only; draws always use original indices.
-fn position_ids(count: usize, expanded: bool, point: impl Fn(u32) -> Vec3) -> LoadResult<Vec<u32>> {
+fn position_ids(
+    count: usize,
+    expanded: bool,
+    point: impl Fn(u32) -> Vec3,
+    cancelled: impl Fn() -> bool + Copy,
+) -> LoadResult<Vec<u32>> {
+    checkpoint(0, cancelled)?;
     let mut order = Vec::new();
     let mut ids = Vec::new();
     order.try_reserve_exact(count).map_err(|_| MEMORY)?;
@@ -55,15 +76,17 @@ fn position_ids(count: usize, expanded: bool, point: impl Fn(u32) -> Vec3) -> Lo
     ids.resize(count, 0);
     if expanded && count > POSITION_SAMPLE {
         order.resize(count, u32::MAX);
-        if match_positions(&mut order, &mut ids, &point) {
+        if match_positions(&mut order, &mut ids, &point, cancelled)? {
             return Ok(ids);
         }
         order.clear();
     }
     order.extend(0..count as u32);
+    checkpoint(0, cancelled)?;
     let key = |&i: &u32| position_key(point(i));
     order.sort_unstable_by_key(key);
-    for group in order.chunk_by(|a, b| key(a) == key(b)) {
+    for (i, group) in order.chunk_by(|a, b| key(a) == key(b)).enumerate() {
+        checkpoint(i, cancelled)?;
         for &i in group {
             ids[i as usize] = group[0];
         }
@@ -78,7 +101,9 @@ fn sorted_corners(
     range: Range<usize>,
     vertices: usize,
     key: impl Fn(u32) -> [u32; 2],
+    cancelled: impl Fn() -> bool + Copy,
 ) -> LoadResult<Vec<u32>> {
+    checkpoint(0, cancelled)?;
     let mut corners = Vec::new();
     corners.try_reserve_exact(range.len()).map_err(|_| MEMORY)?;
     let items = range.start as u32..range.end as u32;
@@ -92,6 +117,7 @@ fn sorted_corners(
     offsets.try_reserve_exact(vertices).map_err(|_| MEMORY)?;
     offsets.resize(vertices, 0u32);
     for i in items.clone() {
+        checkpoint(i as usize, cancelled)?;
         offsets[key(i)[0] as usize] += 1;
     }
     let mut sum = 0;
@@ -102,13 +128,15 @@ fn sorted_corners(
     }
     corners.resize(range.len(), 0);
     for i in items {
+        checkpoint(i as usize, cancelled)?;
         let next = &mut offsets[key(i)[0] as usize];
         corners[*next as usize] = i;
         *next += 1;
     }
     // The insertion cursors now point just past each bucket.
     let mut start = 0;
-    for end in offsets {
+    for (i, end) in offsets.into_iter().enumerate() {
+        checkpoint(i, cancelled)?;
         corners[start..end as usize].sort_unstable_by_key(|&i| key(i)[1]);
         start = end as usize;
     }
@@ -128,16 +156,20 @@ struct Part {
 }
 
 impl Edges {
-    pub fn build(mesh: &CadMesh) -> LoadResult<Self> {
+    pub fn build(mesh: &CadMesh, cancelled: impl Fn() -> bool + Copy) -> LoadResult<Self> {
         let mut edges = Self::default();
         match mesh {
             CadMesh::Step(g) => {
                 let point = |index: u32| Vec3::from_slice(&g.vertices[index as usize]);
                 let index = |i: u32| g.indices[i as usize];
-                let ids =
-                    position_ids(g.vertices.len(), g.vertices.len() == g.indices.len(), point)?;
+                let ids = position_ids(
+                    g.vertices.len(),
+                    g.vertices.len() == g.indices.len(),
+                    point,
+                    cancelled,
+                )?;
                 if g.components.is_empty() {
-                    edges.add(0..g.indices.len(), index, point, &ids, false)?;
+                    edges.add(0..g.indices.len(), index, point, &ids, false, cancelled)?;
                 } else {
                     // Coincident edges in different placements must remain
                     // independent when one placement is hidden or selected.
@@ -146,7 +178,7 @@ impl Edges {
                             .get(i + 1)
                             .is_none_or(|next| next.depth <= row.depth)
                         {
-                            edges.add(row.indices.clone(), index, point, &ids, false)?;
+                            edges.add(row.indices.clone(), index, point, &ids, false, cancelled)?;
                         }
                     }
                 }
@@ -154,10 +186,11 @@ impl Edges {
             CadMesh::Triangles(g) => {
                 let count = g.triangles.len() * 3;
                 let point = |i: u32| g.triangles[i as usize / 3][i as usize % 3];
-                let ids = position_ids(count, true, point)?;
-                edges.add(0..count, |i| i, point, &ids, true)?;
+                let ids = position_ids(count, true, point, cancelled)?;
+                edges.add(0..count, |i| i, point, &ids, true, cancelled)?;
             }
         }
+        checkpoint(0, cancelled)?;
         edges.indices.shrink_to_fit();
         Ok(edges)
     }
@@ -169,6 +202,7 @@ impl Edges {
         point: impl Fn(u32) -> Vec3,
         ids: &[u32],
         show_triangles: bool,
+        cancelled: impl Fn() -> bool + Copy,
     ) -> LoadResult<()> {
         // Sort corner numbers, not copies of the vertex data. Match exact
         // positions (including +/- zero) even across separate normal seams.
@@ -182,10 +216,11 @@ impl Edges {
             let [a, b, c] = [first, first + 1, first + 2].map(|j| point(index(j)).as_dvec3());
             (b - a).cross(c - a).normalize_or_zero()
         };
-        let corners = sorted_corners(range.clone(), ids.len(), key)?;
+        let corners = sorted_corners(range.clone(), ids.len(), key, cancelled)?;
         let start = self.indices.len();
         let mut creases_end = start;
-        for group in corners.chunk_by(|&a, &b| key(a) == key(b)) {
+        for (i, group) in corners.chunk_by(|&a, &b| key(a) == key(b)).enumerate() {
+            checkpoint(i, cancelled)?;
             let [a, b] = endpoints(group[0]);
             if point(a) == point(b) {
                 continue;
@@ -267,7 +302,48 @@ mod tests {
             max: DVec3::ONE,
             unit: LengthUnit::Source,
         };
-        Edges::build(&CadMesh::Triangles(mesh)).unwrap()
+        Edges::build(&CadMesh::Triangles(mesh), || false).unwrap()
+    }
+
+    #[test]
+    fn cancellation_discards_work_even_after_emitting_lines() {
+        use std::cell::Cell;
+        let mesh = CadMesh::Triangles(TriangleMesh {
+            triangles: vec![[Vec3::ZERO, Vec3::X, Vec3::Y]; 6000],
+            min: DVec3::ZERO,
+            max: DVec3::ONE,
+            unit: LengthUnit::Source,
+        });
+        let visits = Cell::new(0);
+        let edges = Edges::build(&mesh, || {
+            visits.set(visits.get() + 1);
+            false
+        })
+        .unwrap();
+        assert_eq!(edges.indices.len(), 6);
+        assert!(visits.get() > 10);
+        for stop in 1..=visits.get() {
+            let count = Cell::new(0);
+            let result = Edges::build(&mesh, || {
+                count.set(count.get() + 1);
+                count.get() >= stop
+            });
+            assert!(result.is_err());
+            assert_eq!(count.get(), stop);
+        }
+    }
+
+    #[test]
+    fn stopping_position_lookup_does_not_start_the_fallback_sort() {
+        use std::cell::Cell;
+        let reads = Cell::new(0);
+        let point = |_| {
+            reads.set(reads.get() + 1);
+            Vec3::ZERO
+        };
+        let result = position_ids(100_000, true, point, || reads.get() > 0);
+        assert!(result.is_err());
+        assert!(reads.get() < 20_000);
     }
 
     #[test]
@@ -279,7 +355,7 @@ mod tests {
             Vec3::Y,
         ];
         let point = |i: u32| points[i as usize % points.len()];
-        let ids = position_ids(POSITION_SAMPLE * 2, true, point).unwrap();
+        let ids = position_ids(POSITION_SAMPLE * 2, true, point, || false).unwrap();
         for group in ids.chunks_exact(4) {
             assert_eq!(group[0], group[1]);
             assert_ne!(group[0], group[2]);
@@ -294,11 +370,11 @@ mod tests {
     fn sparse_prefix_falls_back_without_losing_late_duplicates() {
         let count = POSITION_SAMPLE + 3;
         let point = |i: u32| Vec3::X * (i as usize % POSITION_SAMPLE) as f32;
-        let ids = position_ids(count, true, point).unwrap();
-        assert_eq!(ids, position_ids(count, false, point).unwrap());
+        let ids = position_ids(count, true, point, || false).unwrap();
+        assert_eq!(ids, position_ids(count, false, point, || false).unwrap());
         assert_eq!(ids[..3], ids[POSITION_SAMPLE..]);
         // Even a completely occupied table must stop probing.
-        assert!(!match_positions(&mut [0; 8], &mut [0; 8], point));
+        assert!(!match_positions(&mut [0; 8], &mut [0; 8], point, || false).unwrap());
     }
 
     #[test]
@@ -306,7 +382,7 @@ mod tests {
         for (len, vertices) in [(8190, 100), (8193, 8194), (8193, 8193), (12000, 100)] {
             let range = 21..21 + len;
             let key = |i: u32| [if i.is_multiple_of(7) { 3 } else { 0 }, 4 + i % 96];
-            let mut corners = sorted_corners(range.clone(), vertices, key).unwrap();
+            let mut corners = sorted_corners(range.clone(), vertices, key, || false).unwrap();
             assert!(corners.windows(2).all(|p| key(p[0]) <= key(p[1])));
             corners.sort_unstable();
             assert!(corners.into_iter().eq(range.map(|i| i as u32)));
@@ -340,6 +416,7 @@ mod tests {
                 |i| points[i as usize],
                 &[0, 1, 2, 3, 4],
                 false,
+                || false,
             )
             .unwrap();
         assert_eq!(edges.ranges(0..12, false).next(), Some(0..14));
@@ -359,6 +436,7 @@ mod tests {
                     |i| points[i as usize],
                     &[0, 1, 2, 3],
                     false,
+                    || false,
                 )
                 .unwrap();
         }
@@ -394,7 +472,7 @@ mod tests {
                 component(2, 3..9),
             ],
         };
-        let edges = Edges::build(&CadMesh::Step(mesh)).unwrap();
+        let edges = Edges::build(&CadMesh::Step(mesh), || false).unwrap();
         assert_eq!(edges.ranges(0..9, true).next(), Some(0..16));
         assert_eq!(edges.ranges(3..3, true).next(), None);
         assert_eq!(edges.ranges(3..9, true).next(), Some(6..16));

@@ -35,7 +35,7 @@ pub struct Display {
     mode: Mode,
     monochrome: bool,
     edges: Option<Arc<Edges>>,
-    pending: Option<Job<Edges>>,
+    pending: Option<(Job<Edges>, Arc<()>)>,
     error: Option<String>,
 }
 
@@ -80,7 +80,7 @@ impl Display {
             .on_hover_text(
                 "Display style for this tab. Lines are visual guides, not CAD dimensions.",
             );
-        if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
+        if let Some(result) = self.pending.as_ref().and_then(|(job, _)| job.poll()) {
             self.pending = None;
             match result {
                 Ok(edges) => self.edges = Some(Arc::new(edges)),
@@ -97,11 +97,16 @@ impl Display {
                 static BUILD: Mutex<()> = Mutex::new(());
                 let mesh = Arc::downgrade(mesh);
                 self.error = None;
-                self.pending = Some(Job::spawn(ui.ctx(), move || {
+                // Other workers may still hold the mesh after the tab closes.
+                // Only the pending display request owns this token.
+                let lifetime = Arc::new(());
+                let request = Arc::downgrade(&lifetime);
+                let job = Job::spawn(ui.ctx(), move || {
                     let _guard = BUILD.lock().unwrap_or_else(|e| e.into_inner());
                     let mesh = mesh.upgrade().ok_or("Closed model.")?;
-                    Edges::build(&mesh)
-                }));
+                    Edges::build(&mesh, || request.strong_count() == 0)
+                });
+                self.pending = Some((job, lifetime));
             }
             ui.spinner().on_hover_text("Preparing display edges…");
         }
