@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `aa592d1` (#141), the package passed 204 Rust and 165 Python
+At `8722ba7` (#142), the package passed 205 Rust and 165 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -58,10 +58,12 @@ source bytes. No window is created. The desktop gate is still open.
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
-test build, not a window or the installed GUI. Rebuilt at #141, all
-86 earlier outcomes matched. The front and rear SOLIDWORKS axles
+test build, not a window or the installed GUI. Rebuilt at #142, all
+89 earlier outcomes matched. Three more STEP assemblies had the
+expected color counts and identical vertex, index and color arrays
+on reopening. The front and rear SOLIDWORKS axles
 returned 698 and 4,832 triangles. KUKA returned eight structure rows
-without geometry. Of 89 inputs, 37 returned indexed meshes, five
+without geometry. Of 92 inputs, 40 returned indexed meshes, five
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -318,6 +320,13 @@ Keep measurement pins temporary and tab-local by default.
   not the first Open Cascade transfer or whole application timings.
   Compared four IAM, IPT and CATPart outputs and 2,400 altered or
   truncated inputs: identical decoder decisions and accepted arrays.
+- **CAD-10 — streamed STEP colors (#142):** read straight into the
+  final color array. On the same colored fixture as #127 (4.32 million
+  vertex slots), peak RSS fell from 159 to 142.5 MiB. No clear change
+  in warm read time (96–97 ms during a concurrent build). Eight mesh
+  inputs and 4,800 changes or truncations matched the previous decoder.
+  Another 41,152 checks covered optional section boundaries, bit changes,
+  mismatched lengths and short reads. Cache version unchanged.
 - **CAD-11 — bounding boxes for component picks (#126):** for at least
   4,096 triangles, bound groups of 256 on demand in the pick worker.
   Compare the current ray with the transformed boxes, then test only
