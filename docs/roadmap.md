@@ -937,6 +937,20 @@ passed 103 Rust, 20 Python and 23 native tests.
   after packing, and both areas agree within 5 ppm. But the scenes
   declare 8,041 and 3,132 polygons while only 6,451 and 2,460 triangles
   are accounted for. A closed mesh alone does not explain the gaps.
+- **CAD-12 — NX strip accounting:** tested whether simply restarting
+  ordinary triangle strips could explain the counts. With exact positions,
+  normals and face groups, FTC-08 through FTC-11 need at least 828, 843,
+  1,695 and 357 nondegenerate runs; the MTC cover and window need at
+  least 1,007 and 424. Selected triangles that cannot share a run, then
+  independently walked all three starting rotations and both parities
+  from each, checking the last two vertices at every step. For the
+  window, even ignoring normals but retaining groups, 2,460 triangles
+  in at least 424 ordinary strips require at least 3,308 vertex entries,
+  more than the declared 3,240. Allowing group changes but retaining
+  normals gives the same bound. These are conditional bounds on the
+  decoded geometry, not evidence for a specific exporter algorithm.
+  Degenerate transitions might share entries; no proof accounts for
+  all 672 extra polygon slots. No production exception.
 - **CAD-12 — NX MTC fasteners remain blocked:** the 91274A118 screw
   has 14,036 triangles and all 39 partition vertices match within
   0.000001 mm. But its 32 display groups run from 0 to 32 without
