@@ -483,6 +483,16 @@ STEP reader and matches local placements against the original transfer.
   retain blue. This is not transparency support: the 50.2% transparency
   in the NIST CTC-02 AP242 sample belongs to an item explicitly listed
   in an invisibility record, not evidence for a visible translucent part.
+- **CAD-13 — closed tabs (#136):** stop obsolete crease and wireframe
+  jobs between phases, leaves and batches, even if another worker holds
+  the model. A sort already running must finish. In 18 controlled
+  interruptions on 2,996,352 triangles, the active and queued requests
+  stopped without returning partial lines and the surviving job finished.
+  Six additional checks dropped the actual display and job handles.
+  Compared 3,600 independent line sets and five saved meshes. Median
+  preparation on those meshes cost an extra 0.01–0.16 ms; shuffled
+  triangle soup took 1,562 vs 1,536 ms in a paired stress run.
+  All 361 package tests passed. No live tab or frame timing checks.
 - **CAD-13 — repeated display positions (#133):** large expanded
   triangle lists reuse the sort buffer to match exact positions.
   Sparse prefixes and excessive collisions revert to sorting. Verified
