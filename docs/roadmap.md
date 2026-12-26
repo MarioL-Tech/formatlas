@@ -255,7 +255,16 @@ Keep measurement pins temporary and tab-local by default.
   changing visibility cancels both requests. Reproduced the lost click
   on a synthetic 2,880,000-triangle grid and checked 40 bursts of 101
   requests with three final hits and one miss per round. Non-GUI checks
-  only. Dropping stale answers does not interrupt an active scan.
+  only. This initially discarded stale answers without stopping work.
+- **CAD-11 — interrupted assembly picks (#130):** a newer click,
+  explicit cancellation or panel destruction now also signals the
+  running pick to stop before the next 256-triangle block. Partial
+  hits are discarded. On the same grid, submitting the next click
+  after at least 32 block visits gave 11,282 instead of 22,500 block
+  visits per burst across 40 instrumented trials. All last clicks
+  matched. Another 40 cancellations and panel drops released the mesh
+  early. Matched the full scan on 12,000 rays across two IAM displays;
+  348 package tests passed. These checks measure work, not GUI latency.
 - **CAD-10 — reopening cached STEP assemblies (#127):** read vertices
   and indices directly into their final buffers. In an 11-read synthetic
   benchmark with 1,000 leaf rows and three million triangles, peak RSS
