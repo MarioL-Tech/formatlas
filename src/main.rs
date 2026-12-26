@@ -1,4 +1,6 @@
 mod browser;
+#[cfg(test)]
+mod cad_open;
 mod cad_renderer;
 mod catproduct;
 mod component_tree;
@@ -382,7 +384,16 @@ impl Formatlas {
             ));
             return;
         };
-        let source = path.clone();
+        let view = View::Loading(Self::load_file(ctx, path.clone(), kind));
+        self.active = self.tabs.len();
+        self.tabs.push(Tab {
+            path,
+            view,
+            group: None,
+        });
+    }
+
+    fn load_file(ctx: &egui::Context, source: PathBuf, kind: Kind) -> Job<Loaded> {
         let media_ctx = ctx.clone();
         let load = move |stdin| match kind {
             Kind::Pdf => loaders::pdf_page_count(&source).map(Loaded::Pdf),
@@ -433,13 +444,7 @@ impl Formatlas {
             }
         };
         let watch = matches!(kind, Kind::Converted(_) | Kind::CatProduct);
-        let view = View::Loading(Job::file(ctx, watch, load));
-        self.active = self.tabs.len();
-        self.tabs.push(Tab {
-            path,
-            view,
-            group: None,
-        });
+        Job::file(ctx, watch, load)
     }
 
     fn close(&mut self, index: usize) {

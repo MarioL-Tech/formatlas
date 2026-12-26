@@ -82,6 +82,13 @@ impl<T: Send + 'static> Job<T> {
         job
     }
 
+    #[cfg(test)]
+    pub fn wait(&self) -> LoadResult<T> {
+        self.result
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("file loader timed out or disconnected")
+    }
+
     pub fn poll(&self) -> Option<LoadResult<T>> {
         match self.result.try_recv() {
             Ok(result) => Some(result),
