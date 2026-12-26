@@ -1166,6 +1166,21 @@ passed 103 Rust, 20 Python and 23 native tests.
   only. The separate tee handle remains blocked: source
   volume 74,544.589 mm³ versus 74,545.337 mm³ in the transfer exceeds
   the 0.001% limit. No tolerance change or native dimensions.
+- **CAD-12 — [Inventor rounded washers](inventor.md#two-state-rounded-washers)
+  (#131).** The flywheel washer opens as a geometry-only conversion.
+  Both history records agree with their feature bindings; the second
+  matches the active kernel state. The independent section profile
+  gives 102.177378 mm³ and 267.041698 mm². Verified 9,402 triangles,
+  5,222 vertex slots and six trims, with maximum surface residual
+  below 0.00000032 mm. Rejected 177 altered records and 42 changed
+  face checks. Only the washer changed in the 68-part IPT sample
+  (15 now open); 11 NIST outcomes and the supplied part were unchanged.
+  All 350 package tests passed. No new GUI checks.
+  The rear coupling has a similar history but not the same rim profile.
+  The split taper collar has three bound states. Independent integration
+  matches its volume, area and six face areas; both rational quadratic
+  slot edges lie on the cone and match the original endpoints. It still
+  needs separate history, trim and transfer checks before admission.
 - **CAD-12 — [Inventor single-state links](inventor.md#single-state-body-references)
   (#124).** The wrist pin and exhaust manifold gasket open from their
   own linked solids, without inferring which feature made them. The
