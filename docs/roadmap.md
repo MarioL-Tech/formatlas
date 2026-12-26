@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `08ba78c` (#146), the package passed 207 Rust and 168 Python
+At `62241e7` (#147), the package passed 207 Rust and 170 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -58,8 +58,9 @@ source bytes. No window is created. The desktop gate is still open.
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
-test build, not a window or the installed GUI. At #146 all 99 earlier
-outcomes matched, including the 348-triangle stepped support. A second
+test build, not a window or the installed GUI. At #147 one of 102
+outcomes changed: the 192-handle CATIA washer opened with 312 triangles.
+The stepped support retained 348 triangles. A second
 CATIA washer layout returned 372 triangles. The
 CATIA box returned 12 triangles without measurement authority;
 a different 17-face CATPart was refused. Three public binary STLs and a two-layer
@@ -68,7 +69,7 @@ Three colored STEP assemblies had the
 expected color counts and identical vertex, index and color arrays
 on reopening. The front and rear SOLIDWORKS axles
 returned 698 and 4,832 triangles. KUKA returned eight structure rows
-without geometry. Of 102 inputs, 42 returned indexed meshes, nine
+without geometry. Of 102 inputs, 43 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -76,12 +77,12 @@ space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 39 refusals comprise 23 invalid-file
-controls and 16 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+Source hashes were unchanged. The 38 refusals comprise 23 invalid-file
+controls and 15 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
 panel CATProduct, multi-component Fusion, stale SolidCraft, required
 3MF extensions, the CATIA spur gear, Inventor pivot pin, robot part 3
-and NX MTC plate and box, plus the panel, 17-face, sleeve and
-192-handle washer CATParts. A refusal checks
+and NX MTC plate and box, plus the panel, 17-face and sleeve
+CATParts. A refusal checks
 the boundary, not format support.
 
 For exact-size binary STL, #143 reads up to 1,024 triangles at once.
@@ -1038,13 +1039,18 @@ passed 103 Rust, 20 Python and 23 native tests.
   Verified all 372 triangles byte-for-byte against the earlier separate
   228-handle example. Rejected 1,409 targeted changes and eight
   truncations. No welding or material interpretation.
-- **CAD-12 — alternate small washer, still refused:** in
+- **CAD-12 — alternate small washer (#147):** in
   `43/431/431_06.CATPart`, eight diagonal bore samples exceed the normal
   tolerance. The existing three-pass signed-word encoder reproduced all
-  204 curved face samples, including the eight outliers. The last entity
-  has competing delimiter candidates 127 and 3229658956. Bounding IDs
-  by 127 makes the graph pass diagnostically, but does not establish
-  which bytes are a delimiter. Verify the record framing independently.
+  204 curved face samples, including the eight outliers. Only ID 127
+  follows the two String/Material selectors; the later EA occurs inside
+  the reference repeated on the root. No global ID bound. Only the base
+  rim has a shifted curve and matching marker pair. Checked 156 stations,
+  312 triangles, 936 directed segments and polygonal volume to within
+  0.000001 mm³. Rejected 1,300 alterations, 352 low-bit word changes
+  and eight truncations. The sleeve remains blocked: six encoding
+  passes match the minor radial word for 88/92 handles, not the four
+  near ±90°. No common pass count from one through sixteen matched all.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
