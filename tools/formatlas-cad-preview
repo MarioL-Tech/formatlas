@@ -102,6 +102,9 @@ INVENTOR_WRAPPER = INVENTOR_RSE | {
     ("inventor", "feature.operation-graph-open", "warning", "feature_history_retained"),
     ("inventor", "feature.result-body-assumed", "warning", "feature_history_retained"),
 }
+INVENTOR_COUPLING = INVENTOR_WRAPPER | {
+    ("inventor", "feature.edge-inventory-unavailable", "warning", "feature_history_retained"),
+}
 INVENTOR_EXPORT = EXPORT | {
     ("step", "pmi.annotation-not-written", "warning"),
     ("step", "asset.document-omitted", "info"),
@@ -816,6 +819,7 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             # Require an independent, current body link before tessellation.
             codes = [l["code"]["value"]["code"] for l in decode_losses]
             states = wrapper_states(step)
+            decode_policy = INVENTOR_WRAPPER
             if states == 3:
                 if (any(step.get(k) != n for k, n in {
                         "PLANE": 4, "CYLINDRICAL_SURFACE": 1, "CONICAL_SURFACE": 1,
@@ -828,6 +832,10 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
                         }.items())):
                     return False
             elif states == 2:
+                if "feature.edge-inventory-unavailable" in codes:
+                    if step.get("CIRCLE") != 6 or step.get("VERTEX_LOOP"):
+                        return False
+                    decode_policy = INVENTOR_COUPLING
                 if (not all(step.get(k) == 2 for k in ("PLANE", "CYLINDRICAL_SURFACE", "TOROIDAL_SURFACE"))
                         or any(model.get(k) != n for k, n in {
                             "faces": 6, "edges": 6, "vertices": 6, "loops": 12, "coedges": 12,
@@ -838,11 +846,10 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             elif step.get("PLANE", 0) + step.get("CYLINDRICAL_SURFACE", 0) != model["faces"]:
                 return False
             if (blends or not 1 <= model["faces"] <= FACE_LIMIT
-                    or len(codes) != len(INVENTOR_WRAPPER) + states - 1
+                    or len(codes) != len(decode_policy) + states - 1
                     or codes.count("feature.result-body-assumed") != states
-                    or set(codes) != {x[1] for x in INVENTOR_WRAPPER}):
+                    or set(codes) != {x[1] for x in decode_policy}):
                 return False
-            decode_policy = INVENTOR_WRAPPER
         elif normalized_inventor(report):
             if not 1 <= step.get("TOROIDAL_SURFACE", 0) <= model["faces"] <= FACE_LIMIT:
                 return False
@@ -926,7 +933,8 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         and step["ORIENTED_EDGE"] + poles == model["coedges"]
         and step["VERTEX_POINT"] == model["vertices"]
         and allowed(decode_losses, decode_policy, match_kind=legacy or decode_policy is INVENTOR_RELATIONS
-                    or decode_policy is INVENTOR_THREAD or decode_policy is INVENTOR_WRAPPER)
+                    or decode_policy is INVENTOR_THREAD or decode_policy is INVENTOR_WRAPPER
+                    or decode_policy is INVENTOR_COUPLING)
         and allowed(export_losses, export_policy)
     )
 

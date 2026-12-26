@@ -582,6 +582,57 @@ class ConversionTests(unittest.TestCase):
             with patch.dict(target, change):
                 self.assertFalse(supported(self.report, "ipt"))
 
+        extra = loss("inventor", "feature.edge-inventory-unavailable")
+        extra["code"]["value"]["kind"] = "feature_history_retained"
+        self.source["losses"].append(extra)
+        self.step["CIRCLE"] = 6
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(self.step, dict(CIRCLE=5)), (extra, dict(severity="error")),
+                               (extra["code"]["value"], dict(kind="geometry_not_transferred")),
+                               (self.source, dict(losses=self.source["losses"] + [extra]))]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
+    def test_coupling_edge_inventory_requires_a_local_boolean(self):
+        refs = [None]*12 + [dict(index=80, qualified=True)]
+        empty = [None]*12 + [dict(index=0, qualified=False)]
+        prop = dict(segment_token="a", id="inventor:pmdc:feature-property#a-79",
+                    record_ordinal=79, save_version_major=24, type_id="284d8790d011f8d10008cabc0663dc09",
+                    kind=dict(form="boolean", name="", name_value=0, value=False))
+        native = dict(pm_dc_features=[dict(segment_token="a", properties=dict(references=r))
+                                      for r in (refs, empty)], pm_dc_feature_properties=[prop])
+        note = dict(message="The edge-naming and stored-edge joins have no archive records: archive.")
+        verify = blends["coupling_history"]
+        verify(native, note)
+        for target, change in [(refs[12], dict(index=79)), (empty[12], dict(index=80)),
+                               (prop, dict(segment_token="b")), (prop["kind"], dict(value=True)),
+                               (prop["kind"], dict(form="edge")), (prop["kind"], dict(value=0)),
+                               (note, dict(message="unknown")),
+                               (native, dict(pm_dc_feature_properties=[prop, prop]))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify(native, note)
+
+    def test_coupling_requires_opposite_outer_rounds_and_matching_integrals(self):
+        axis = dict(x=1, y=0, z=0)
+        values = []
+        for i, radius in enumerate((5.2705, 7.366)):
+            values.extend([
+                dict(kind="plane", origin=dict(x=i*28.575), normal=dict(axis, x=2*i-1)),
+                dict(kind="cylinder", origin=dict(x=14.2875, y=0, z=0), axis=axis, radius=radius),
+                dict(kind="torus", center=dict(x=(1.27, 27.305)[i], y=0, z=0), axis=axis,
+                     major_radius=6.096, minor_radius=1.27),
+            ])
+        surfaces = {i: dict(geometry=dict(value=s)) for i, s in enumerate(values)}
+        body = dict(area=dict(value=2383.269692275083), volume=dict(value=2346.3117417413))
+        verify = blends["check_coupling"]
+        verify(surfaces, body)
+        for target, change in [(values[2]["center"], dict(x=27.305)), (values[5]["center"], dict(z=1)),
+                               (values[2], dict(major_radius=6)), (values[5], dict(minor_radius=1)),
+                               (values[1], dict(radius=5.28)), (axis, dict(y=1)),
+                               (body["area"], dict(value=2383)), (body["volume"], dict(value=2346))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify(surfaces, body)
+
     def test_three_state_collar_requires_two_solved_trims_and_complete_history(self):
         self.inventor()
         self.step.update(PLANE=4, CYLINDRICAL_SURFACE=1, CONICAL_SURFACE=1,
