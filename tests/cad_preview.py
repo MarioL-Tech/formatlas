@@ -240,6 +240,54 @@ class ConversionTests(unittest.TestCase):
             with patch.dict(code, kind="decode_diagnostic"):
                 self.assertFalse(supported(self.report, "sldprt", legacy=True, sketch=True))
 
+    def test_chamfer_diagnostics_need_the_same_feature_and_checked_layout(self):
+        self.solidworks()
+        primary = self.source["identity"]["dialects"]["primary"]
+        primary.update(dialect="sldprt:sw-version-pre-12000",
+                       declared=dict(storage_version="11000", sw_version="11000"))
+        edge = loss("sldprt", "feature.chamfer-record-edges-assumed")
+        edge["code"]["value"]["kind"] = "feature_history_retained"
+        edge["message"] = ("1 chamfers hold one edge vector outside their mark records, which repeats "
+                           "a reference of the records; the edge references of the records are taken as "
+                           "the edges that the chamfer blends, and can name further edges that it does "
+                           "not blend: sldprt:model:feature#10:2")
+        pick = loss("sldprt", "design.operand-unread")
+        pick["code"]["value"]["kind"] = "decode_diagnostic"
+        pick["message"] = ("operands of features that the decoder does not read: the reference face "
+                           "and the flip of a chamfer: sldprt:model:feature#10:2")
+        self.source["losses"] = [edge, pick]
+        self.assertTrue(supported(self.report, "sldprt", legacy=True, chamfer=True))
+        self.assertFalse(supported(self.report, "sldprt", legacy=True, sketch=True))
+        self.assertFalse(supported(self.report, "sldprt", legacy=True))
+        for record, change in [(self.source, dict(losses=[pick])), (self.source, dict(losses=[edge])),
+                               (self.source, dict(losses=[edge, edge, pick])),
+                               (pick, dict(message=pick["message"] + "0")),
+                               (edge, dict(message="missing result body")),
+                               (pick["code"]["value"], dict(kind="feature_history_retained")),
+                               (edge, dict(severity="error")),
+                               (primary, dict(declared=dict(storage_version="10000", sw_version="10000")))]:
+            with patch.dict(record, change):
+                self.assertFalse(supported(self.report, "sldprt", legacy=True, chamfer=True))
+
+    def test_chamfer_trims_share_only_one_cylindrical_support(self):
+        step = dict(PLANE=8, CYLINDRICAL_SURFACE=3, CONICAL_SURFACE=2, TOROIDAL_SURFACE=2)
+        report = dict(export=dict(census=dict(counts=step)), check_report=dict(entity_counts=dict(surfaces=15)))
+        faces = [dict(carrier=dict(kind=kind, surface=f"sldprt:brep:surf#{i}", placement={"class": "identity"}))
+                 for i, kind in enumerate(["plane"] * 8 + ["cone"] * 2 + ["torus"] * 2 + ["cylinder"] * 3)]
+        faces.append(deepcopy(faces[-1]))
+        check = helper["chamfer_carriers"]
+        check(faces, report)
+        with (patch.dict(report["check_report"]["entity_counts"], surfaces=14),
+              patch.dict(faces[0]["carrier"], surface="sldprt:brep:surf#14"),
+              self.assertRaises(ValueError)):
+            check(faces, report)
+        for record, change in [(step, dict(CONICAL_SURFACE=1)), (step, dict(CYLINDRICAL_SURFACE=4)),
+                               (faces[-1]["carrier"], dict(surface="sldprt:brep:surf#15")),
+                               (faces[0]["carrier"], dict(surface="sldprt:brep:surf#14")),
+                               (faces[2]["carrier"], dict(placement={"class": "unknown"}))]:
+            with patch.dict(record, change), self.assertRaises(ValueError):
+                check(faces, report)
+
     def test_10000_solid_only_allows_verified_sketch_diagnostics(self):
         self.solidworks()
         primary = self.source["identity"]["dialects"]["primary"]

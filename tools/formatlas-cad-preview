@@ -454,7 +454,27 @@ def repeated_moment(doc, body):
     return len(missing) == 2 and math.isclose(*missing, rel_tol=1e-12)
 
 
-def display_properties(result, *, legacy_solid=False, sketch=False):
+CHAMFER_FACES = {"plane": 8, "cylinder": 4, "cone": 2, "torus": 2}
+
+
+def chamfer_history(losses):
+    # Both omissions must describe replay of the same feature. Neither
+    # authorizes choosing a result body or reconstructing a missing edge.
+    edges = [l for l in losses if l["code"]["value"]["code"] == "feature.chamfer-record-edges-assumed"]
+    picks = [l for l in losses if l["code"]["value"]["code"] == "design.operand-unread"]
+    if len(edges) != 1 or len(picks) != 1:
+        return False
+    match = re.fullmatch(
+        r"1 chamfers hold one edge vector outside their mark records, which repeats a reference of the "
+        r"records; the edge references of the records are taken as the edges that the chamfer blends, "
+        r"and can name further edges that it does not blend: (sldprt:model:feature#[0-9]+:[0-9]+)",
+        edges[0].get("message", ""))
+    return (match is not None and picks[0].get("message") ==
+            "operands of features that the decoder does not read: the reference face and the flip "
+            "of a chamfer: " + match[1])
+
+
+def display_properties(result, *, legacy_solid=False, sketch=False, chamfer=False):
     """Verify the original B-rep independently of the untrusted display mesh."""
     source = result["decode_report"]
     identity = source["identity"]
@@ -484,12 +504,13 @@ def display_properties(result, *, legacy_solid=False, sketch=False):
         raise ValueError(UNSUPPORTED)
 
     body = measured["bodies"][0]
-    if sketch:
+    if sketch or chamfer:
         axes = body["principal_axes"]
         moments = body["principal_moments"]
         if not (legacy_solid and version in SKETCH_SOLID_DECODE and doc["unavailable"] == {}
                 and allowed(source["losses"], SKETCH_SOLID_DECODE[version], match_kind=True)
-                and body["surface_kinds"].keys() <= {"plane", "cylinder"}
+                and (version == "11000" and body["surface_kinds"] == CHAMFER_FACES
+                     if chamfer else body["surface_kinds"].keys() <= {"plane", "cylinder"})
                 and len(axes) == len(moments) == 3
                 and all(a["status"] == "measured" for a in axes)
                 and all(display_quantity(q, "mm5") > 0 for q in moments)):
@@ -506,7 +527,7 @@ def display_properties(result, *, legacy_solid=False, sketch=False):
     if not (body["kind"] == "solid" and body["visible"] is True and body["status"] == "measured"
             and body["placement"] == {"space": "model"} and body["caveats"] == []
             and type(faces) is int and faces > 0 and faces == body["faces"]
-            and kinds.keys() <= {"plane", "cylinder", "cone"}
+            and (chamfer or kinds.keys() <= {"plane", "cylinder", "cone"})
             and all(type(n) is int and n > 0 for n in kinds.values()) and sum(kinds.values()) == faces
             and len(body["shells"]) == 1 and body["orientation"]["consistent"] is True
             and all(body["orientation"][k] == v for k, v in no_orientation_issues.items())
@@ -715,7 +736,7 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
     return checks
 
 
-def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=False):
+def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=False, chamfer=False):
     source = report["decode_report"]
     primary = source["identity"]["dialects"]["primary"]
     check = report["check_report"]
@@ -741,6 +762,13 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             version = primary["declared"]["sw_version"]
             decode_policy = (SKETCH_SOLID_DECODE[version] if sketch else
                              LEGACY_SKETCH if version == "10000" else LEGACY_SOLID_DECODE)
+            if chamfer:
+                if version != "11000" or not chamfer_history(decode_losses):
+                    return False
+                decode_policy = LEGACY_SOLID_DECODE | {
+                    ("sldprt", "feature.chamfer-record-edges-assumed", "warning", "feature_history_retained"),
+                    ("sldprt", "design.operand-unread", "warning", "decode_diagnostic"),
+                }
         bodies, poles = model["bodies"], 0
     elif extension == "sc":
         declared = primary.get("declared", {})
@@ -869,7 +897,30 @@ def measure(report, extension, *selectors):
     return json.loads(report.read_bytes())
 
 
-def preview(extension, *, legacy_body=None, sketch=False):
+def chamfer_carriers(faces, report):
+    # Two distinct trims share one cylinder. Match the unique original
+    # supports to STEP separately from the ordered OCCT trim checks.
+    step = report["export"]["census"]["counts"]
+    ids = {kind: set() for kind in CHAMFER_FACES}
+    counts = dict.fromkeys(ids, 0)
+    for face in faces:
+        carrier = face["carrier"]
+        if (carrier["placement"]["class"] != "identity"
+                or not re.fullmatch(r"sldprt:brep:surf#[0-9]+", carrier["surface"])):
+            raise ValueError(UNSUPPORTED)
+        kind = carrier["kind"]
+        ids[kind].add(carrier["surface"])
+        counts[kind] += 1
+    surfaces = report["check_report"]["entity_counts"]["surfaces"]
+    if counts != CHAMFER_FACES or not len(set.union(*ids.values())) == surfaces == 15:
+        raise ValueError(UNSUPPORTED)
+    for kind, name in (("plane", "PLANE"), ("cylinder", "CYLINDRICAL_SURFACE"),
+                       ("cone", "CONICAL_SURFACE"), ("torus", "TOROIDAL_SURFACE")):
+        if not len(ids[kind]) == step[name] == counts[kind] - (kind == "cylinder"):
+            raise ValueError(UNSUPPORTED)
+
+
+def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
     # Only CFB3 Inventor parts are supported. The converter can otherwise
     # accept a truncated last sector when the missing bytes are padding.
     if extension == "ipt" and Path("/input.ipt").stat().st_size % 512:
@@ -889,7 +940,7 @@ def preview(extension, *, legacy_body=None, sketch=False):
         sys.exit(UNSUPPORTED)
     result = json.loads(report.read_bytes())
     legacy = legacy_body is not None
-    if not supported(result, extension, cache_app, legacy=legacy, sketch=sketch):
+    if not supported(result, extension, cache_app, legacy=legacy, sketch=sketch, chamfer=chamfer):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
@@ -933,8 +984,10 @@ def preview(extension, *, legacy_body=None, sketch=False):
                         sys.exit(UNSUPPORTED)
                     version = 23
                 inventor_blends.verify_scale(doc, result, measured["measure"], faces, tight_bounds, version=version)
+            if chamfer:
+                chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
-            args.append(face_checks(entities, result, body["body"], {}, False,
+            args.append(face_checks(entities, result, body["body"], {}, chamfer,
                                     shared_planes=legacy or bool(relations),
                                     shared_cylinders=extension == "ipt", single_cone=thread))
         elif extension == "ipt" and inventor_blend_count(result):
@@ -955,8 +1008,8 @@ def preview(extension, *, legacy_body=None, sketch=False):
                 args.append(inventor_face_checks(measure(report, extension, "--faces"), result, body))
     # Do not mix partial mesh bytes with a display-check reply on failure.
     output = subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE if sketch else None)
-    if sketch:
+                            stdout=subprocess.PIPE if sketch or chamfer else None)
+    if sketch or chamfer:
         sys.stdout.buffer.write(output.stdout)
 
 
@@ -1026,7 +1079,8 @@ def main(args):
     check_display = mode == ["--check-display"]
     flag = mode[0] if len(mode) == 1 else None
     sketch = SKETCH_VERSIONS.get(flag)
-    legacy = sketch or LEGACY_VERSIONS.get(flag)
+    chamfer = flag == "--chamfer-part=11000"
+    legacy = "11000" if chamfer else sketch or LEGACY_VERSIONS.get(flag)
     if mode and not (check_display or legacy):
         sys.exit(UNSUPPORTED)
     if __file__ != "/preview.py":
@@ -1090,13 +1144,14 @@ def main(args):
                     sys.exit(UNSUPPORTED)
             # Keep the existing 11000 paths independent. A failed conversion
             # can only request the original display checks, not approve a mesh.
-            if sketch and (sketch == "10000" or not measured["measure"]["document"]["unavailable"]):
+            if (sketch or chamfer) and (legacy == "10000" or not measured["measure"]["document"]["unavailable"]):
+                route = {"chamfer": True} if chamfer else {"sketch": True}
                 try:
-                    display_properties(measured, legacy_solid=True, sketch=True)
-                    preview(operand, legacy_body=measured, sketch=True)
+                    display_properties(measured, legacy_solid=True, **route)
+                    preview(operand, legacy_body=measured, **route)
                 except (ValueError, KeyError, TypeError, IndexError, OverflowError,
                         FileNotFoundError, subprocess.CalledProcessError, SystemExit):
-                    if sketch != "11000":
+                    if legacy != "11000":
                         raise
                     print(display_properties(measured))
             elif legacy and measured["measure"]["document"]["unavailable"]:
