@@ -177,6 +177,18 @@ match a planar mate and a perpendicular flush against the fixed part,
 including the signed offset. These checks corroborate the recorded
 transforms, not a unique solution to the constraints.
 
+The HaptHexa battery lid uses a different three-part layout. The lid,
+base and hooks have one, two and four separate closed shells respectively.
+Select the hooks to hide or isolate all four together. Each shell must
+have positive volume and a box separate from the other shells of its
+part. The reader matches the saved body boxes and identifiers across
+the assembly records, checks ten planar constraints against the stored
+placements and accounts for seven projected references without solving
+them. The single black appearance override is not a visibility flag.
+The first placement rounds to identity in the saved draws. Unused
+normal variants there must repeat a drawn point with almost the same
+normal. Neither a common document ID nor a filename merges occurrences.
+
 One flat mirrored layout also uses `既定`, with 13 occurrence-level
 appearance entries. Here the number of placements is **not** the number
 of bodies. Formatlas reads the body IDs and bounds for each occurrence
