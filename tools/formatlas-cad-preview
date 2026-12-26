@@ -96,6 +96,12 @@ INVENTOR_THREAD = INVENTOR_RSE | {
     ("inventor", "feature.thread-definition-partial", "warning", "feature_history_retained"),
     ("inventor", "appearance.face-override-unresolved", "warning", "material_not_transferred"),
 }
+INVENTOR_WRAPPER = INVENTOR_RSE | {
+    ("inventor", "metadata.property-unmapped", "warning", "metadata_not_transferred"),
+    ("inventor", "feature.native-class-unrecognized", "warning", "feature_history_retained"),
+    ("inventor", "feature.operation-graph-open", "warning", "feature_history_retained"),
+    ("inventor", "feature.result-body-assumed", "warning", "feature_history_retained"),
+}
 INVENTOR_EXPORT = EXPORT | {
     ("step", "pmi.annotation-not-written", "warning"),
     ("step", "asset.document-omitted", "info"),
@@ -613,6 +619,11 @@ def thread_annotation_only(report, notes):
             and 0 < step.get("CYLINDRICAL_SURFACE", 0) < model["faces"] - step["PLANE"])
 
 
+def wrapper_candidate(report):
+    return any(l["code"]["value"]["code"] == "feature.result-body-assumed"
+               for l in report["decode_report"]["losses"])
+
+
 def parameter_display_only(report, warnings):
     # This warning concerns parameter text. Never accept unknown geometry
     # units, display-unit conflicts, or assumptions about expression values.
@@ -793,7 +804,16 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         bodies = 1
         decode_policy, export_policy = INVENTOR_DECODE, INVENTOR_EXPORT
         blends = inventor_blend_count(report)
-        if normalized_inventor(report):
+        if wrapper_candidate(report):
+            # Provisional only: never use the inferred feature output.
+            # Require an independent, current body link before tessellation.
+            if (blends or len(decode_losses) != len(INVENTOR_WRAPPER)
+                    or {l["code"]["value"]["code"] for l in decode_losses} != {x[1] for x in INVENTOR_WRAPPER}
+                    or not 1 <= model["faces"] <= FACE_LIMIT
+                    or step.get("PLANE", 0) + step.get("CYLINDRICAL_SURFACE", 0) != model["faces"]):
+                return False
+            decode_policy = INVENTOR_WRAPPER
+        elif normalized_inventor(report):
             if not 1 <= step.get("TOROIDAL_SURFACE", 0) <= model["faces"] <= FACE_LIMIT:
                 return False
             export_policy = INVENTOR_EXPORT | {("step", "geometry.analytic-surface-normalized", "warning")}
@@ -876,7 +896,7 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         and step["ORIENTED_EDGE"] + poles == model["coedges"]
         and step["VERTEX_POINT"] == model["vertices"]
         and allowed(decode_losses, decode_policy, match_kind=legacy or decode_policy is INVENTOR_RELATIONS
-                    or decode_policy is INVENTOR_THREAD)
+                    or decode_policy is INVENTOR_THREAD or decode_policy is INVENTOR_WRAPPER)
         and allowed(export_losses, export_policy)
     )
 
@@ -950,7 +970,8 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
         args.append(str(saved_volume(measured, result, volume_formats[extension])))
         relations = native_relations(result) if extension == "ipt" else []
         thread = extension == "ipt" and bool(thread_notes(result))
-        if legacy or relations or thread or (extension == "ipt" and parameter_units(result)):
+        wrapper = extension == "ipt" and wrapper_candidate(result)
+        if legacy or relations or thread or wrapper or (extension == "ipt" and parameter_units(result)):
             body, = measured["measure"]["bodies"]
             entities = measure(report, extension, "--faces")
             faces = entities["measure"]
@@ -965,7 +986,11 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                 sys.path.insert(0, "/reader")
                 import inventor_blends
                 losses = entities["decode_report"]["losses"]
-                if thread:
+                if wrapper:
+                    if losses != [l for l in result["decode_report"]["losses"]
+                                  if l["code"]["value"]["kind"] != "feature_history_retained"]:
+                        sys.exit(UNSUPPORTED)
+                elif thread:
                     # Geometry-only decoding omits the annotation, but must
                     # agree on every other warning, including any lost style.
                     note, = thread_notes(result)
@@ -975,7 +1000,12 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                     sys.exit(UNSUPPORTED)
                 doc = inventor_blends.read_geometry(result)
                 version = 24
-                if relations:
+                if wrapper:
+                    version = inventor_blends.verify_wrapper(doc, result)
+                    if measured["measure"]["document"]["unavailable"] and not repeated_moment(
+                            measured["measure"]["document"], body):
+                        sys.exit(UNSUPPORTED)
+                elif relations:
                     inventor_blends.verify_symmetry(doc, result, relations)
                     version = 22
                 elif thread:

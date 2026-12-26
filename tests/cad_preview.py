@@ -427,6 +427,73 @@ class ConversionTests(unittest.TestCase):
             kernel_unknown_records=0, kernel_unknown_surface_faces=0,
         )
 
+    def test_inventor_body_link_requires_complete_diagnostics_and_analytic_faces(self):
+        self.inventor()
+        self.step.update(PLANE=2, CYLINDRICAL_SURFACE=4)
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_WRAPPER"]:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.append(item)
+        self.source["losses"] = warnings
+        self.assertTrue(supported(self.report, "ipt"))
+        with patch.dict(self.step, CYLINDRICAL_SURFACE=3):
+            self.assertFalse(supported(self.report, "ipt"))
+        for item in warnings:
+            with patch.dict(item["code"]["value"], kind="geometry_not_transferred"):
+                self.assertFalse(supported(self.report, "ipt"))
+        with patch.dict(self.source, losses=warnings + [warnings[0]]):
+            self.assertFalse(supported(self.report, "ipt"))
+
+    def test_inventor_body_link_must_select_the_current_body_and_history(self):
+        active = dict(segment_version_major=24, segment_token="kernel", schema=43, selected_key=0x80000005,
+                      history_reference=0x80000006, record_ordinal=4, header_state=0, delta_state=9)
+        ref = dict(index=4, qualified=False)
+        prop = dict(id="inventor:pmdc:feature-property#model-8", segment_token="model", record_ordinal=8,
+                    save_version_major=24, type_id="474d8790d011f8d10008cabc0663dc09",
+                    kind=dict(form="surface_body", body=ref))
+        link = dict(id="inventor:pmdc:kernel-entity-link#kernel-2", segment_token="kernel", record_ordinal=2,
+                    save_version_major=24, type_id="21750fccd1112780e38619962259017a", selection_source=2,
+                    state=0, entity_type=43, entity_id=82, body=dict(index=5, qualified=True))
+        source = dict(id="inventor:pmdc:feature#model-12", segment_token="model", record_ordinal=12,
+                      save_version_major=24, state=0, header=dict(source_index=17))
+        kind = "InventorClass:" + "0"*32
+        history = dict(kind="native:" + kind, status="bound", source_index=17, feature=source["id"],
+                       state_before=0, state_after=dict(ordinal=1, state_id=9))
+        native = dict(
+            pm_dc_model_roots=[dict(segment_token="model", save_version_major=24, brep_segment="PmBRepSegment")],
+            segment_meta=[dict(kind="pm_brep", id="inventor:rse:segment-meta#kernel", display_name="PmBRepSegment")],
+            active_carrier=[active], body_native_keys=[dict(asm_body_key=82, body_ordinal=0, body="solid")],
+            property_set_issues=[], pm_dc_feature_properties=[prop], pm_dc_kernel_entity_links=[link],
+            body_wrapper_links=[dict(wrapper=prop["id"], reference=ref, link=link["id"])],
+            pm_dc_features=[source], feature_history_states=[history], history_states=[dict(ordinal=1, identifier=9)])
+        feature = dict(id="inventor:design:feature#model-12", native_ref=source["id"],
+                       suppressed=dict(kind="literal", value=False),
+                       definition=dict(operation=dict(kind="native", value=dict(kind="inventor:" + kind))))
+        others = [dict(definition=dict(operation=dict(kind=k))) for k in ["datum"]*7 + ["sketch"]]
+        doc = dict(native=dict(inventor=native), design=dict(features=[feature, *others]))
+        messages = {
+            "feature.result-body-assumed": "Feature inventor:design:feature#model-12 result is read as "
+                                           "the sole body solid of naming-bound history state 1.",
+            "feature.operation-graph-open": "1 typed Inventor feature record(s) have an operation graph that is "
+                "not closed: each is retained as a native record, has no history placement, has a chamfer edge "
+                "group that is unresolved, or is typed with a native profile or section selection.",
+            "feature.native-class-unrecognized": "Retained 1 feature(s) of unrecognized feature-label class "
+                                                 + "0"*32 + " as native.",
+            "metadata.property-unmapped": "Retained 1 property value(s) without neutral metadata mapping.",
+        }
+        items = [dict(loss("inventor", k), message=v) for k, v in messages.items()]
+        report = dict(decode_report=dict(losses=items))
+        verify = blends["verify_wrapper"]
+        self.assertEqual(verify(doc, report), 24)
+        for record, change in [(active, dict(delta_state=8)), (link, dict(entity_id=81)),
+                               (link, dict(body=dict(index=5, qualified=False))),
+                               (source, dict(state=1)), (history, dict(status="unknown")),
+                               (native, dict(history_states=native["history_states"]*2)),
+                               (items[0], dict(message=items[0]["message"] + " The stored result key is absent."))]:
+            with patch.dict(record, change), self.assertRaises(ValueError):
+                verify(doc, report)
+
     def test_incomplete_inventor_sector_stops_before_conversion(self):
         with patch.object(Path, "stat", return_value=Mock(st_size=4095)), patch("subprocess.run") as run:
             with self.assertRaises(SystemExit):
