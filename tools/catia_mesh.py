@@ -7,7 +7,7 @@ import math
 import re
 import struct
 
-from catia_cgm import ChamferRing, Shell, Socket, Support, check_normal, check_ring
+from catia_cgm import ChamferRing, CompactRing, Shell, Socket, Support, check_normal, check_ring
 from catia_visibility import check_visibility
 
 
@@ -316,7 +316,7 @@ def axis_system(data, slot, *, placed=False):
     require(pos == len(data))
 
 
-def ring_directory(data):
+def ring_directory(data, *, compact=False):
     """Walk both copies of each named entry. Record 1 has no name or stream."""
     offset, size = struct.unpack_from(">II", data, 8)
     require(data.startswith(MAGIC) and data[16:56] == b"\xff"*8 + bytes(32)
@@ -326,7 +326,7 @@ def ring_directory(data):
             and d.endswith(struct.pack(">I", size) + b"CB__END\0"))
     count, last = struct.unpack_from(">HH", d, 23)
     require(1 <= count <= 1024 and last == count+1 and be(d, 31) == len(data)
-            and d[35:150] == bytes(31) + struct.pack(">HI74xI", 106, 1, 1))
+            and d[35:150] == bytes(31) + struct.pack(">HI74xI", 86 if compact else 106, 1, int(not compact)))
     # Account for the unnamed range in the physical partition. It must
     # never supply data to a named stream, including a fragmented one.
     ranges = []
@@ -338,9 +338,10 @@ def ring_directory(data):
         ranges.append((begin, begin+length))
         return length
 
-    extent(150, 0)
-    require(d[170:178] == bytes(8))
-    pos = 178
+    if not compact:
+        extent(150, 0)
+    pos = 158 if compact else 178
+    require(d[pos-8:pos] == bytes(8))
     entries = {}
     for ident in range(2, last+1):
         parent, kind, length = struct.unpack_from(">3I", d, pos)
@@ -391,7 +392,7 @@ def ring_directory(data):
     return result
 
 
-def ring_scene(outer, display, main, surf, slot):
+def ring_scene(outer, display, main, surf, slot, *, compact=False):
     data = one(s for name, s in outer if name == "Data")
     part, geom, seen, graphics = [one(declarations(data, key)) for key in
                                   (b"CATPrtCont", b"CGMGeom", b"CATSeeBodyCont", b"CATCGRCont")]
@@ -400,23 +401,32 @@ def ring_scene(outer, display, main, surf, slot):
     g = content(outer, data, geom, storage_only=True)
     require(g[0] == 1 and le(g, 1) == len(g)-5 and g[5:49] == (b"\x12\0\0\0" + b"2011Spring@3ds.com")*2
             and g[53:59] == struct.pack("<BBBHB", 1, 129, 24, slot, 23))
-    layout = ChamferRing(g, allocation_records(g, 71), slot)
-    sphere = FRAME + struct.pack("<x5f", math.hypot(.35, 3.6, 3.6), 0., .25, 0., 0.)
-    ancestors = [le(main, h+28) for h in (9, 56, 252)]
-    require(main[6:9] == b"\0\0\4" and all(main.startswith(sphere, h) for h in (9, 56, 252, 304))
+    profile = CompactRing if compact else ChamferRing
+    layout = profile(g, allocation_records(g, 71), slot)
+    mid, r = layout.height/2, layout.outer+.1
+    sphere = FRAME + struct.pack("<x5f", math.hypot(mid+.1, r, r), 0., mid, 0., 0.)
+    h = 103 if compact else 252
+    ancestors = [le(main, p+28) for p in (9, 56, h)]
+    require(main[6:9] == b"\0\0\4" and all(main.startswith(sphere, p) for p in (9, 56, h, h+52))
             and main[41:56] == b"\xff\3\1\0\0\xff\3\0\0\0\0\x62\0\x30\4"
-            and main[88:95] == b"\xff\3\1\1\1\0\1"
-            and all(math.isfinite(x) for x in struct.unpack_from("<15f", main, 95))
-            and main[155:164] == b"\0\0\1\1\5\0\0\0\0"
-            and main[164:240] == struct.pack("<3f", 1, 1, 1) + struct.pack("<f12x", 1)*4
-            and main[240:252] == b"\1\0\xff\1\0\0\0\0\x62\0\x30\4"
-            and main[284:297] == b"\xff\3\1\0\0\xff\1\0\0\0\0\x95\xff"
-            and main[301:304] == b"\0\x30\4" and le(main, 332) == slot)
-    end = 297 + le(main, 297)
+            and main[h-9:h] == b"\1\0\0\0\0\x62\0\x30\4"
+            and main[h+32:h+45] == b"\xff\3\1\0\0\xff\1\0\0\0\0\x95\xff"
+            and main[h+49:h+52] == b"\0\x30\4" and le(main, h+80) == slot)
+    if compact:
+        require(main[88:94] == b"\xff\3\1\0\0\xff")
+    else:
+        require(main[88:95] == b"\xff\3\1\1\1\0\1"
+                and all(math.isfinite(x) for x in struct.unpack_from("<15f", main, 95))
+                and main[155:164] == b"\0\0\1\1\5\0\0\0\0"
+                and main[164:240] == struct.pack("<3f", 1, 1, 1) + struct.pack("<f12x", 1)*4
+                and main[240:243] == b"\1\0\xff")
+    end = h+45 + le(main, h+45)
     empty = b"\x62\0\0\x14" + FRAME[:-1] + struct.pack("<xxf20x", 1.) + b"\xff\xff\1\0\0\xff" + bytes(4)
-    require(main[end:] == b"\1\1" + empty + b"\1\2" + empty + struct.pack("<f", 1.))
-    check_visibility(content(outer, data, part, companion=True), ancestors, r21=True, chamfer=True)
-    return main[336:end], surf, layout, False
+    first = 0 if compact else 1
+    require(main[end:] == bytes((1, first)) + empty + bytes((1, first+1)) + empty + struct.pack("<f", 1.))
+    check_visibility(content(outer, data, part, companion=True), ancestors, r21=True,
+                     chamfer=True, compact=compact)
+    return main[h+84:end], surf, layout, False
 
 
 def representation(data):
@@ -440,6 +450,9 @@ def representation(data):
     if special:
         require(count == 1)
         return ring_scene(outer, display, main, surf, slots[0])
+    if count == 1 and main[6:9] == b"\0\0\4" and main[41:51] == b"\xff\3\1\0\0\xff\3\0\0\0":
+        require(ring_directory(data, compact=True) == outer)
+        return ring_scene(outer, display, main, surf, slots[0], compact=True)
 
     def group(pos, prefix, children, frame=FRAME):
         require(main.startswith(prefix + frame, pos))
@@ -1444,7 +1457,7 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     planar = layout == PLANAR
     pad = layout == PAD
     require(not ((planar or pad or shell) and mixed))
-    points, start = positions(rep, mixed, planar=planar, pad=pad, support=stepped)
+    points, start = positions(rep, mixed, planar=planar, pad=pad or isinstance(layout, CompactRing), support=stepped)
     tags = [] if shell else None
     normals = packed_normals(rep, start, short=pad, tags=tags, support=stepped or chamfer) if layout and not planar else []
     curved = set()
@@ -1528,8 +1541,10 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
         boundaries.update({(x, y): face for x, y in local if (y, x) not in local})
     require(len(used) == len(points) and len(curved) == len(normals))
     if chamfer:
-        require(width == 1 and len(points) == 228 and len(set(points)) == len(layout.stations) == 186
-                and len(layout.bases) == 2 and len(triangles) == 372)
+        unique = sum(n for _, _, n in layout.rings)
+        require(width == 1 and len(points) == (200 if isinstance(layout, CompactRing) else 228)
+                and len(set(points)) == len(layout.stations) == unique
+                and len(layout.bases) == 2 and len(triangles) == 2*unique)
     if stepped:
         require(len(triangles) == 348 and len(set(points)) == 176
                 and sum(s is not None for s in surfaces) == 8)

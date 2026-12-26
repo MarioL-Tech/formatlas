@@ -193,15 +193,22 @@ class ChamferRing(Shell):
     faces, loop_count, edges, vertex_count = 8, 10, 16, 10
     max_loops, bottom_exception = 2, False
     angle = math.radians(37.5)
-    shoulder = .5 - .1875*math.tan(angle)
+    height, bore, outer, bevel = .5, 1.6, 3.5, .1875
+    divisions = 30, 42
+
+    @property
+    def shoulder(self):
+        return self.height - self.bevel*math.tan(self.angle)
 
     def __init__(self, data, allocations, slot):
         self.trims = {}
         super().__init__(data, allocations, slot)
         require(len(self.trims) == 2 and len(set(self.carriers.values())) == 6)
-        require(self.bounds == tuple(struct.iter_unpack("<ff", struct.pack("<6f", -.1, .6, -3.6, 3.6, -3.6, 3.6))))
-        self.rings = [(.0, 1.6, 30), (.5, 1.6, 30), (0., 3.5, 42),
-                      (self.shoulder, 3.5, 42), (.5, 3.3125, 42)]
+        r = self.outer+.1
+        require(self.bounds == tuple(struct.iter_unpack("<ff", struct.pack("<6f", -.1, self.height+.1, -r, r, -r, r))))
+        n, m = self.divisions
+        self.rings = [(0., self.bore, n), (self.height, self.bore, n), (0., self.outer, m),
+                      (self.shoulder, self.outer, m), (self.height, self.outer-self.bevel, m)]
         self.stations = set()
         self.bases = set()
         self.patches = set()
@@ -214,32 +221,33 @@ class ChamferRing(Shell):
         require(sense == self.senses[tag])
         carrier = self.carriers[tag]
         if frame:
-            x = 0. if sense == -1 else .5
+            x = 0. if sense == -1 else self.height
             require(frame == (sense, 0., 0.) and self.record(carrier, 39, 3 if x else 19)
                     == struct.pack("<3dB2d", x, 0., 0., 0xdd, 1., 1.))
             pair = (0, 2) if not x else (1, 4)
         elif wall.radius:
-            r = 1.6 if sense == -1 else 3.5
+            r = self.bore if sense == -1 else self.outer
+            mid = self.height/2
             raw = self.record(carrier, 40)
-            require(wall.origin == (.25, 0., 0.) and wall.axis == (1., 0., 0.)
+            require(struct.pack("<3f", *wall.origin) == struct.pack("<f8x", mid) and wall.axis == (1., 0., 0.)
                     and abs(wall.radius-r) < 1e-7 and len(raw) == 82
-                    and raw[:49] == struct.pack("<3dB3d", .25, 0., 0., 29, 1., 1., r)
-                    and raw[49:] == struct.pack("<4dB", 0., math.tau*r, -.25, .25, 7))
+                    and raw[:49] == struct.pack("<3dB3d", mid, 0., 0., 29, 1., 1., r)
+                    and raw[49:] == struct.pack("<4dB", 0., math.tau*r, -mid, mid, 7))
             pair = (0, 1) if sense == -1 else (2, 3)
         else:
             (base, plane, cylinder, arc, line), tail = references(carrier, self.record(carrier, 59))
             require(plane in self.carriers.values() and cylinder in self.carriers.values()
-                    and self.record(plane, 39)[:8] == struct.pack("<d", .5)
-                    and self.record(cylinder, 40)[41:49] == struct.pack("<d", 3.5)
+                    and self.record(plane, 39)[:8] == struct.pack("<d", self.height)
+                    and self.record(cylinder, 40)[41:49] == struct.pack("<d", self.outer)
                     and self.record(arc, 25) and self.record(line, 24)
-                    and tail == struct.pack("<IBiI2d", 1, 1, -1, 4, .1875, self.angle))
+                    and tail == struct.pack("<IBiI2d", 1, 1, -1, 4, self.bevel, self.angle))
             require(base not in self.bases)
             self.bases.add(base)
             self.cone(struct.unpack("<23d", self.record(base, 41)), wall, self.trims[tag], samples)
             pair = (3, 4)
         stations = set()
         for x, y, z in samples:
-            i, = (i for i in pair if abs(self.rings[i][0]-x) < 1e-8
+            i, = (i for i in pair if struct.pack("<f", self.rings[i][0]) == struct.pack("<f", x)
                   and abs(self.rings[i][1]-math.hypot(y, z)) < 1.3e-7)
             _, r, count = self.rings[i]
             step = round(math.atan2(z, y)*count/math.tau) % count
@@ -261,15 +269,17 @@ class ChamferRing(Shell):
     def cone(self, values, wall, trim, samples):
         # The native cone uses a left-handed basis. Its negative shell
         # sense therefore selects the outward profile derivative.
-        apex = (.5 + 3.3125*math.tan(self.angle), 0., 0.)
+        rim = self.outer-self.bevel
+        apex = (self.height + rim*math.tan(self.angle), 0., 0.)
         u, v, axis = values[3:6], values[6:9], values[9:12]
         start, low, end, high = struct.unpack_from("<4d", trim)
         side = 1 if u[1] > 0 else -1
-        zrange = (-.1, 3.6) if side == 1 else (-3.6, .1)
+        r = self.outer+.1
+        zrange = (-.1, r) if side == 1 else (-r, .1)
         require(all(math.isfinite(x) for x in values) and values[18] == 100
                 and abs((end-start)/values[18]-math.pi) < 1e-10
                 and (low, high) == values[16:18]
-                and trim[32:] == struct.pack("<4IB6f", 1, 1, 1, 1, 1, self.shoulder-.1, .6, -3.6, 3.6, *zrange)
+                and trim[32:] == struct.pack("<4IB6f", 1, 1, 1, 1, 1, self.shoulder-.1, self.height+.1, -r, r, *zrange)
                 and all(side*p[2] >= -1e-10 for p in samples))
         angle = start/values[18]
         direction = tuple(a*math.cos(angle)+b*math.sin(angle) for a, b in zip(u, v))
@@ -277,12 +287,42 @@ class ChamferRing(Shell):
         require(math.dist(values[:3], apex) < 1e-9 and math.dist(axis, (-1., 0., 0.)) < 1e-9
                 and abs(math.hypot(*u)-1) < 1e-9 and math.dist(v, (0., -u[2], u[1])) < 1e-9
                 and abs(u[0]) < 1e-9 and abs(values[12]-self.angle) < 1e-9
-                and abs(values[16]*math.cos(self.angle)-3.3125) < 1e-9
-                and abs(values[17]*math.cos(self.angle)-3.5) < 1e-9
+                and abs(values[16]*math.cos(self.angle)-rim) < 1e-9
+                and abs(values[17]*math.cos(self.angle)-self.outer) < 1e-9
                 and wall.sign == -1 and math.dist(wall.axis, axis) < 1e-9
-                and math.dist(wall.origin, apex) < 1e-7
+            and struct.pack("<3f", *wall.origin) == struct.pack("<3f", *values[:3])
                 and abs(wall.angle + self.angle - math.pi/2) < 1e-7)
         wall.sign = 1
+
+
+class CompactRing(ChamferRing):
+    height, bore, outer, bevel = .3, 1.1, 2.5, .1125
+    divisions = 24, 36
+
+    def __init__(self, data, allocations, slot):
+        super().__init__(data, allocations, slot)
+        # Both arcs of the outer base rim share one periodic curve.
+        # The two saves differ by half a period. Check the corresponding
+        # edge markers as a set, never as independent optional flags.
+        base, = (tag for tag in self.carriers.values() if self.records[tag][:2] == (19, 39))
+        face, = (f for f, tag in self.carriers.items() if tag == base)
+        (_, rim, bore), _ = references(face, self.record(face, 95))
+        (arc, _, other, _, owner), _ = references(rim, self.record(rim, 98))
+        require(arc == other and owner == base and bore != rim)
+        (owner,), raw = references(arc, self.record(arc, 25), 1)
+        require(owner == base and len(raw) == 49)
+        radius, phase, period = struct.unpack_from("<3d", raw, 16)
+        require(radius == self.outer and period == math.tau*radius and phase in (0., period/2))
+        self.shifted = phase != 0
+
+    def edge_tail(self, a, b, group, support):
+        if group == 1:
+            radii = [struct.pack("<f", r) for r in (self.bore, self.outer, self.outer-self.bevel)]
+            radius = struct.pack("<f", math.hypot(*a[1:]))
+            require(radius in radii and radius == struct.pack("<f", math.hypot(*b[1:])))
+            if self.shifted and radius != radii[0]:
+                return b"\x21"
+        return b"\1"
 
 
 class Socket(Shell):
