@@ -916,6 +916,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   and eight native vertices. All 108 saved oriented triangles match the
   separate STL. Refined the four circular trims together with the caps;
   the packed display remains closed with all 56 original positions.
+- **CAD-12 — V5R21 stepped support (#129):** the public gear support
+  opens in 3D without the assembly or its linked parts. The separate
+  STL matched all 348 oriented triangles and 176 distinct positions
+  within 0.000007 mm after packing. Verified both shaft levels against
+  the original carriers, including 18- and 24-station normal encodings.
+  The isolated loader returned no measurement source. Only this part
+  changed in the 31-case CATPart comparison. Rejected 1,060 support
+  alterations, 2,491 socket alterations and 182 earlier damaged inputs.
+  All 346 package tests passed. GUI verification remains pending.
+  The spur gear still has unresolved face packets; the CATProduct
+  remains a structure inventory, not an interactive assembly.
 - **CAD-12 — V5R21 socket:** the current Pocket closes a chain of
   three Pads and two Pockets. Its visible allocation leads to 22 faces,
   24 loops, 66 two-sided edges and 44 vertices. All 640 oriented
