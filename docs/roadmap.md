@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `5519156` (#143), the package passed 206 Rust and 165 Python
+At `da84c0f` (#144), the package passed 207 Rust and 165 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -290,6 +290,16 @@ Keep measurement pins temporary and tab-local by default.
   among 242,498 prototype triangles one opposes all three saved normals,
   and four other prototypes fail edge pairing.
 
+- **CAD-11 — Exit isolation (#144):** keep one tab-local return point
+  across successive Isolate actions. Restore the earlier visible ranges
+  and measurement mask, not necessarily every part. A visibility edit or
+  saved display-state choice discards the return point. Checked 20,724
+  restores on STEP, FreeCAD, IAM, SOLIDWORKS and a 4,096-row hierarchy,
+  including initially empty saved masks. Compared tree paths and sampled
+  CSV snapshots. Verified 252 native STEP measurement scopes against box
+  extents and single-solid properties, plus four SOLIDWORKS state transitions
+  through Structure on a synthetic pair of masks. Button interaction and
+  narrow wrapping still need a safely isolated display after recovery.
 - **CAD-11 — Parent navigation (#141):** jump to the selected
   occurrence's containing group by row number. Preserve search and
   visibility, cancel outstanding picks and count visible triangles
@@ -997,6 +1007,17 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### CATIA saved graphics
 
+- **CAD-12 — PBL planar Pad candidate, not yet supported:** at
+  `temisAP/PBL_paneles` revision `07ef71bb2f4a2e7874bf0c120b3a9b9f679a66de`,
+  the isolated planar mesh reader accepts the graphics payload of
+  `40_M/40_M_01.CATPart`. Independently checked eight corners, six faces,
+  12 outward triangles, 36 paired directed segments, area 1,120,000 mm²
+  and volume 80,000,000 mm³. The part names Pad 44 as current feature;
+  tool 4 points through its result to Solid 45. The additional empty
+  display group 3 belongs to a GSMTool with sketch 16, not an empty
+  feature list. Verify its visibility, ownership of CGM allocation 655
+  and all scene records before accepting the document. The complete file
+  still fails the reader; do not infer a shown solid from the mesh alone.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
