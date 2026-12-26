@@ -1086,10 +1086,24 @@ passed 103 Rust, 20 Python and 23 native tests.
   plane, predict all eight vertices and the reported area and volume
   within 1e-12 relative error. A sixth six-face bar has three current
   protrusions and its first sketch does not describe the final shape.
-  Three shorter bars lack an explicit lower outline plane. Verify cap
-  support, trims, units and current selection independently before
-  considering a preview. DispDataTable remains unreadable; neither
-  diagnostic output nor a six-face count authorizes an import.
+  For the three shorter bars the converter omits the lower outline
+  plane record, but the original named plane and local frame are
+  present. All five have the same lower frame and a compact upper
+  frame at 7 mm. Checked line endpoints, semicircle sweeps, loop
+  continuity, native face and next-edge references and sampled support
+  incidence. Each VisibGeom body array declares one entry starting
+  at face 82, with parent and user 79, and no hybrid head. The mmKs
+  unit ID matches the mass record. Reading the positive mass-property
+  fields as big-endian doubles with the 2d prefix replaced by 40
+  reproduces analytic volume within 0.007 ppm and area within
+  0.000015 ppm. This is a field-specific observation, not a general
+  scalar rule. Isolated checks caught 240 changed native joins, 50
+  body/unit/property edits and 180 decoded range or sense changes.
+  These are diagnostic checks, not loader tests. Still need to check
+  original curve sample arrays omitted from neutral geometry and
+  effective visibility, including rollback flags. DispDataTable remains
+  unreadable; neither diagnostic output nor a six-face count authorizes
+  an import.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22
