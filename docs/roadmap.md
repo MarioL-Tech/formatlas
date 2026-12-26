@@ -1104,6 +1104,26 @@ passed 103 Rust, 20 Python and 23 native tests.
   sample without changing any position. Six of 14 public parts open;
   the two supplied displays remain byte-identical.
 
+- **CAD-12 — V5R21 chamfered ring (research, not enabled).** The
+  [PBL 484 second part](https://github.com/temisAP/PBL_paneles/tree/07ef71bb2f4a2e7874bf0c120b3a9b9f679a66de/48/484)
+  has one visible allocation, 14210. In an isolated diagnostic read,
+  the part's current tool (9) selects Chamfer 84 → Solid 85, with
+  Pad 58 → Solid 59 as input. All eight CGM face IDs, ten loops,
+  16 native edge pairs and ten endpoint IDs matched the display.
+  The two chamfer records reference the same plane and cylinder and
+  specify 0.1875 mm and 37.5°. The resulting five 30/42-station rings
+  matched all 186 distinct positions within 0.00000013 mm. All 372
+  triangles paired; the signed volume agreed with the independent
+  polygonal profile within 0.0000001 mm³. All 684 curved triangle
+  corners agreed with outward profile normals within 0.000078.
+  The generic cone sign instead gives opposite normals: establish
+  the carrier and shell orientation rule before using this layout.
+  The outer directory also has an unnamed zero-length entry backed
+  by 422 physical bytes. The diagnostic bypassed that length check;
+  it is not a valid import. Verify directory ownership, the extra
+  part metadata stream, appearance groups and visual flags before
+  admission. Do not ignore unnamed extents or flip normals on error.
+
 - **CAD-12 — CATIA FTC-09 remains blocked:** only two of the eight
   visible allocation ends match the saved scene. Walking both declared
   CGM runs (10,737 part records and 264 drawing records) confirms those
