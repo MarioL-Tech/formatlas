@@ -38,6 +38,34 @@ After the redesign, work through document layouts and links, searchable
 structured text, media tracks and subtitles, and Linux packaging. Verify
 each on ordinary Linux as well as NixOS before claiming distribution support.
 
+## CAD acceptance checkpoint — not final
+
+At `11f12f8` (#128), the package passed 193 Rust and 151 Python
+tests. The following checks are separate from that total. The desktop
+gate is still open; do not infer acceptance from a package build.
+
+| Deliverable | Evidence checked | Remaining gate |
+| --- | --- | --- |
+| Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: #123–125. The toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles. | BALL-E still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
+| Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06; `tools/nx_display.py` loaded CTC-01. These are existing layouts. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08 and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
+| Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`. Package checks covered measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume and nested CSV. | Check export dialog, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
+| Faster assembly loading and interaction | `src/step.rs` and `src/model/pick.rs`: #126–127 benchmarks below. Package tests covered clipped and displaced picks and exact stream length. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness and interleaved meshes. |
+| Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
+
+The offline matrix exercised the CAD branches of `src/main.rs` in a
+test build, not a window or the installed GUI. Of 64 inputs, 23 returned
+indexed meshes, five returned triangle files, two SOLIDWORKS assemblies
+had meshes and one had only structure. One CATProduct returned structure,
+two Creo cases returned galleries, and one DXF returned measurable model
+space. All eight supplied controls returned 3D geometry. Only native STEP,
+IGES and BREP indexed outputs had a CAD measurement source. Checked
+FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
+STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
+Source hashes were unchanged. The 29 refusals comprise 22 invalid-file
+controls and seven unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+panel CATProduct, multi-component Fusion, stale SolidCraft and required
+3MF extensions. A refusal checks the boundary, not format support.
+
 ## Next and blocked
 
 **Next: CAD-12, major native CAD formats.** Prioritize SOLIDWORKS parts
@@ -248,6 +276,13 @@ Keep measurement pins temporary and tab-local by default.
   the first pick took 16 instead of 50 ms; subsequent median 0.07 ms.
   Shuffling triangles across all parts made median scans 13–17% slower.
   These are CPU checks, not frame rate, GUI latency or opening times.
+- **CAD-11 — loaded component CSV (#128):** Files → Export snapshots
+  the model tree, including hidden rows, one-based parent links and
+  current visible leaf counts. Checked nested STEP and FreeCAD fixtures,
+  guarded labels, new destinations and duplicate requests. Compared
+  133,380 exported rows with a separate traversal of the yaw and battery
+  IAMs and a synthetic 4,096-row tree at depth 32. SOLIDWORKS assemblies
+  retain their separate saved Parts export. See [export scope](export.md).
 - **CAD-11 — component properties (#116):** the 3D tree identifies the
   selected occurrence by row and path, counts visible descendants and
   shows display triangle totals. On STEP, **Measure selection** checks
