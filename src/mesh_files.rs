@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{BufReader, Cursor, Read},
+    io::{BufReader, Cursor, Read, Seek},
     path::Path,
 };
 
@@ -92,35 +92,54 @@ impl TriangleMesh {
 pub fn stl(path: &Path) -> LoadResult<TriangleMesh> {
     // At 50 bytes per triangle, a dense binary STL can be much larger than
     // an OBJ with the same triangle count. Read it without a second file-sized buffer.
-    let file = File::open(path).map_err(|error| error.to_string())?;
-    let length = file.metadata().map_err(|error| error.to_string())?.len();
+    let mut input = File::open(path).map_err(|error| error.to_string())?;
+    let length = input.metadata().map_err(|error| error.to_string())?.len();
     if length > STL_INPUT_LIMIT {
         return Err("This STL exceeds the viewer's 192 MiB input limit.".into());
     }
-    let mut input = BufReader::new(file);
     // Check the declared binary count before decoding, using the same
     // exact-size discriminator as stl_io for headers that start with "solid".
     let mut header = [0; 84];
-    let binary = input.read_exact(&mut header).is_ok();
-    use std::io::Seek as _;
-    input.rewind().map_err(|error| error.to_string())?;
-    let declared = u32::from_le_bytes(header[80..].try_into().unwrap());
-    let count = if binary && length == 84 + 50 * u64::from(declared) {
-        declared as usize
-    } else {
-        0
-    };
-    if count > FACE_LIMIT {
-        return Err(triangle_limit_error());
+    if input.read_exact(&mut header).is_ok() {
+        let declared = u32::from_le_bytes(header[80..].try_into().unwrap());
+        if length == 84 + 50 * u64::from(declared) {
+            return binary_stl(input, declared as usize);
+        }
     }
+    input.rewind().map_err(|error| error.to_string())?;
+    let mut input = BufReader::new(input);
     let reader = stl_io::create_stl_reader(&mut input).map_err(|error| error.to_string())?;
-    let mut triangles = Mesh::with_capacity(count);
+    let mut triangles = Mesh::new();
     for triangle in reader {
         let triangle = triangle.map_err(|error| error.to_string())?;
         push(
             &mut triangles,
             triangle.vertices.map(|vertex| Vec3::from_array(vertex.0)),
         )?;
+    }
+    TriangleMesh::new(triangles, LengthUnit::Source)
+}
+
+fn binary_stl(mut input: impl Read, count: usize) -> LoadResult<TriangleMesh> {
+    if count > FACE_LIMIT {
+        return Err(triangle_limit_error());
+    }
+    let mut triangles = Mesh::with_capacity(count);
+    let mut batch = vec![0_u8; 50 * count.min(1024)];
+    while triangles.len() < count {
+        batch.truncate(50 * (count - triangles.len()));
+        input
+            .read_exact(&mut batch)
+            .map_err(|error| error.to_string())?;
+        for record in batch.as_chunks::<50>().0 {
+            // Skip the stored normal and attribute bytes, as in the
+            // iterator path. Only the three ordered corners define the mesh.
+            let point = |start: usize| {
+                let f = |i: usize| f32::from_le_bytes(record[i..i + 4].try_into().unwrap());
+                Vec3::new(f(start), f(start + 4), f(start + 8))
+            };
+            push(&mut triangles, [point(12), point(24), point(36)])?;
+        }
     }
     TriangleMesh::new(triangles, LengthUnit::Source)
 }
@@ -216,6 +235,44 @@ mod tests {
         }
         assert!(source.metadata().unwrap().len() > 32 * 1024 * 1024);
         assert_eq!(stl(&source).unwrap().triangles.len(), count);
+    }
+
+    #[test]
+    fn binary_batches_keep_corner_order_and_check_the_partial_batch() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("batches.stl");
+        let count = 1025_u32;
+        let mut bytes = vec![0; 80];
+        bytes[..6].copy_from_slice(b"solid ");
+        bytes.extend(count.to_le_bytes());
+        let mut expected = Vec::new();
+        for i in 0..count {
+            let x = i as f32 - 512.;
+            let corners = [
+                Vec3::new(x, -0.0, 0.125),
+                Vec3::new(x + 0.25, -2., 1.),
+                Vec3::new(x, 3., -4.),
+            ];
+            expected.push(corners);
+            bytes.extend([0xff; 12]); // Stored normals do not define the geometry.
+            for corner in corners {
+                bytes.extend(corner.to_array().into_iter().flat_map(f32::to_le_bytes));
+            }
+            bytes.extend([0xaa, 0x55]);
+        }
+        std::fs::write(&source, &bytes).unwrap();
+        let mesh = stl(&source).unwrap();
+        assert_eq!(mesh.triangles, expected);
+        assert_eq!(mesh.triangles[1024][0].y.to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(mesh.min, DVec3::new(-512., -2., -4.));
+        assert_eq!(mesh.max, DVec3::new(512.25, 3., 1.));
+        assert_eq!(mesh.unit, LengthUnit::Source);
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        let end = bytes.len();
+        assert!(binary_stl(&bytes[84..end - 1], count as usize).is_err());
+        bytes[end - 6..end - 2].copy_from_slice(&f32::NAN.to_le_bytes());
+        std::fs::write(&source, bytes).unwrap();
+        assert!(stl(&source).is_err());
     }
 
     #[test]
