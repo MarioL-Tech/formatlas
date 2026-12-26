@@ -271,6 +271,15 @@ Keep measurement pins temporary and tab-local by default.
   among 242,498 prototype triangles one opposes all three saved normals,
   and four other prototypes fail edge pairing.
 
+- **CAD-11 — 3D component search (#137):** find names or one-based
+  rows such as `#12`, including hidden occurrences and parent paths.
+  Searching does not change the visibility mask or narrow group actions.
+  Checked 4,138 paths and 87 name queries across STEP, FreeCAD, IAM,
+  SOLIDWORKS and a 4,096-row synthetic hierarchy. Internal loaded-tree
+  CSV snapshots stayed identical; SOLIDWORKS still exports saved Parts.
+  Checked 4,000 generated filters against a forward parent stack.
+  All 362 package tests passed. Verify typing, scrolling and narrow
+  panels after desktop recovery.
 - **CAD-11 — rapid assembly selection (#119):** keep the latest click
   behind a running component scan. Ignore superseded hits and misses;
   changing visibility cancels both requests. Reproduced the lost click
@@ -1242,6 +1251,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   (15 now open); 11 NIST outcomes and the supplied part were unchanged.
   All 350 package tests passed. No new GUI checks.
   The rear coupling has a similar history but not the same rim profile.
+- **CAD-12 — side coupling, research only:** the 45° bend has a
+  20.32 mm centerline radius and straight lengths of 15.24 and 5.08 mm.
+  Independent integration matched all ten areas, 2,994.970889 mm²
+  total, and 2,987.221671 mm³. An isolated OCCT transfer checked
+  9,050 triangles against ten face records. Four history bindings
+  (84, 86, 89, 91) end at the active delta, but features 12, 13, 15
+  and 16 interleave with a sketch and datum. Two Boolean references
+  trigger the inventory diagnostic. Still refused; need independent
+  ownership, graphics, trim and negative checks before admission.
 - **CAD-12 — [Inventor split taper collars](inventor.md#three-state-split-taper-collars)
   (#132).** Verified the three feature bindings, active body, six face
   loops and 24 paired edge uses. Both exact rational quadratic slot
