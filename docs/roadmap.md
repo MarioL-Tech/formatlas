@@ -1308,6 +1308,20 @@ passed 103 Rust, 20 Python and 23 native tests.
   only. The separate tee handle remains blocked: source
   volume 74,544.589 mm³ versus 74,545.337 mm³ in the transfer exceeds
   the 0.001% limit. No tolerance change or native dimensions.
+- **CAD-12 — Inventor clutch shoes 3 and 4 (still refused):** join
+  the seven states by ordinal, not array position. Text IDs sort
+  1, 11, 13, 3, 5, 7, 9. Both saves bind their seven feature records
+  to increasing states 154 through 168, ending at the active delta.
+  The wrapper links to carrier 10 and the current body key. All 54
+  and 50 current face keys respectively match one graphics parent.
+  But in each save exactly six graphics boxes disagree with the tight
+  bounds beyond 0.000001 mm. These are precisely the faces adjoining
+  four fitted curves, two with unknown definitions. The first transfer
+  passes the OCCT solid and face checks (maximum area error 3.74 ppm),
+  but that does not verify the trims. On the second, total volume and
+  area agree yet two individual areas miss by 144.04 and 25.81 ppm
+  against a 10 ppm limit. Do not select by total volume, substitute the
+  other shoe or widen the shared checks.
 - **CAD-12 — [Inventor rounded washers](inventor.md#two-state-rounded-washers)
   (#131).** The flywheel washer opens as a geometry-only conversion.
   Both history records agree with their feature bindings; the second
