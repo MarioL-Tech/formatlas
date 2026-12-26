@@ -7,7 +7,7 @@ import math
 import re
 import struct
 
-from catia_cgm import Shell, Socket, Support, check_normal, check_ring
+from catia_cgm import ChamferRing, Shell, Socket, Support, check_normal, check_ring
 from catia_visibility import check_visibility
 
 
@@ -98,12 +98,14 @@ def declared(outer, kind):
     return content(outer, data, one(declarations(data, kind)))
 
 
-def content(outer, data, pos, *, storage_only=False):
+def content(outer, data, pos, *, storage_only=False, companion=False):
     classes = re.match(rb"[!-~]+\0[!-~]+\0+\x03\0\xf7\0\x03\0\0\0", data[pos:pos+256])
     require(classes)
     key = "%x_%x_%08x_%x" % struct.unpack_from(">4I", data, pos + classes.end())
     meta = one(s for name, s in outer if name == key)
     names = ["\x03CATStorageProperty"] if storage_only else ["\x03CATPropertySets", "\x03CATStorageProperty"]
+    if companion:
+        names.insert(0, None)
     require(be(meta, 0) == len(meta) and be(meta, 8) == len(names)+1)
     values = []
     p = 12
@@ -114,6 +116,10 @@ def content(outer, data, pos, *, storage_only=False):
         require(value.endswith("\0"))
         values.append(value[:-1])
         p += length
+    if companion:
+        names[0] = values[0]
+        require(values[0].startswith("Cont_") and values[-1] == "Cont_" + key
+                and one(s for name, s in outer if name == values[0]) == b"\0")
     require(p == len(meta) and values[:-1] == names and values[-1].startswith("Cont_"))
     if storage_only:
         require(values[-1] == "Cont_" + key)
@@ -310,8 +316,113 @@ def axis_system(data, slot, *, placed=False):
     require(pos == len(data))
 
 
+def ring_directory(data):
+    """Walk both copies of each named entry. Record 1 has no name or stream."""
+    offset, size = struct.unpack_from(">II", data, 8)
+    require(data.startswith(MAGIC) and data[16:56] == b"\xff"*8 + bytes(32)
+            and 64 < offset and offset + size == len(data) and 256 <= size <= 512*1024)
+    d = data[offset:]
+    require(d.startswith(b"CATIA_V5 CB0001\0N\x03\xe8\0\x40\0\x0c")
+            and d.endswith(struct.pack(">I", size) + b"CB__END\0"))
+    count, last = struct.unpack_from(">HH", d, 23)
+    require(1 <= count <= 1024 and last == count+1 and be(d, 31) == len(data)
+            and d[35:150] == bytes(31) + struct.pack(">HI74xI", 106, 1, 1))
+    # Account for the unnamed range in the physical partition. It must
+    # never supply data to a named stream, including a fragmented one.
+    ranges = []
+
+    def extent(at, logical):
+        begin, length, stored, start, reserved = struct.unpack_from(">5I", d, at)
+        require(length == stored > 0 and start == logical and not reserved
+                and 64 <= begin < begin+length <= offset)
+        ranges.append((begin, begin+length))
+        return length
+
+    extent(150, 0)
+    require(d[170:178] == bytes(8))
+    pos = 178
+    entries = {}
+    for ident in range(2, last+1):
+        parent, kind, length = struct.unpack_from(">3I", d, pos)
+        require((parent == 0 if ident == 2 else parent in entries and entries[parent][0] == 1)
+                and kind in (1, 2))
+        n, = struct.unpack_from("<H", d, pos+79)
+        h = pos+82+n
+        require(8 <= n <= 256 and not n % 2 and d[h-3:h] == bytes(3)
+                and not any(d[pos+82:h-3:2]) and all(d[pos+81:h-3:2]))
+        name = d[pos+81:h-3].decode("utf-16le")
+        k = be(d, h+80)
+        require(1 <= k <= 8 and d[h:h+8] == struct.pack(">HIH", 86+20*k, ident, kind)
+                and d[pos+4:pos+76] == d[h+8:h+80])
+        first = len(ranges)
+        total = 0
+        for j in range(k):
+            total += extent(h+84+20*j, total)
+        require(total == length)
+        entries[ident] = kind, parent, name, ranges[first:]
+        pos = h+84+20*k
+    require(pos+12 == size and entries[2][0] == 1 and entries[3][:3] == (1, 2, "CATIA1"))
+    end = 64
+    for start, stop in sorted(ranges):
+        require(start == end)
+        end = stop
+    require(end == offset)
+    result = []
+    for ident, (kind, parent, name, spans) in entries.items():
+        s = b"".join(data[a:b] for a, b in spans)
+        if kind == 1:
+            require(ident in (2, 3) or parent == 3)
+            children = {i: r[2] for i, r in entries.items() if r[1] == ident}
+            require(1 <= len(children) <= (count if ident == 3 else 4) and be(s, 0) == len(s)
+                    and be(s, 4) == ident and be(s, 8) == len(children))
+            p = 12
+            while children:
+                child = be(s, p+4)
+                require(child in children)
+                label = children.pop(child)
+                encoded = (label+"\0").encode("utf-16be")
+                row = struct.pack(">IIHI", 14+len(encoded), child, entries[child][0], len(encoded)) + encoded
+                require(s.startswith(row, p))
+                p += len(row)
+            require(p == len(s))
+        if name.startswith("Cont_"):
+            require(entries[parent][1] == 3)
+        result.append((name, s))
+    return result
+
+
+def ring_scene(outer, display, main, surf, slot):
+    data = one(s for name, s in outer if name == "Data")
+    part, geom, seen, graphics = [one(declarations(data, key)) for key in
+                                  (b"CATPrtCont", b"CGMGeom", b"CATSeeBodyCont", b"CATCGRCont")]
+    require(part < geom < seen < graphics and [le(data, i-28) for i in (part, geom, seen, graphics)] == [2, 4, 6, 8]
+            and content(outer, data, graphics, storage_only=True) == display)
+    g = content(outer, data, geom, storage_only=True)
+    require(g[0] == 1 and le(g, 1) == len(g)-5 and g[5:49] == (b"\x12\0\0\0" + b"2011Spring@3ds.com")*2
+            and g[53:59] == struct.pack("<BBBHB", 1, 129, 24, slot, 23))
+    layout = ChamferRing(g, allocation_records(g, 71), slot)
+    sphere = FRAME + struct.pack("<x5f", math.hypot(.35, 3.6, 3.6), 0., .25, 0., 0.)
+    ancestors = [le(main, h+28) for h in (9, 56, 252)]
+    require(main[6:9] == b"\0\0\4" and all(main.startswith(sphere, h) for h in (9, 56, 252, 304))
+            and main[41:56] == b"\xff\3\1\0\0\xff\3\0\0\0\0\x62\0\x30\4"
+            and main[88:95] == b"\xff\3\1\1\1\0\1"
+            and all(math.isfinite(x) for x in struct.unpack_from("<15f", main, 95))
+            and main[155:164] == b"\0\0\1\1\5\0\0\0\0"
+            and main[164:240] == struct.pack("<3f", 1, 1, 1) + struct.pack("<f12x", 1)*4
+            and main[240:252] == b"\1\0\xff\1\0\0\0\0\x62\0\x30\4"
+            and main[284:297] == b"\xff\3\1\0\0\xff\1\0\0\0\0\x95\xff"
+            and main[301:304] == b"\0\x30\4" and le(main, 332) == slot)
+    end = 297 + le(main, 297)
+    empty = b"\x62\0\0\x14" + FRAME[:-1] + struct.pack("<xxf20x", 1.) + b"\xff\xff\1\0\0\xff" + bytes(4)
+    require(main[end:] == b"\1\1" + empty + b"\1\2" + empty + struct.pack("<f", 1.))
+    check_visibility(content(outer, data, part, companion=True), ancestors, r21=True, chamfer=True)
+    return main[336:end], surf, layout, False
+
+
 def representation(data):
-    outer = streams(data)
+    require(len(data) >= 16)
+    special = data[be(data, 8)+66:be(data, 8)+72] == struct.pack(">HI", 106, 1)
+    outer = ring_directory(data) if special else streams(data)
     require(data.count(MAGIC) == 2)
     display = one(s for name, s in outer if name.startswith("Cont_") and s.startswith(MAGIC))
     inner = streams(display)
@@ -326,6 +437,9 @@ def representation(data):
     slots = struct.unpack_from(f"<{count}I", seen, 4)
     require(0 not in slots and len(set(slots)) == count)
     require(main.startswith(b"\xa3\xff") and le(main, 2) == len(main) - 2)
+    if special:
+        require(count == 1)
+        return ring_scene(outer, display, main, surf, slots[0])
 
     def group(pos, prefix, children, frame=FRAME):
         require(main.startswith(prefix + frame, pos))
@@ -687,7 +801,7 @@ def check_face(surf, pos, cells, frame, points, compact, layout=NO_DATUM):
     """Match the saved display against the parallel analytic face roster."""
     length, zero, marker, kind = struct.unpack_from("4B", surf, pos+4)
     if layout in (PLACED, DRILLED, PAD) or isinstance(layout, Shell):
-        require((kind in (0x32, 0x33) or (layout == DRILLED and kind == 0x34))
+        require((kind in (0x32, 0x33) or ((layout == DRILLED or isinstance(layout, ChamferRing)) and kind == 0x34))
                 and (kind == 0x32) == (frame is not None))
     if layout == TOOL:
         require((kind == 0x32) == (frame is not None))
@@ -1323,7 +1437,8 @@ def check_drills(surfaces, faces, points, normals, edges, triangles, circles, *,
 def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     socket = isinstance(layout, Socket)
     stepped = isinstance(layout, Support)
-    shell = socket or stepped
+    chamfer = isinstance(layout, ChamferRing)
+    shell = socket or stepped or chamfer
     require((shell or layout in (NO_DATUM, RING, DRILLED, PLACED, TOOL, PLANAR, PAD)) and (not mixed or layout)
             and (layout not in (DRILLED, PLACED, TOOL) or mixed))
     planar = layout == PLANAR
@@ -1331,11 +1446,11 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     require(not ((planar or pad or shell) and mixed))
     points, start = positions(rep, mixed, planar=planar, pad=pad, support=stepped)
     tags = [] if shell else None
-    normals = packed_normals(rep, start, short=pad, tags=tags, support=stepped) if layout and not planar else []
+    normals = packed_normals(rep, start, short=pad, tags=tags, support=stepped or chamfer) if layout and not planar else []
     curved = set()
     # A short index does not imply a freeform face. Pads have analytic
     # cylinders, one-byte handles and a separate packed normal table.
-    compact = rep[5] != 255 and not pad and not stepped
+    compact = rep[5] != 255 and not pad and not stepped and not chamfer
     width = 1 if rep[5] != 255 else 2
     if compact and not planar:
         require(rep[start] == 255 and le(rep, start+1) == 2*len(points))
@@ -1412,6 +1527,9 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
             triangles.append((a, b, c, face))
         boundaries.update({(x, y): face for x, y in local if (y, x) not in local})
     require(len(used) == len(points) and len(curved) == len(normals))
+    if chamfer:
+        require(width == 1 and len(points) == 228 and len(set(points)) == len(layout.stations) == 186
+                and len(layout.bases) == 2 and len(triangles) == 372)
     if stepped:
         require(len(triangles) == 348 and len(set(points)) == 176
                 and sum(s is not None for s in surfaces) == 8)

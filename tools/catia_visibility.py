@@ -346,7 +346,7 @@ def _mixed_terminal_row(source, graph, options, catalog):
     return (identity, delimiter), owner
 
 
-def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=False):
+def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=False, mechanical=False):
     """Bind a compact class's paired 7C09 payload to its separator head."""
     entity = _Reader(prt, source.at, source.end)
     _require(entity.byte() in (0, 2))
@@ -364,6 +364,11 @@ def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=Fa
         head.byte()
     runtime = prt[start:head.at]
     tag = definition.end - len(runtime) - 1
+    if mechanical:
+        _require(prt[tag-2:tag+1] == b'\0\x82\x56' and lead == 0x14
+                 and prt[tag+1:definition.end] == runtime)
+        tag -= 2
+        runtime = b'\x82\x56' + runtime
     _require(tag >= info[2]+5 and prt[tag] in ((0, 3) if tool else (3,))
              and prt[tag+1:definition.end] == runtime, 'mismatched CATPrtCont runtime class')
     if dimension:
@@ -1058,8 +1063,70 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
     _require(visual.at == visual.end)
 
 
+def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high):
+    entities = _unique_entities(rows)
+    objects = [graph.frame(9) for _ in rows]
+    _require(graph.at == graph.end and high == max(entities))
+    kinds = {i: _class_name(prt, info, catalog) if info[1] is not None else None
+             for i, info in entities.items()}
+    path = ('MechanicalPart', 'MechanicalTool', 'PRTSketch', 'Pad', 'Solid', 'Chamfer', 'Solid')
+    features = [i for i in entities if kinds[i] in path]
+    _require(tuple(kinds[i] for i in features) == path)
+    root, tool, sketch, pad, first, chamfer, solid = features
+    _require(ancestors == [root, tool, chamfer])
+
+    def fields(i, parent, **schema):
+        j = entities[i][0]
+        payload = _owned_payload(prt, entities[i], sources[j], objects[j], parent, tool=True, mechanical=i == tool)
+        return _graph_fields(objects[j], catalog, schema, payload=payload)
+
+    _require(fields(root, None, MainTool=int, CurrentFeature=int) == dict(MainTool=tool, CurrentFeature=tool))
+    result = fields(tool, root, ResultOUT=_FieldOf, _FtrList=tuple)
+    _require(result['ResultOUT'] == _FieldOf(chamfer, 'ResultOUT')
+             and result['_FtrList'] == (sketch, pad, chamfer, high) and kinds[high] == 'String')
+    _require(fields(pad, tool, ResultOUT=int) == dict(ResultOUT=first))
+    _require(fields(chamfer, tool, ResultIN=_FieldOf, ResultOUT=int) ==
+             dict(ResultIN=_FieldOf(pad, 'ResultOUT'), ResultOUT=solid))
+    fields(first, pad)
+    fields(solid, chamfer)
+
+    # This R21 profile has fixed 81-style packets, not the 84-style
+    # overrides of the other readers. Admit no other path properties.
+    edge = [('VPEdge', b'\x8e\xe9\x81\1\0')]
+    styles = {pad: edge, chamfer: edge, tool: [
+        ('VPEdge', b'\x8e\xe9\x81\x23\0'), ('VPMesh', b'\x8e\xed\x81\x19\0\0\0\1\2'),
+        ('PointVisuAttr', b'\x8e\xec\x81\3\x83\xaa\xd6\xff')]}
+    for i, kind in kinds.items():
+        count = visual.integer('visual') - 1
+        _require(0 <= count <= 5)
+        if i in features and i != sketch:
+            expected = styles.get(i, [])
+            _require(count == len(expected))
+            for key, packet in expected:
+                _require(catalog[visual.selector(extended_visual=True)] == key
+                         and prt[visual.skip(len(packet)):visual.at] == packet)
+            continue
+        for _ in range(count):
+            index = visual.selector(extended_visual=True)
+            _require(index <= len(catalog))
+            key = catalog[index] if index < len(catalog) else None
+            if kind in ('ConstraintDYS', 'MFparameter'):
+                _require(key in ('vertical_offset', 'center_offset', 'vertical_callout_offset')
+                         and visual.peek() == 0x87)
+            elif key == 'VPGlobal':
+                _require(kind in ('GSMPlane', '2DAxis_Origin', '2DAxis_HDirection', '2DAxis_VDirection')
+                         and prt[visual.skip(2):visual.at] == b'\x83\x82')
+                continue
+            else:
+                _require(kind in ('GSMPlane', 'PRTSketch', '2DCircle') and visual.peek() == 0x86
+                         and (key in ('MeshVisuAttr1', 'MeshVisuAttr', 'EdgeVisuAttr', 'FromArtToShape')
+                              or (key is None and i == sketch)))
+            _visual_value(visual)
+    _require(visual.at == visual.end)
+
+
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
-                     mixed=False, r21=False, socket=False) -> None:
+                     mixed=False, r21=False, socket=False, chamfer=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -1074,11 +1141,12 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     tool = mixed and isinstance(datums, tuple) and len(datums) == 10
     placed = mixed and isinstance(datums, tuple) and len(datums) in (1, 3, 10)
     if r21:
-        _require(not mixed and datums is None and prt.startswith(_R21_HEADER))
+        header = _R21_HEADER[:-1] + b'\5' if chamfer else _R21_HEADER
+        _require(not mixed and datums is None and prt.startswith(header))
         stream = _Reader(prt, len(_R21_HEADER))
         catalog_at = stream.word()
         stream.frame(12)
-        _require(stream.peek() == 0xd1 if socket else 0x81 <= stream.peek() <= 0xd0)
+        _require(stream.peek() == 0xd1 if socket or chamfer else 0x81 <= stream.peek() <= 0xd0)
         high = stream.integer('feature')
         table = stream.frame(4)
     elif placed:
@@ -1113,6 +1181,8 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
     if r21:
+        if chamfer:
+            return _chamfer_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high)
         return _check_r21(prt, rows, entity_frames, graph, visual, catalog, ancestors, sibling, high, socket)
     if mixed:
         _require(sibling is None and isinstance(datums, tuple) and len(datums) in (1, 2, 3, 10)

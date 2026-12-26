@@ -203,6 +203,65 @@ class SocketDisplay(unittest.TestCase):
 
 
 class SavedDisplay(unittest.TestCase):
+    def test_ring_directory_partitions_unnamed_bytes_and_checks_both_parent_tables(self):
+        data = bytearray(reader.MAGIC + bytes(8) + b"\xff"*8 + bytes(40))
+        directory = bytearray(b"CATIA_V5 CB0001\0N\3\xe8\0\x40\0\x0c" + pack(">HH39x", 3, 4))
+
+        def extent(payload):
+            size = len(payload)
+            directory.extend(pack(">5I", len(data), size, size, 0, 0))
+            data.extend(payload)
+
+        def child(owner, index, tag, name):
+            text = (name+"\0").encode("utf-16be")
+            return pack(">5IHI", 26+len(text), owner, 1, 14+len(text), index, tag, len(text)) + text
+
+        directory.extend(pack(">HI74xI", 106, 1, 1))
+        extent(b"unused")
+        directory.extend(bytes(8))
+        for i, parent, kind, name, payload in [
+                (2, 0, 1, "Root", child(2, 3, 1, "CATIA1")),
+                (3, 2, 1, "CATIA1", child(3, 4, 2, "Data")),
+                (4, 3, 2, "Data", b"active")]:
+            label = (name+"\0").encode("utf-16le")
+            duplicate = pack(">II64x", kind, len(payload))
+            directory.extend(pack(">I", parent) + duplicate + pack("<3xH", len(label)) + label + b"\0")
+            directory.extend(pack(">HIH", 106, i, kind) + duplicate + pack(">I", 1))
+            extent(payload)
+        directory.extend(pack(">I", len(directory)+12) + b"CB__END\0")
+        pack_size = len(data)
+        struct.pack_into(">I", directory, 31, pack_size+len(directory))
+        struct.pack_into(">II", data, 8, pack_size, len(directory))
+        data.extend(directory)
+        entries = reader.ring_directory(bytes(data))
+        self.assertEqual(len(entries), 3)
+        self.assertEqual(entries[-1], ("Data", b"active"))
+        for at in (pack_size+153, pack_size+157, pack_size+181, pack_size+189,
+                   data.index("Data".encode("utf-16be")), data.index("Data".encode("utf-16le"))):
+            altered = data.copy()
+            altered[at] ^= 1
+            with self.subTest(at=at), self.assertRaises(ValueError):
+                reader.ring_directory(bytes(altered))
+
+    def test_ring_cone_orientation_requires_native_basis_and_full_half_turn(self):
+        ring = object.__new__(cgm.ChamferRing)
+        apex = .5 + 3.3125*math.tan(ring.angle)
+        lo, hi = (r/math.cos(ring.angle) for r in (3.3125, 3.5))
+        values = [apex, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 0, ring.angle, 0, 0, 0, lo, hi, 100, 1, 0, 0, 0]
+        trim = pack("<4d4IB6f", 0, lo, math.pi*100, hi, 1, 1, 1, 1, 1,
+                    ring.shoulder-.1, .6, -3.6, 3.6, -.1, 3.6)
+        wall = reader.Revolution(pack(">7xB6f40xB", 0x34, apex, 0, 0, -1, 0, math.pi/2-ring.angle, 255), 0)
+        for i in (0, 4, 8, 9, 12, 16, 17, 18):
+            altered = values.copy()
+            altered[i] += .1
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                ring.cone(tuple(altered), wall, trim, [(0, 0, 1)])
+            self.assertEqual(wall.sign, -1)
+        with self.assertRaises(ValueError):
+            ring.cone(tuple(values), wall, trim, [(0, 0, -1)])
+        ring.cone(tuple(values), wall, trim, [(0, 0, 1)])
+        self.assertEqual(wall.sign, 1)
+
     def test_support_short_handles_with_long_word_tables_and_a_planar_suffix(self):
         coords = (b"\xff\xff\2\0\1" + pack("<BIx", 184, 176) + bytes(46)
                   + b"\xff" + pack("<I", 552) + pack("<3f", 1., 2., 3.)*184)
