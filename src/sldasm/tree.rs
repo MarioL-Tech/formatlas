@@ -112,21 +112,16 @@ impl Tree {
     // remain distinguishable. Rows are in depth-first order.
     pub fn matching_rows(&self, query: &str, filter: Filter) -> Vec<usize> {
         let query = query.trim().to_lowercase();
-        let mut indices = Vec::new();
-        let mut depth = 0;
-        for (i, row) in self.rows.iter().enumerate().rev() {
-            if row.depth < depth
-                || (filter.matches(row)
+        crate::component_tree::matching_rows(
+            &self.rows,
+            |row| row.depth,
+            |_, row| {
+                filter.matches(row)
                     && (query.is_empty()
                         || row.name.to_lowercase().contains(&query)
-                        || row.file.to_lowercase().contains(&query)))
-            {
-                indices.push(i);
-                depth = row.depth;
-            }
-        }
-        indices.reverse();
-        indices
+                        || row.file.to_lowercase().contains(&query))
+            },
+        )
     }
 }
 

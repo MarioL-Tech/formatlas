@@ -19,6 +19,8 @@ pub(super) struct Panel {
     pub(super) selected: Option<usize>,
     scroll_to_selection: bool,
     collapsed: HashSet<usize>,
+    query: String,
+    filtered: Option<Vec<usize>>,
     pub(super) hidden: HashSet<usize>,
     pub visible: Option<Arc<[Range<usize>]>>,
     pub(super) pending: Option<Job<Option<usize>>>,
@@ -116,6 +118,15 @@ impl Panel {
         self.open = true;
         self.selected = Some(index);
         self.scroll_to_selection = true;
+        if self
+            .filtered
+            .as_ref()
+            .is_some_and(|hits| hits.contains(&index))
+        {
+            return;
+        }
+        self.query.clear();
+        self.filtered = None;
         component_tree::reveal(index, |i| rows[i].depth, &mut self.collapsed);
     }
 
@@ -225,8 +236,36 @@ impl Panel {
         action
     }
 
+    fn filter_changed(&mut self, rows: &[Component]) {
+        self.cancel_pick();
+        self.selected = None;
+        self.scroll_to_selection = false;
+        // Labels and row numbers stay fixed for the lifetime of the model.
+        // Don't lowercase every label again on each frame while orbiting.
+        let query = self.query.trim().to_lowercase();
+        self.filtered = (!query.is_empty()).then(|| {
+            let number = query
+                .strip_prefix('#')
+                .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+            let target = number.and_then(|s| s.parse::<usize>().ok());
+            component_tree::matching_rows(
+                rows,
+                |row| row.depth,
+                |i, row| {
+                    if number.is_some() {
+                        target == Some(i + 1)
+                    } else {
+                        row.name.to_lowercase().contains(&query)
+                    }
+                },
+            )
+        });
+    }
+
     fn visible_rows(&self, rows: &[Component]) -> Vec<usize> {
-        component_tree::visible_rows(rows.iter().map(|row| row.depth), &self.collapsed)
+        self.filtered.clone().unwrap_or_else(|| {
+            component_tree::visible_rows(rows.iter().map(|row| row.depth), &self.collapsed)
+        })
     }
 
     pub fn show(
@@ -255,6 +294,32 @@ impl Panel {
                         ui.spinner();
                     }
                 });
+                let mut reset = false;
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!self.query.is_empty(), egui::Button::new("×").small())
+                        .on_hover_text("Clear search")
+                        .clicked()
+                    {
+                        self.query.clear();
+                        reset = true;
+                    }
+                    reset |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.query)
+                                .id_salt("component-search")
+                                .hint_text("Name or #row")
+                                .char_limit(256)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .on_hover_text(
+                            "Filter the tree only. Group actions still affect all descendants.",
+                        )
+                        .changed();
+                });
+                if reset {
+                    self.filter_changed(rows);
+                }
                 let mut selection = self
                     .selected
                     .map(|i| properties::Selection::new(rows, i, &self.hidden));
@@ -267,8 +332,15 @@ impl Panel {
                 self.properties.show(ui, model, selection, dimensions);
                 ui.separator();
                 let visible = self.visible_rows(rows);
+                if visible.is_empty() {
+                    ui.weak("No matching components");
+                    return;
+                }
                 let height = ui.spacing().interact_size.y;
                 let mut scroll = egui::ScrollArea::both();
+                if reset {
+                    scroll = scroll.scroll_offset(egui::Vec2::ZERO);
+                }
                 if std::mem::take(&mut self.scroll_to_selection)
                     && let Some(index) = self.selected
                 {
@@ -285,7 +357,9 @@ impl Panel {
                         ui.push_id(index, |ui| {
                             ui.horizontal(|ui| {
                                 ui.add_space(row.depth as f32 * 14.0);
-                                if is_group(rows, index) {
+                                if self.filtered.is_some() {
+                                    ui.weak(format!("#{}", index + 1));
+                                } else if is_group(rows, index) {
                                     component_tree::toggle(ui, index, &mut self.collapsed);
                                 } else {
                                     ui.add_space(22.0 + ui.spacing().item_spacing.x);
@@ -311,6 +385,60 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_search_keeps_occurrences_folds_and_visibility_independent() {
+        let rows = [
+            (0, "Frame", 0..12),
+            (1, "Left", 0..6),
+            (2, "Hülse", 0..3),
+            (2, "Bolt", 3..6),
+            (1, "Right", 6..12),
+            (2, "Hülse", 6..9),
+            (2, "Bolt", 9..12),
+        ]
+        .map(|(depth, name, indices)| Component {
+            depth,
+            name: name.into(),
+            indices,
+        });
+        let mut panel = Panel::default();
+        panel.collapsed.extend([1, 4]);
+        panel.apply_saved_visibility(&rows, &[true, true, false, true]);
+        let before = panel.visible.clone();
+        for (query, expected) in [
+            (" HÜL ", &[0, 1, 2, 4, 5][..]),
+            ("#6", &[0, 4, 5]),
+            ("#0", &[]),
+            ("#999999999999999999999999", &[]),
+            ("Left", &[0, 1]),
+            ("  ", &[0, 1, 4]),
+        ] {
+            panel.query = query.into();
+            panel.filter_changed(&rows);
+            assert_eq!(panel.visible_rows(&rows), expected);
+            assert_eq!(panel.hidden, HashSet::from([5]));
+            assert_eq!(panel.visible, before);
+        }
+        panel.query = "bolt".into();
+        panel.filter_changed(&rows);
+        panel.reveal(&rows, 3);
+        assert_eq!(panel.query, "bolt");
+        assert_eq!(panel.collapsed, HashSet::from([1, 4]));
+        panel.reveal(&rows, 2);
+        assert!(panel.query.is_empty());
+        assert_eq!(panel.visible_rows(&rows), [0, 1, 2, 3, 4]);
+        assert_eq!(panel.highlight(&rows), Some(0..3));
+        let ctx = egui::Context::default();
+        panel.submit_pick(&ctx, Box::new(|_| Ok(Some(2))));
+        panel.submit_pick(&ctx, Box::new(|_| Ok(Some(3))));
+        panel.query = "#6".into();
+        panel.filter_changed(&rows);
+        assert!(panel.selected.is_none());
+        assert!(panel.pending.is_none() && panel.queued.is_none());
+        panel.selected = Some(4);
+        assert_eq!(panel.apply(&rows, Action::Isolate).as_deref(), Some("0011"));
+    }
 
     #[test]
     fn scan_token_expires_on_replacement_cancellation_and_panel_drop() {
