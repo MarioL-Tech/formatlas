@@ -1,12 +1,66 @@
-use std::ops::Range;
+use std::{ops::Range, sync::OnceLock};
 
-use glam::{Vec3, Vec4};
+use glam::{DVec3, Vec3, Vec4};
 
 use crate::{cad_renderer::explode, mesh_files::ray_triangle, step::Geometry};
+
+const BLOCK: usize = 3 * 256;
+
+// One immutable mesh per panel. Cache only original coordinates, not
+// visibility or exploded positions, and build blocks on the pick worker.
+#[derive(Default)]
+pub(super) struct Bounds(OnceLock<Vec<OnceLock<[Vec3; 2]>>>);
+
+impl Bounds {
+    fn block(&self, model: &Geometry, block: usize) -> [Vec3; 2] {
+        let boxes = self.0.get_or_init(|| {
+            (0..model.indices.len().div_ceil(BLOCK))
+                .map(|_| OnceLock::new())
+                .collect()
+        });
+        *boxes[block].get_or_init(|| {
+            let mut low = Vec3::splat(f32::INFINITY);
+            let mut high = -low;
+            let end = ((block + 1) * BLOCK).min(model.indices.len());
+            for &j in &model.indices[block * BLOCK..end] {
+                let p = Vec3::from_slice(&model.vertices[j as usize]);
+                low = low.min(p);
+                high = high.max(p);
+            }
+            [low, high]
+        })
+    }
+}
+
+fn intersects([low, high]: [Vec3; 2], transform: Vec4, origin: DVec3, ray: DVec3) -> bool {
+    // Apply exactly the same binary32 operations as the triangle scan.
+    // Include grazing rays and leave the final endpoint test to ray_triangle.
+    let place = |p: Vec3| ((p + transform.truncate()) * transform.w).as_dvec3();
+    let low = place(low) - 1e-10;
+    let high = place(high) + 1e-10;
+    let (mut near, mut far) = (0.0_f64, 1.0_f64);
+    for i in 0..3 {
+        if ray[i] == 0. {
+            if origin[i] < low[i] || origin[i] > high[i] {
+                return false;
+            }
+        } else {
+            let a = (low[i] - origin[i]) / ray[i];
+            let b = (high[i] - origin[i]) / ray[i];
+            near = near.max(a.min(b));
+            far = far.min(a.max(b));
+            if near > far {
+                return false;
+            }
+        }
+    }
+    true
+}
 
 /// Pick the leaf whose visible triangle is nearest along the viewport ray.
 pub(super) fn occurrence(
     model: &Geometry,
+    bounds: &Bounds,
     visible: Option<&[Range<usize>]>,
     origin: Vec3,
     direction: Vec3,
@@ -25,20 +79,31 @@ pub(super) fn occurrence(
         .iter()
         .flat_map(|r| explode::pieces(r.clone(), placements))
     {
-        let (triangles, _) = model.indices[range.clone()].as_chunks::<3>();
-        for (i, &triangle) in triangles.iter().enumerate() {
-            let vertices = triangle.map(|index| {
-                let [x, y, z, ..] = model.vertices[index as usize];
-                ((Vec3::new(x, y, z) + transform.truncate()) * transform.w).as_dvec3()
-            });
-            let Some((t, point)) = ray_triangle(origin, direction, vertices, closest) else {
-                continue;
-            };
-            if plane.dot(point.as_vec3().extend(1.0)) > 0.0 {
+        // A block can straddle leaves. Bound the full block but only
+        // scan the requested slice, with this leaf's transform.
+        for block in range.start / BLOCK..range.end.div_ceil(BLOCK) {
+            if model.indices.len() >= BLOCK * 16
+                && !intersects(bounds.block(model, block), transform, origin, direction)
+            {
                 continue;
             }
-            closest = t;
-            element = Some(range.start + i * 3);
+            let offset = range.start.max(block * BLOCK);
+            let end = range.end.min((block + 1) * BLOCK);
+            let (triangles, _) = model.indices[offset..end].as_chunks::<3>();
+            for (i, &triangle) in triangles.iter().enumerate() {
+                let vertices = triangle.map(|index| {
+                    let [x, y, z, ..] = model.vertices[index as usize];
+                    ((Vec3::new(x, y, z) + transform.truncate()) * transform.w).as_dvec3()
+                });
+                let Some((t, point)) = ray_triangle(origin, direction, vertices, closest) else {
+                    continue;
+                };
+                if plane.dot(point.as_vec3().extend(1.0)) > 0.0 {
+                    continue;
+                }
+                closest = t;
+                element = Some(offset + i * 3);
+            }
         }
     }
     let element = element?;
@@ -107,6 +172,7 @@ mod tests {
     ) -> Option<usize> {
         occurrence(
             model,
+            &Bounds::default(),
             visible,
             Vec3::new(x, 0.0, 2.0),
             -4.0 * Vec3::Z,
@@ -123,6 +189,7 @@ mod tests {
         assert_eq!(
             occurrence(
                 &model,
+                &Bounds::default(),
                 None,
                 -2.0 * Vec3::Z,
                 4.0 * Vec3::Z,
@@ -175,6 +242,7 @@ mod tests {
         let pick = |x, visible| {
             occurrence(
                 &model,
+                &Bounds::default(),
                 visible,
                 Vec3::new(x, 0., 2.),
                 -4. * Vec3::Z,
@@ -193,12 +261,52 @@ mod tests {
     }
 
     #[test]
+    fn cached_blocks_preserve_partial_ranges_clipping_and_transforms() {
+        let mut triangles = vec![triangle(-0.25, 0.); 4097];
+        triangles[4095] = triangle(0.25, 0.5);
+        let mut model = geometry(&triangles);
+        model.components.truncate(3);
+        model.components[1].indices = 0..4095 * 3;
+        model.components[2].indices = 4095 * 3..4097 * 3;
+        let bounds = Bounds::default();
+        let placements = explode::spread_for_test(&model, 0);
+        let pick = |x, visible, plane, poses| {
+            occurrence(
+                &model,
+                &bounds,
+                visible,
+                Vec3::new(x, 0., 2.),
+                -4. * Vec3::Z,
+                plane,
+                poses,
+            )
+        };
+        let second = std::slice::from_ref(&model.components[2].indices);
+        assert_eq!(pick(0., Some(second), Vec4::ZERO, None), Some(2));
+        let cache = bounds.0.get().unwrap();
+        assert_eq!(cache.iter().filter(|b| b.get().is_some()).count(), 2);
+        assert_eq!(pick(0., None, Vec4::Z, None), Some(1));
+        assert_eq!(pick(0., Some(second), Vec4::Z, None), Some(2));
+        assert_eq!(pick(-0.5, None, Vec4::ZERO, Some(&placements)), Some(1));
+        assert_eq!(pick(0.5, None, Vec4::ZERO, Some(&placements)), Some(2));
+        assert_eq!(pick(0., None, Vec4::ZERO, None), Some(2));
+    }
+
+    #[test]
     fn blank_clicks_miss_and_ray_excludes_the_far_endpoint() {
         let mut model = geometry(&[triangle(0.0, 0.0)]);
         assert_eq!(click(&model, 1.0, None, Vec4::ZERO), None);
         for (z, expected) in [(0.0, Some(1)), (-1.0, None), (4.0, None)] {
             assert_eq!(
-                occurrence(&model, None, z * Vec3::Z, -4.0 * Vec3::Z, Vec4::ZERO, None),
+                occurrence(
+                    &model,
+                    &Bounds::default(),
+                    None,
+                    z * Vec3::Z,
+                    -4.0 * Vec3::Z,
+                    Vec4::ZERO,
+                    None
+                ),
                 expected
             );
         }
