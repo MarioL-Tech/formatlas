@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `8722ba7` (#142), the package passed 205 Rust and 165 Python
+At `5519156` (#143), the package passed 206 Rust and 165 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -58,12 +58,14 @@ source bytes. No window is created. The desktop gate is still open.
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
-test build, not a window or the installed GUI. Rebuilt at #142, all
-89 earlier outcomes matched. Three more STEP assemblies had the
+test build, not a window or the installed GUI. Rebuilt at #143, all
+92 earlier outcomes matched. Three public binary STLs and a two-layer
+test mesh opened, and a nonfinite last coordinate was refused.
+Three colored STEP assemblies had the
 expected color counts and identical vertex, index and color arrays
 on reopening. The front and rear SOLIDWORKS axles
 returned 698 and 4,832 triangles. KUKA returned eight structure rows
-without geometry. Of 92 inputs, 40 returned indexed meshes, five
+without geometry. Of 97 inputs, 40 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -71,12 +73,21 @@ space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 35 refusals comprise 22 invalid-file
+Source hashes were unchanged. The 36 refusals comprise 23 invalid-file
 controls and 13 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
 panel CATProduct, multi-component Fusion, stale SolidCraft, required
 3MF extensions, the CATIA spur gear, Inventor pivot pin, robot part 3
 and NX MTC plate and box, plus the panel CATPart. A refusal checks
 the boundary, not format support.
+
+For exact-size binary STL, #143 reads up to 1,024 triangles at once.
+Median reader time including bounds over nine paired warm runs fell
+from 18.5 to 9.2 ms for 680,000 triangles and 121 to 77 ms for three
+million. This excludes upload and rendering. Five public inputs and
+2,724 alterations and truncations matched the prior reader's decisions
+and accepted vertex bits. With the front triangle in the final partial
+batch, a separate measurement test returned edge 3, distance 5, angle
+90° and bounds 6 × 8 × 3 in source units.
 
 A trial skipping identity transforms during picking did not resolve
 the interleaved case. On a globally shuffled 2,880,000-triangle grid,
