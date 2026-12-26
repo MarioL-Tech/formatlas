@@ -7,7 +7,7 @@ import math
 import re
 import struct
 
-from catia_cgm import ChamferRing, CompactRing, Shell, Socket, Support, check_normal, check_ring
+from catia_cgm import ChamferRing, CompactRing, Shell, Socket, Support, check_normal, check_ring, references
 from catia_visibility import check_visibility
 
 
@@ -195,9 +195,29 @@ def allocation_records(data, pos):
         pos += size
 
 
-def pad_roster(data, slot, surf, bounds):
+def box_planes(axes):
+    """Four side planes with axial limits, then the two end caps."""
+    require(all(a == -b and b > 0 for a, b in axes))
+    x, y, z = (b for _, b in axes)
+    for u, v, code, sign, width in ((-x, y, 0x5e, 1, x), (-x, -y, 0x5d, 1, y),
+                                    (x, -y, 0x5e, -1, x), (x, y, 0x5d, -1, y)):
+        yield (u, v, 0.), (code, sign, 1., 0., 2*width, -z, z)
+    for height in (-z, z):
+        yield (0., 0., height), (0xee, 1., 1.)
+
+
+def check_box_plane(record, origin, tail):
+    # The sketch's projected width and first corner can differ from
+    # the exact box by one and two binary64 steps respectively.
+    actual = struct.unpack("<3dB6d" if len(tail) == 7 else "<3dB2d", record)
+    for i, (a, b) in enumerate(zip(actual, (*origin, *tail), strict=True)):
+        require(abs(a-b) <= (2*math.ulp(b) if i in (0, 7) else 0))
+
+
+def pad_roster(data, slot, surf, bounds, *, box=None):
     """Match the display tags to the complete CGM body before the visible allocation."""
     tags = {}
+    incidence = [set() for _ in range(6)]
     offset = 14
     for kind, count in ((0x5f, 6), (0x5e, 12), (0x5d, 8)):
         for _ in range(count):
@@ -208,24 +228,72 @@ def pad_roster(data, slot, surf, bounds):
                 offset += 47 + surf[offset+4]
             else:
                 offset += 7 + struct.unpack_from("<H", surf, offset+5)[0] + (2 if kind == 0x5e else 0)
+                if box and kind == 0x5e:
+                    left, right = surf[offset-2:offset]
+                    require(left != right and max(left, right) < 6)
+                    incidence[left].add(tag)
+                    incidence[right].add(tag)
     require(offset == len(surf))
     # Earlier bodies include construction planes and the sketch. Only
     # one body has this box and the 65 -> 60 -> 61 solid prefix.
     prefix = b"\x81\x37\x01\0\0\0\x01" + bounds + b"\xea\x0f"
     records = allocation_records(data, 71)
-    for _, flag, kind, pos, size in records:
+    for body, flag, kind, pos, size in records:
         if (flag, kind) == (0x13, 0x5b) and data[pos:pos+size] == prefix:
             break
     else:
         raise ValueError("Missing CGM pad body")
+    if box:
+        (solid,), _ = references(body, prefix)
+        faces = dict(zip(list(tags)[:6], box_planes(box), strict=True))
+        planes = {}
+        loops = {}
+        curves = {}
     for expected in (0x65, 0x60, 0x61):
-        require(next(records, ())[1:3] == (3, expected))
+        address, flag, kind, pos, size = next(records, (0, 0, 0, 0, 0))
+        require((flag, kind) == (3, expected))
+        if box:
+            # Both body records point at the same solid. Its shell must
+            # list exactly the six planar patches in display order.
+            if expected == 0x65:
+                require(address == solid and data[pos:pos+size] == b"\x81\3\1\0\0\0\3\0")
+            elif expected == 0x60:
+                require(address == solid+1 and data[pos:pos+size] == b"\x81\3")
+            else:
+                require(address == solid+2 and references(address, data[pos:pos+size]) ==
+                        (list(tags)[:6], b"\xf1\1\xff\xff"))
     for address, flag, kind, pos, size in records:
         if kind == 0x5b:
+            if box:
+                require(not faces and not planes and not loops and not curves)
             require(not tags and address == slot and flag == 0x13 and pos+size == len(data)-91)
             require(size == 34 and data[pos:pos+2] == b"\x81\x04" and data[pos+3:pos+8] == b"\1\0\0\0\1"
                     and data[pos+8:pos+34] == bounds + b"\xff\xff")
+            if box:
+                require(references(address, data[pos:pos+size])[0] == [solid])
             return
+        if box and kind == 0x5f:
+            (plane, loop), tail = references(address, data[pos:pos+size])
+            require(address in faces and address == next(iter(faces)) and plane not in planes
+                    and loop not in loops and address < loop < plane < slot
+                    and tail == (b"\1\0" if len(faces) <= 2 else b"\xff\xff"))
+            loops[loop] = plane, incidence[6-len(faces)]
+            planes[plane] = faces.pop(address)
+        if box and kind == 98:
+            refs, tail = references(address, data[pos:pos+size])
+            require(flag == 3 and address in loops and len(refs) == 9)
+            plane, edges = loops.pop(address)
+            require(refs[-1] == plane and len(edges) == 4 and set(refs[1:8:2]) == edges)
+            for curve in refs[:8:2]:
+                require(plane < curve < slot and curve not in curves)
+                curves[curve] = plane
+            require(tail == (b"\x84A\xdb\6\0\0" if len(planes[plane][1]) == 3 else b"\x84A\xda\r\0\0"))
+        if box and kind == 39:
+            require(flag == 3 and not faces and not loops and address in planes)
+            check_box_plane(data[pos:pos+size], *planes.pop(address))
+        if box and kind == 24:
+            require(flag == 3 and address in curves and size in (27, 51)
+                    and references(address, data[pos:pos+size], 1)[0] == [curves.pop(address)])
         if kind in (0x5d, 0x5e, 0x5f):
             require(flag == 3 and tags.pop(address, None) == kind)
     raise ValueError("Missing CGM pad allocation")
@@ -447,7 +515,8 @@ def representation(data):
     slots = struct.unpack_from(f"<{count}I", seen, 4)
     require(0 not in slots and len(set(slots)) == count)
     require(main.startswith(b"\xa3\xff") and le(main, 2) == len(main) - 2)
-    if special:
+    box_pad = special and count == 1 and main[6:9] == b"\0\0\4" and le(main, 47) == 2
+    if special and not box_pad:
         require(count == 1)
         return ring_scene(outer, display, main, surf, slots[0])
     if count == 1 and main[6:9] == b"\0\0\4" and main[41:51] == b"\xff\3\1\0\0\xff\3\0\0\0":
@@ -473,7 +542,14 @@ def representation(data):
     elif count == 8:
         layout = TOOL
     support = count == 1 and main[6:9] == b"\0\0\x05" and le(main, 47) == 2
-    if support:
+    if box_pad:
+        # A separate sketch group precedes the Pad, with no display children.
+        layout = PLANAR
+        pos, root = group(6, b"\0\0\4", 2)
+        pos, sibling = group(pos, b"\0\x62\0\x30\4", 0, FRAME[:-1] + b"\0")
+        require(main[pos-35:pos-14] == struct.pack("<xf16x", 1.))
+        pos, body = group(pos, b"\0\x62\0\x30\4", 1)
+    elif support:
         pos, root = group(6, b"\0\0\x05", 2)
         pos, body = group(pos, b"\0\x62\0\x30\x04", 1)
     elif count == 1 and main[6:9] == b"\0\0\x05":
@@ -549,14 +625,24 @@ def representation(data):
         if layout == PAD:
             axes = pad_bounds(r21_geometry(outer, display, slots[0]), slots[0], surf, rep)
         else:
-            points, _ = positions(rep, planar=True)
+            points, start = positions(rep, planar=True)
             axes = [(min(c), max(c)) for c in zip(*points)]
-            end, sibling = group(end, b"\0\x62\0\0\x04", 0, FRAME[:-1] + b"\0")
-            require(main[end-35:end-14] == struct.pack("<xf16x", 1.))
+            if box_pad:
+                require(len(points) == len(set(points)) == 8
+                        and all(len(set(c)) == 2 for c in zip(*points)))
+                faces, _ = trim_faces(rep, start, 1, planar=True)
+                require(len(faces) == 6 and all(len(cells) == 2 for cells, _ in faces)
+                        and [normal for _, normal in faces] ==
+                        [(0, 1, 0), (-1, 0, 0), (0, -1, 0), (1, 0, 0), (0, 0, -1), (0, 0, 1)])
+                box_bounds = struct.pack("<6f", *(v for a, b in axes for v in (a-.1, b+.1)))
+                pad_roster(r21_geometry(outer, display, slots[0]), slots[0], surf, box_bounds, box=axes)
+            else:
+                end, sibling = group(end, b"\0\x62\0\0\x04", 0, FRAME[:-1] + b"\0")
+                require(main[end-35:end-14] == struct.pack("<xf16x", 1.))
         radius = math.hypot(*((b-a)/2 + .1 for a, b in axes))
         center = [(b+a)/2 for a, b in axes]
         bounds = FRAME + struct.pack("<x5f", radius, 0., *center)
-        require(all(main.startswith(bounds, start) for start in (9, 56, pos-42, h)))
+        require(all(main.startswith(bounds, start) for start in (9, 103 if box_pad else 56, pos-42, h)))
         require(main[end:] == struct.pack("<f", 1.))
     elif count == 1:
         require(main[end:] == unit and rep[5] < 255)
@@ -630,7 +716,7 @@ def representation(data):
                 and main[end+37:] == b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
     check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature],
                      sibling=sibling, datums=datums, mixed=mixed,
-                     r21=socket or support or layout in (PLANAR, PAD), socket=socket)
+                     r21=socket or support or layout in (PLANAR, PAD), socket=socket, box=box_pad)
     return rep, surf, layout, mixed
 
 

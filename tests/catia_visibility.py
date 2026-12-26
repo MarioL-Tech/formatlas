@@ -510,7 +510,60 @@ def planar_fixture(*, main=3, current=15, result=16, owner=3, extra=False, hidde
     return _R21_HEADER + word(len(_R21_HEADER)+4+len(body)) + body + catalog(names)
 
 
+def box_fixture(*, owner=3, profile=16, output=17, flags=0xc4, sketch_flags=0xcd):
+    names = NAMES + ('DefaultValuesBag', 'MechanicalPartProperties', 'VOLUME', 'AREA', 'MASS',
+                     'GSMPlane', 'GSMInternal', 'CurrentFeature', '_DefaultValuesObject',
+                     '_PartProperties', '_ReferencePlanes', 'ResultIN', 'Volume', 'WetArea',
+                     'Mass', 'TypeObject', 'FromArtToShape', 'PRTSketch', 'Axis1', 'Limit',
+                     'RelationSymetric', 'Profile', 'LENGTH', 'MFparameter', 'Direction',
+                     'ResultOUT', 'EndLimit', 'StartLimit', 'SymRel', 'ThickThin1', 'ThickThin2',
+                     'ProfileList', 'VPMesh')
+    entities, objects, key, ref, members, node = history_builder(names)
+    node('CATCatalogManager', None)
+    node('MechanicalPart', None, key('MainTool') + ref(4) + key('CurrentFeature') + ref(17)
+         + key('_DefaultValuesObject') + ref(5) + key('_PartProperties') + ref(6)
+         + members(10, 12, 14, 3, 4, 6) + members(10, 12, 14, role='_ReferencePlanes'))
+    node('GSMTool', 2, members(16))
+    node('MechanicalTool', 2, members(17) + key('ResultOUT') + b'\xfd' + ref(output) + key('ResultOUT'))
+    node('DefaultValuesBag', None)
+    node('MechanicalPartProperties', 2, members(7, 9, 8) + key('ResultIN') + b'\xfd' + ref(4)
+         + key('ResultOUT') + key('Volume') + ref(7) + key('WetArea') + ref(8) + key('Mass') + ref(9))
+    for kind in ('VOLUME', 'AREA', 'MASS'):
+        node(kind, 6)
+    for i in (11, 13, 15):
+        node('GSMPlane', 2, key('TypeObject') + ref(i))
+        node('GSMInternal', i-1)
+    node('PRTSketch', owner)
+    node('Pad', 4, members(*range(18, 27)) + key('ResultOUT') + ref(18)
+         + key('Direction') + ref(19) + key('EndLimit') + ref(20) + key('StartLimit') + ref(21)
+         + key('SymRel') + ref(22) + key('Profile') + ref(23)
+         + key('ThickThin1') + ref(24) + key('ThickThin2') + ref(25))
+    for kind in ('Solid', 'Axis1', 'Limit', 'Limit', 'RelationSymetric'):
+        node(kind, 17)
+    node('Profile', 17, members(profile, role='ProfileList'))
+    for kind in ('LENGTH', 'LENGTH', 'MFparameter'):
+        node(kind, 17)
+    groups = [b'\x81'] * len(entities)
+    for i in (10, 12, 14):
+        groups[i-1] = b'\x83' + property_packet(9)[:-1] + b'\0' + key('FromArtToShape') + b'\x83\x82'
+    groups[3] = (b'\x83' + key('VPGlobal') + b'\x8e\xea\x84' + bytes([flags, 255, 1])
+                 + key('VPMesh') + b'\x8e\xec\x84\3\xc3\xc3\xc3\0')
+    groups[15] = b'\x82' + key('VPGlobal') + b'\x8e\xea\x84' + bytes([sketch_flags, 255, 0])
+    body = (frame(12, b'') + ref(len(entities)+1) + frame(4, b''.join(entities) + b'\xde')
+            + frame(8, b''.join(objects)) + frame(11, b''.join(groups)) + b'\xfe')
+    return _R21_HEADER + word(len(_R21_HEADER)+4+len(body)) + body + catalog(names)
+
+
 class PlanarVisibility(unittest.TestCase):
+    def test_box_uses_hidden_sketch_in_separate_group_and_visible_tool(self):
+        def verify(**changes):
+            check_visibility(box_fixture(**changes), [2, 4, 17], sibling=3, r21=True, box=True)
+        verify()
+        for changes in (dict(owner=17), dict(profile=18), dict(output=18), dict(flags=0xcd),
+                        dict(sketch_flags=0xc4)):
+            with self.subTest(**changes), self.assertRaises(ValueError):
+                verify(**changes)
+
     def test_socket_requires_every_result_link_and_hidden_profile(self):
         def verify(current=75, **kw):
             data = planar_fixture(socket=True, current=current, **kw)

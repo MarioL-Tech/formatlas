@@ -62,6 +62,12 @@ a self-contained STEP file from the original application.
   all four scene bounds to agree with the points, a short coordinate
   count, no curved normals, one straight-edge table and one native
   vertex per position. Check winding and closed edges after packing.
+- A centered rectangular V5R21 Pad can have its hidden profile in a
+  separate sketch group before the visible body. Follow the tool's
+  output to the Pad and its Solid, and the profile back to that sketch.
+  Match both CGM bodies to the same shell, its six planes, four edges
+  per face and eight corner records. Keep the 12 saved triangles.
+  This does not resolve other sketch groups or reconstruct a solid.
 - A separate V5R21 layout has one current Pad with two rounded ends.
   Verify the Pad's Solid output, profile and hidden sketch, and match the
   visible allocation to the final CGM body. All six face IDs, 12 edge
