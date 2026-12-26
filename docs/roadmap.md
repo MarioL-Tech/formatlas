@@ -462,6 +462,17 @@ STEP reader and matches local placements against the original transfer.
   retain blue. This is not transparency support: the 50.2% transparency
   in the NIST CTC-02 AP242 sample belongs to an item explicitly listed
   in an invisibility record, not evidence for a visible translucent part.
+- **CAD-13 — repeated display positions (#133):** large expanded
+  triangle lists reuse the sort buffer to match exact positions.
+  Sparse prefixes and excessive collisions revert to sorting. Verified
+  3,760 wire and crease sets, eight coincident copies of each of two
+  STLs and per-leaf endpoints on five saved meshes. Median CPU edge
+  preparation on NX CTC-02 and CATIA FTC-06 fell from 12.1 to 6.4 ms
+  and 17.6 to 8.9 ms. Indexed Inventor controls changed little.
+  On 1,216,800 unindexed triangles, ordered and shuffled grids took
+  367 vs 721 ms and 1,630 vs 2,259 ms; disconnected triangles took
+  674 vs 660 ms. Concurrent builds, not frame or open timings.
+  All 354 package tests passed. No GUI checks during recovery.
 - **CAD-13 — faster display edges (#120):** group large ranges by
   their smaller endpoint ID before sorting incident corners. Small
   leaves keep the original sort. Across five runs on a synthetic
@@ -855,6 +866,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   vertices match, but the wide sum differs by 14.93 ppm and the
   face-ordered binary32 sum by eight ULPs (limit two). Neither discard
   the disk nor append it to the solid by default.
+- **CAD-12 — NX MTC plate and box:** all 30 triangles in the plate's
+  second JT document exactly repeat three complete primary groups
+  (161, 165, 166) with matching winding. Three corner normals differ
+  by about 2.8e-8. The box instead has eight additional displays with
+  no shared primary positions, all extending to Z 75 mm beyond the
+  primary maximum of 70 mm. Neither case establishes visibility or
+  ownership. Both also have stream ordinal gaps and primary count
+  discrepancies (plate 6,053 declared vs 5,849 triangles; box
+  11,063 vs 9,444). Keep both refused.
 - **CAD-12 — older NX MTC displays remain blocked:** the cover and
   polycarbonate window contain JT 9.4 DM 9.8 scenes with stored temporary
   filenames. No paths were resolved. Both cadmpeg versions returned
