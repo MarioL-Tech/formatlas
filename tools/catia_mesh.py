@@ -7,7 +7,7 @@ import math
 import re
 import struct
 
-from catia_cgm import Socket, check_normal, check_ring
+from catia_cgm import Shell, Socket, Support, check_normal, check_ring
 from catia_visibility import check_visibility
 
 
@@ -345,7 +345,11 @@ def representation(data):
         layout = PLACED
     elif count == 8:
         layout = TOOL
-    if count == 1 and main[6:9] == b"\0\0\x05":
+    support = count == 1 and main[6:9] == b"\0\0\x05" and le(main, 47) == 2
+    if support:
+        pos, root = group(6, b"\0\0\x05", 2)
+        pos, body = group(pos, b"\0\x62\0\x30\x04", 1)
+    elif count == 1 and main[6:9] == b"\0\0\x05":
         layout = PAD
         pos, root = group(6, b"\0\0\x05", 1)
         pos, body = group(pos, b"\0\x62\0\x30\x04", 1)
@@ -391,14 +395,24 @@ def representation(data):
             and le(main, h + 28) == slots[0 if layout else -1] and h + 32 < end)
     rep = main[h+32:end]
     socket = layout == PAD and rep[5] == 255
-    if socket:
-        # A long position table here belongs to a separate R21 history.
-        # Its visible allocation refers to a shell, not the last CGM row.
+    if socket or support:
+        # The visible allocation selects a shell, not the last CGM row.
         data = r21_geometry(outer, display, slots[0])
-        layout = Socket(data, allocation_records(data, 71), slots[0])
-        radius = math.hypot(*((b-a)/2 for a, b in layout.bounds))
-        center = struct.unpack_from("<3f", main, h+16)
-        require(all(abs(x-(a+b)/2) < 1e-5 for x, (a, b) in zip(center, layout.bounds)))
+        if support:
+            layout = Support(data, allocation_records(data, 71), slots[0])
+            points, _ = positions(rep, support=True)
+            axes = [(min(c), max(c)) for c in zip(*points)]
+            box = [v for a, b in axes for v in (a-.1, b+.1)]
+            require(struct.pack("<6f", *box) == struct.pack("<6f", *(x for pair in layout.bounds for x in pair)))
+            radius = math.hypot(*((b-a)/2+.1 for a, b in axes))
+            center = [(a+b)/2 for a, b in axes]
+            end, sibling = group(end, b"\0\x62\0\0\x04", 0, FRAME[:-1] + b"\0")
+            require(main[end-35:end-14] == struct.pack("<xf16x", 1.))
+        else:
+            layout = Socket(data, allocation_records(data, 71), slots[0])
+            radius = math.hypot(*((b-a)/2 for a, b in layout.bounds))
+            center = struct.unpack_from("<3f", main, h+16)
+            require(all(abs(x-(a+b)/2) < 1e-5 for x, (a, b) in zip(center, layout.bounds)))
         bounds = FRAME + struct.pack("<x5f", radius, 0., *center)
         require(all(main.startswith(bounds, start) for start in (9, 56, pos-42, h))
                 and main[end:] == struct.pack("<f", 1.))
@@ -489,13 +503,17 @@ def representation(data):
                 and main[end+37:] == b"\xff\x03\0\0\0\xff" + bytes(6) + b"\x80\x3f")
     check_visibility(declared(outer, b"CATPrtCont"), [root, body, feature],
                      sibling=sibling, datums=datums, mixed=mixed,
-                     r21=socket or layout in (PLANAR, PAD), socket=socket)
+                     r21=socket or support or layout in (PLANAR, PAD), socket=socket)
     return rep, surf, layout, mixed
 
 
-def positions(rep, mixed=False, *, planar=False, pad=False):
+def positions(rep, mixed=False, *, planar=False, pad=False, support=False):
     require(rep.startswith(b"\xff\xff\x02\0\x01"))
-    if planar or pad:
+    if support:
+        n = rep[5]
+        require(n == 184 and rep[6:11] == struct.pack("<Ix", 176))
+        controls = 11
+    elif planar or pad:
         n = rep[5]
         require(4 <= n < 255 and rep[6:11] == struct.pack("<Ix", n if pad else 0))
         controls = 11
@@ -533,9 +551,9 @@ def positions(rep, mixed=False, *, planar=False, pad=False):
     return points, stop
 
 
-def packed_normals(rep, start, *, short=False, tags=None):
+def packed_normals(rep, start, *, short=False, tags=None, support=False):
     """The second count covers the prefix of handles used on curved faces."""
-    count = le(rep, 6 if short else 11)
+    count = le(rep, 6 if short or support else 11)
     words = rep[start] if short else le(rep, start+1)
     require((rep[start] < 255 if short else rep[start] == 255) and 0 < words <= 2*count and words % 2 == 0)
     pos = start + (1 if short else 5)
@@ -668,7 +686,7 @@ def carrier_axis(x, y, value, layout):
 def check_face(surf, pos, cells, frame, points, compact, layout=NO_DATUM):
     """Match the saved display against the parallel analytic face roster."""
     length, zero, marker, kind = struct.unpack_from("4B", surf, pos+4)
-    if layout in (PLACED, DRILLED, PAD) or isinstance(layout, Socket):
+    if layout in (PLACED, DRILLED, PAD) or isinstance(layout, Shell):
         require((kind in (0x32, 0x33) or (layout == DRILLED and kind == 0x34))
                 and (kind == 0x32) == (frame is not None))
     if layout == TOOL:
@@ -815,6 +833,8 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, layout, face
             require(n == (8 if kind == 1 else 4))
         if isinstance(layout, Socket):
             require(n == (50 if kind == 1 else 16))
+        if isinstance(layout, Support):
+            require(n == (28 if kind == 1 else 8))
         for _ in range(n):
             require(rep[pos] == 2)
             size = rep[pos+1]
@@ -828,7 +848,7 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, layout, face
             tags.add(tag)
             start = support
             support = edge_support(surf, support, line, boundaries, circles, layout)
-            if isinstance(layout, Socket):
+            if isinstance(layout, Shell):
                 native_edges[tag] = (surf[support-2], surf[support-1], line[0], line[-1],
                                      surf[start+5], kind)
         require(rep.startswith(DELIMITER, pos))
@@ -857,11 +877,11 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, layout, face
         require(rep.startswith(b"\x05\x08\x01", pos))
         point = struct.unpack_from("<3f", rep, pos+3)
         endpoints.remove(point)
-        if isinstance(layout, Socket):
+        if isinstance(layout, Shell):
             vertices[previous] = point
         pos += 15
     require(rep[pos:] == DELIMITER + b"\0" and support == len(surf))
-    if isinstance(layout, Socket):
+    if isinstance(layout, Shell):
         layout.check_edges(face_tags, native_edges, vertices)
     return circles
 
@@ -1302,25 +1322,27 @@ def check_drills(surfaces, faces, points, normals, edges, triangles, circles, *,
 
 def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     socket = isinstance(layout, Socket)
-    require((socket or layout in (NO_DATUM, RING, DRILLED, PLACED, TOOL, PLANAR, PAD)) and (not mixed or layout)
+    stepped = isinstance(layout, Support)
+    shell = socket or stepped
+    require((shell or layout in (NO_DATUM, RING, DRILLED, PLACED, TOOL, PLANAR, PAD)) and (not mixed or layout)
             and (layout not in (DRILLED, PLACED, TOOL) or mixed))
     planar = layout == PLANAR
     pad = layout == PAD
-    require(not ((planar or pad or socket) and mixed))
-    points, start = positions(rep, mixed, planar=planar, pad=pad)
-    tags = [] if socket else None
-    normals = packed_normals(rep, start, short=pad, tags=tags) if layout and not planar else []
+    require(not ((planar or pad or shell) and mixed))
+    points, start = positions(rep, mixed, planar=planar, pad=pad, support=stepped)
+    tags = [] if shell else None
+    normals = packed_normals(rep, start, short=pad, tags=tags, support=stepped) if layout and not planar else []
     curved = set()
     # A short index does not imply a freeform face. Pads have analytic
     # cylinders, one-byte handles and a separate packed normal table.
-    compact = rep[5] != 255 and not pad
+    compact = rep[5] != 255 and not pad and not stepped
     width = 1 if rep[5] != 255 else 2
     if compact and not planar:
         require(rep[start] == 255 and le(rep, start+1) == 2*len(points))
     faces, pos = trim_faces(rep, start, width, planar=planar)
     face_tags = []
-    if socket:
-        require(not compact and len(faces) == 22 and len(points) <= 4096)
+    if shell:
+        require(not compact and len(faces) == layout.faces and len(points) <= 4096)
         for axis, (a, b) in zip(zip(*points), layout.bounds):
             require(a <= min(axis) < max(axis) <= b)
     if pad:
@@ -1346,11 +1368,13 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
         else:
             surfaces.append(Revolution(surf, support, layout))
         ring = socket and face in (1, 2)
-        if socket:
+        if shell:
             face_tags.append(previous)
             samples = {points[i] for triangle in cells for i in triangle}
             layout.face(previous, frame, surfaces[-1], samples,
                         1 if surf[next_face-1] == 1 else -1)
+            if stepped and surfaces[-1]:
+                layout.stations(surfaces[-1], cells, points, tags, normals)
             if ring:
                 require(surfaces[-1] and layout.carriers[previous] == layout.carriers[face_tags[1]])
                 check_ring(surfaces[-1], cells, points, upper=face == 1)
@@ -1388,6 +1412,9 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
             triangles.append((a, b, c, face))
         boundaries.update({(x, y): face for x, y in local if (y, x) not in local})
     require(len(used) == len(points) and len(curved) == len(normals))
+    if stepped:
+        require(len(triangles) == 348 and len(set(points)) == 176
+                and sum(s is not None for s in surfaces) == 8)
     circles = check_edges(rep, pos, points, boundaries, surf, support, width, layout, face_tags)
     if pad:
         zs = {p[2] for p in points}
@@ -1414,7 +1441,7 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     require(math.fsum(dot(subtract(a, center), area_vector(a, b, c))
                       for a, b, c, _ in triangles) > 0)
     # Keep the socket's saved triangles at the transverse cuts.
-    if planar or socket:
+    if planar or shell:
         check_packing(triangles, center, scale)
     if compact:
         # No carrier for freeform faces. Keep the saved triangle order,
@@ -1436,7 +1463,7 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
                     triangles = refined
             except (ValueError, KeyError):
                 pass  # Keep the complete saved mesh rather than a partial refinement.
-    elif not socket:
+    elif not shell:
         triangles = refine(triangles, surfaces, circles)
     count = 3 * len(triangles)
     output = bytearray(f"formatlas-mesh-v4\n{len(triangles)} {count} detail mm {scale}\n".encode())
