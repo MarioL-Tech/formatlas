@@ -825,7 +825,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   17,974 and 12,408 triangles. Every directed edge has exactly one
   reverse by saved position. That does not verify surface ownership:
   CTC-05 has opposing normals under the mechanical-tool interpretation,
-  FTC-07 fails a sphere check and FTC-08 a surface-distance check.
+  FTC-07 and FTC-08 have unresolved shading and scene records.
   CTC-04 has 16 unresolved scene entries. CTC-02 exceeds the current
   triangle limit. Do not treat a wider count field as sufficient.
 - **CATIA edge cross-check:** in those five scenes each face index
@@ -834,6 +834,20 @@ passed 103 Rust, 20 Python and 23 native tests.
   indices, both directed trim uses on all 4,491 edges and all 2,814
   endpoint records through the ends of both streams. This resolves
   index framing only, not the surface or visibility checks above.
+- **CATIA FTC-07/08 placement and rounding checks:** the two other
+  visible allocations in each file match complete 376-byte coordinate
+  triads, not more solids. FTC-07 has two one-child groups. FTC-08
+  has a separate empty frame after a one-byte marker, then one group
+  with both triads. The marker and effective visibility still need
+  verification. All 823 and 1,458 sampled sphere distances respectively
+  are consistent with independently rounded binary32 centers, points
+  and radii. Interval checks on the aligned axes also account for the
+  16 cone and 11 torus outliers in the FTC-07 prefix and the 106 torus
+  and 30 cylinder outliers in FTC-08. This does not explain the normals:
+  23 handles already disagree in that prefix, and all 14 discrepant
+  FTC-08 handles have a coincident handle on a second curved face.
+  Neither analytic normal matches the discrepant stored direction
+  within 0.0001. Do not weld those seams or widen the normal test.
 
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
