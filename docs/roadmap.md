@@ -592,6 +592,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   across 16 body records. Verified group and child isolation, separate
   spacers and tab restoration in the packaged viewer. 17 of 80 IAMs
   now open; the other 79 outcomes are unchanged.
+- **CAD-03 — HaptHexa battery lid (research only).** The three
+  occurrences each have one AmRx and one AmDc body, but the bodies
+  contain one, two and four disconnected closed shells respectively.
+  Matched all 3,040, 1,248 and 896 oriented triangles to separate
+  public IPT saves (125, 46 and 24 keyed faces). Do not use the
+  separate files to render the assembly. Still verify the design
+  view, seven retained constraint projections, first identity draw,
+  three unused normal variants and all seven shells independently.
 - **CAD-03 — HaptHexa Tibia (nested, blocked).** Both standalone sensor
   boards match all five LWUFRx records and four local placements under
   occurrence 31. Only the 56,840-byte board mesh appears byte-for-byte
@@ -1047,6 +1055,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   only. The separate tee handle remains blocked: source
   volume 74,544.589 mm³ versus 74,545.337 mm³ in the transfer exceeds
   the 0.001% limit. No tolerance change or native dimensions.
+- **CAD-12 — [Inventor single-state links](inventor.md#single-state-body-references)
+  (#124).** The wrist pin and exhaust manifold gasket open from their
+  own linked solids, without inferring which feature made them. The
+  kernel record, body key, bound history state and saved graphics agree.
+  Independent profiles matched volume and area; all 1,296 triangles
+  matched 19 trims. Rejected 403 altered ownership and geometry records
+  and 133 altered face checks. Now 14 of 68 public IPTs open; 11 NIST
+  outcomes and the supplied part unchanged. Non-GUI checks only.
 - **CAD-12 — [Inventor thread annotation](inventor.md#thread-annotations)
   (#122).** The standalone version-23 fishing reel bearing housing now
   shows its smooth saved solid. Independent revolution profile checks
