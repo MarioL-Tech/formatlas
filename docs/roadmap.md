@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `62241e7` (#147), the package passed 207 Rust and 170 Python
+At `e880a1a` (#150), the package passed 210 Rust and 170 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -98,6 +98,16 @@ A trial skipping identity transforms during picking did not resolve
 the interleaved case. On a globally shuffled 2,880,000-triangle grid,
 three paired runs gave median scans of 139–140 ms before and 141 ms
 after. The ordered grid only improved from 69 to 67 µs. No change shipped.
+
+**CAD-11 — scattered vertex reads (#150):** gather positions in
+64-triangle batches within each surviving 256-triangle block. On the
+2.88M-triangle grid with oblique rays, median warm CPU scans went
+from 155 to 108 ms globally shuffled and 1.39 to 1.28 ms shuffled
+within rows. Ordered scans went from 111 to 119 µs. Small meshes
+and cold picks showed mixed results. Compared 18,000 rays with the
+prior picker across two IAM displays and nested STEP, including
+visibility, clipping and displaced instances. Forty bursts of 101
+requests each ended on the latest hit or miss. No GUI timing claim.
 
 ## Next and blocked
 
@@ -988,6 +998,30 @@ passed 103 Rust, 20 Python and 23 native tests.
   the scene by 15.7 ppm; single-precision accumulation in face order
   agrees within 0.193 ppm, and within 1 ppm on five control shapes.
   This corroborates the saved area, not the exact exporter algorithm.
+- **CAD-12 — cadmpeg 0.7.17, offline experiment only:** all 22
+  NIST Creo reports still have incomplete topology. Creo 10 CTC-02
+  went from 417/651 to 511/656 admitted faces; CTC-03 regressed from
+  97/144 to 69/144. No new Creo 3D result. All 11 NX conversions now
+  write a STEP solid, but eight include extra geometric sets. The
+  normal solid-only helper rejects those eight. Of the three others,
+  CTC-01 misses saved volume by 47 ppm, and CTC-05 and FTC-11 lack
+  measured volumes. Do not equate conversion with support.
+  Checking only the solid in a separate diagnostic passed the
+  existing volume, area, surface and bounds checks on all 916 faces
+  of CTC-03, CTC-04, FTC-08 and FTC-09. Still need proof that the
+  additional carriers can be excluded and that the partition is
+  the sole current product. Keep the production pin unchanged.
+- **CAD-12 — NX FTC-09 cross-check:** all 238 partition vertices
+  have unique display matches within 0.00002 mm. Native loop endpoint
+  sets select 125 distinct JT groups despite the gap at group 25.
+  All 100 off-cylinder samples on four bore groups are midpoints of
+  chords on their adjoining cone rims. Comparison-only seam subdivision
+  accounts for 282/326 native face adjacencies. The remaining 1,470
+  directed segments belong to 44 circular interfaces at two planes.
+  Removing 76 collinear intermediate samples for comparison leaves
+  28 full circles and 16 arcs on each side with opposite signed sweeps.
+  These independent subdivisions explain the adjacency gaps, not the
+  declared polygon count. Do not weld the mesh or enable this display.
 - **CAD-12 — NX CTC-04 remains blocked:** the DisplayJT index points
   to two separate JT documents. The first has 16,661 triangles and
   405 groups for 405 partition faces. The second is a planar disk
