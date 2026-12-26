@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use eframe::{
     egui::{self, CursorIcon, Rect, Sense, Vec2, vec2},
@@ -10,6 +13,7 @@ use crate::{
     cad_renderer::{CadMesh, CadRenderer, CadView, Display},
     controls::Controls,
     dimensions::Dimensions,
+    export::{Export, ExportTarget, Inventory},
     orientation_cube::{self, CubeAction, OrientationCube},
 };
 
@@ -27,6 +31,7 @@ pub struct Model {
     viewport_size: Vec2,
     dimensions: Box<Dimensions>,
     components: components::Panel,
+    export: Export,
     section: section::Section,
     display: Display,
 }
@@ -72,7 +77,27 @@ impl Model {
             viewport_size: Vec2::ZERO,
             dimensions: Box::default(),
             components: components::Panel::default(),
+            export: Export::default(),
         }
+    }
+
+    pub fn can_export(&self) -> bool {
+        self.export.available()
+            && matches!(self.mesh.as_ref(), CadMesh::Step(g) if !g.components.is_empty())
+    }
+
+    pub fn request_export(&mut self, path: &Path) {
+        if self.can_export()
+            && let CadMesh::Step(g) = self.mesh.as_ref()
+        {
+            let tree = Inventory::snapshot(&g.components, &self.components.hidden);
+            self.export.request(path, ExportTarget::Components(tree));
+        }
+    }
+
+    pub fn show_export(&mut self, ui: &mut egui::Ui, path: &Path) {
+        self.export.show_dialog(ui, path);
+        self.export.feedback(ui);
     }
 
     pub fn selected_component(&self) -> Option<usize> {

@@ -19,7 +19,7 @@ pub(super) struct Panel {
     pub(super) selected: Option<usize>,
     scroll_to_selection: bool,
     collapsed: HashSet<usize>,
-    hidden: HashSet<usize>,
+    pub(super) hidden: HashSet<usize>,
     pub visible: Option<Arc<[Range<usize>]>>,
     pub(super) pending: Option<Job<Option<usize>>>,
     queued: Option<Pick>,

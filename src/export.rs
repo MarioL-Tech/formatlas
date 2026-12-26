@@ -7,7 +7,21 @@ use crate::{
     loaders::{self, Job, LoadResult},
 };
 
+mod components;
+pub(crate) use components::Inventory;
+
+// CSV quoting handles delimiters, not spreadsheet formula interpretation.
+pub(crate) fn csv_text(value: &str) -> String {
+    let first = value.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if first.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']) {
+        format!("'{value}")
+    } else {
+        value.to_owned()
+    }
+}
+
 pub enum ExportTarget {
+    Components(Inventory),
     SavedParts(crate::sldasm::Inventory),
     PdfPage(usize),
     AnnotatedPdf(usize, Vec<crate::ink::Stroke>),
@@ -20,12 +34,13 @@ impl ExportTarget {
         match self {
             Self::PdfPage(_) | Self::AnnotatedPdf(..) | Self::AnnotatedImage(_) => "png",
             Self::DxfModelSpace => "svg",
-            Self::SavedParts(_) => "csv",
+            Self::SavedParts(_) | Self::Components(_) => "csv",
         }
     }
 
     fn description(&self) -> String {
         match self {
+            Self::Components(_) => "Export the loaded component tree as CSV, including hidden rows and current visibility. Not a manufacturing BOM.".into(),
             Self::SavedParts(_) => concat!(
                 "Export all saved part references as CSV, including hidden, ",
                 "suppressed and excluded copies. Not a manufacturing BOM."
@@ -57,6 +72,7 @@ impl ExportTarget {
             Self::AnnotatedImage(_) => format!("{stem}-marked.png"),
             Self::DxfModelSpace => format!("{stem}.svg"),
             Self::SavedParts(_) => format!("{stem}-saved-parts.csv"),
+            Self::Components(_) => format!("{stem}-components.csv"),
         }
     }
 
@@ -86,6 +102,7 @@ impl ExportTarget {
             }
             Self::DxfModelSpace => loaders::dxf_svg(source)?,
             Self::SavedParts(inventory) => inventory.csv()?,
+            Self::Components(inventory) => inventory.csv()?,
         };
         if output.is_empty() {
             return Err("The converter returned no output.".into());
@@ -182,6 +199,79 @@ impl Export {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn component_export_guards_labels_after_removing_directories() {
+        let rows = [
+            (0, "Root", 0..6),
+            (1, r#"C:\Folder\=1 / /tmp/A, "B""#, 0..3),
+            (1, "/dir/＠x", 3..6),
+        ]
+        .map(|(depth, name, indices)| crate::step::Component {
+            depth,
+            name: name.into(),
+            indices,
+        });
+        let bytes = Inventory::snapshot(&rows, &Default::default())
+            .csv()
+            .unwrap();
+        let mut reader = csv::Reader::from_reader(&bytes[..]);
+        let records = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(&records[1][3], "'=1 / A, \"B\"");
+        assert_eq!(&records[2][3], "'＠x");
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn freecad_csv_uses_loaded_labels_instead_of_brep_slot_numbers() {
+        let path = Path::new("tests/fixtures/placements.FCStd");
+        let model = crate::step::open(path, crate::step::Format::FreeCad).unwrap();
+        let bytes = Inventory::snapshot(&model.components, &[2].into_iter().collect())
+            .csv()
+            .unwrap();
+        let mut reader = csv::Reader::from_reader(&bytes[..]);
+        let records = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(records.len(), 4);
+        assert_eq!(&records[0][5], "2");
+        assert_eq!(&records[1][3], "Block");
+        assert_eq!(&records[2][3], "Parent / Child");
+        assert_eq!(&records[2][5], "0");
+        assert_eq!(&records[3][3], "Copy");
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn exports_nested_occurrences_with_original_row_ids_and_snapshot_visibility() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Assembly.step");
+        let original = include_bytes!("../tests/fixtures/nested.step");
+        std::fs::write(&source, original).unwrap();
+        let bytes = loaders::run("formatlas-step-mesh", &[], &source).unwrap();
+        let mesh = crate::step::decode(&bytes).unwrap();
+        let mut hidden = [3, 5, 6].into_iter().collect();
+        let export = ExportTarget::Components(Inventory::snapshot(&mesh.components, &hidden));
+        hidden.clear();
+        let name = export.suggested_name(&source);
+        assert_eq!(name, "Assembly-components.csv");
+        let dest = dir.path().join(name);
+        export.write(&source, &dest).unwrap();
+        let expected = concat!(
+            "Row,Parent row,Type,Label,Components,Visible components,Display triangles\r\n",
+            "1,,Group,Frame,4,1,48\r\n",
+            "2,1,Group,Left / Pair,2,1,24\r\n",
+            "3,2,Component,Long / Block,1,1,12\r\n",
+            "4,2,Component,Turned / Block,1,0,12\r\n",
+            "5,1,Group,Right / Pair,2,0,24\r\n",
+            "6,5,Component,Long / Block,1,0,12\r\n",
+            "7,5,Component,Turned / Block,1,0,12\r\n",
+        );
+        for path in [&dest, &dir.path().join("wrong.txt")] {
+            let all = ExportTarget::Components(Inventory::snapshot(&mesh.components, &hidden));
+            assert!(all.write(&source, path).is_err());
+        }
+        assert_eq!(std::fs::read_to_string(dest).unwrap(), expected);
+        assert_eq!(std::fs::read(source).unwrap(), original);
+    }
 
     #[test]
     fn saved_parts_csv_requires_a_new_csv_destination() {

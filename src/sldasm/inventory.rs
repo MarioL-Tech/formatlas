@@ -1,6 +1,6 @@
 //! A snapshot of Structure → Parts, independent of filters or mesh visibility.
 use super::tree::Tree;
-use crate::loaders::LoadResult;
+use crate::{export::csv_text as text, loaders::LoadResult};
 
 pub(crate) struct Inventory {
     configuration: String,
@@ -16,16 +16,6 @@ struct Group {
     suppressed: usize,
     excluded: usize,
     virtual_parts: usize,
-}
-
-// CSV quoting handles delimiters, not spreadsheet formula interpretation.
-fn text(value: &str) -> String {
-    let first = value.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-    if first.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']) {
-        format!("'{value}")
-    } else {
-        value.to_owned()
-    }
 }
 
 impl Inventory {
