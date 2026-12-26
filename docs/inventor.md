@@ -50,6 +50,20 @@ Verified on a wrist pin and an exhaust manifold gasket. Missing body
 links, ambiguous states and warnings about absent result keys do not
 qualify. This does not resolve references in the engine assembly.
 
+### Two-state rounded washers
+
+The version-24 flywheel washer uses a different kernel record. The
+body link must select that record and the matching ASM key. Both native
+features must have distinct, ordered history bindings, and the second
+must match the active state. Neither inferred feature result is used
+to choose the solid.
+
+This layout has two planes, two cylinders and two ring tori. Check
+their common axis, equal rounds, face bounds and the area and volume
+of the rounded annulus. Open Cascade also checks all six transferred
+faces. This is a geometry-only preview, not general multi-state part
+support or a source of native measurements.
+
 ### Parameter display units
 
 Some Inventor parts lack a known unit for displaying parameter text.

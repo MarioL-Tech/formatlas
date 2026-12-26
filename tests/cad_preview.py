@@ -494,11 +494,77 @@ class ConversionTests(unittest.TestCase):
             with patch.dict(record, change), self.assertRaises(ValueError):
                 verify(doc, report)
 
+        # A second feature changes the carrier ordinal, its kernel link
+        # and both summary diagnostics, not just the final state ID.
+        active.update(record_ordinal=5, selected_key=0x80000006, history_reference=0x80000007, delta_state=11)
+        link["body"]["index"] = 6
+        second = dict(source, id="inventor:pmdc:feature#model-13", record_ordinal=13, header=dict(source_index=35))
+        native["pm_dc_features"].append(second)
+        native["history_states"].append(dict(ordinal=3, identifier=11))
+        native["feature_history_states"].append(dict(history, feature=second["id"], source_index=35,
+                                                     state_before=2, state_after=dict(ordinal=3, state_id=11)))
+        doc["design"]["features"].insert(1, dict(feature, id="inventor:design:feature#model-13",
+                                                 native_ref=second["id"]))
+        items[1]["message"] = items[1]["message"].replace("1 typed", "2 typed")
+        items[2]["message"] = items[2]["message"].replace("1 feature", "2 feature")
+        items.append(dict(items[0], message=items[0]["message"].replace("-12", "-13").replace("state 1", "state 3")))
+        self.assertEqual(verify(doc, report, rounded=True), 24)
+        for target, change in [(active, dict(delta_state=9)), (link["body"], dict(index=5)),
+                               (items[-1], dict(message=items[0]["message"])),
+                               (history, dict(state_after=dict(ordinal=1, state_id=10)))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify(doc, report, rounded=True)
+
     def test_incomplete_inventor_sector_stops_before_conversion(self):
         with patch.object(Path, "stat", return_value=Mock(st_size=4095)), patch("subprocess.run") as run:
             with self.assertRaises(SystemExit):
                 helper["preview"]("ipt")
             run.assert_not_called()
+
+    def test_inventor_two_state_washer_requires_both_history_diagnostics(self):
+        self.inventor()
+        self.step.update(PLANE=2, CYLINDRICAL_SURFACE=2, TOROIDAL_SURFACE=2,
+                         EDGE_LOOP=12, EDGE_CURVE=6, ORIENTED_EDGE=12, VERTEX_POINT=6)
+        self.model.update(procedural_curves=0, procedural_surfaces=0, loops=12, edges=6, coedges=12, vertices=6)
+        for key in ("feature_history_states", "history_states"):
+            self.model["native.inventor." + key] = 2
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_WRAPPER"]:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.append(item)
+            if name == "feature.result-body-assumed":
+                second = deepcopy(item)
+        self.source["losses"] = warnings + [second]
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(self.source, dict(losses=warnings)),
+                               (self.model, {"native.inventor.history_states": 1}),
+                               (self.step, dict(TOROIDAL_SURFACE=1)),
+                               (self.model, dict(procedural_curves=1))]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
+    def test_rounded_annulus_requires_matching_rims_and_mass(self):
+        surfaces = {}
+        axis = dict(x=0, y=0, z=1)
+        for i, radius in enumerate((2, 6)):
+            p = dict(x=1, y=3, z=2*i)
+            surfaces[i] = dict(kind="plane", origin=p, normal=axis)
+            surfaces[i+2] = dict(kind="cylinder", origin=p, axis=axis, radius=radius)
+            surfaces[i+4] = dict(kind="torus", center=dict(x=1, y=3, z=1.5), axis=axis,
+                                 major_radius=radius + (.5 if not i else -.5), minor_radius=.5)
+        body = dict(area=dict(value=290.8058298915409), volume=dict(value=198.36516361647696))
+
+        def verify():
+            blends["check_washer"]({k: dict(geometry=dict(value=s)) for k, s in surfaces.items()}, body)
+
+        verify()
+        for target, change in [(surfaces[4], dict(major_radius=2.4)),
+                               (surfaces[5], dict(minor_radius=.6)),
+                               (surfaces[4]["center"], dict(y=4)),
+                               (body["volume"], dict(value=200)), (body["area"], dict(value=291))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify()
 
     def test_thread_annotation_requires_one_note_and_one_cone(self):
         self.inventor()
