@@ -400,27 +400,39 @@ fn decode_stream(mut input: impl BufRead, len: usize) -> LoadResult<Geometry> {
             *index = index.swap_bytes();
         }
     }
-    let mut table = Vec::with_capacity(tail + 1);
-    input
-        .take(tail as u64 + 1)
-        .read_to_end(&mut table)
-        .map_err(|_| SIZE_ERROR)?;
-    if table.len() != tail {
-        return Err(SIZE_ERROR.into());
-    }
-    let (colors, table) = if let Some(data) = table.strip_prefix(COLORS) {
-        let (bytes, rest) = data
-            .split_at_checked(vertices * 4)
+    // The component table can also start here. Keep its prefix when
+    // there is no color block, even with a one-byte input buffer.
+    let mut table = vec![0; tail.min(COLORS.len())];
+    input.read_exact(&mut table).map_err(|_| SIZE_ERROR)?;
+    let (colors, remaining) = if table == COLORS {
+        let remaining = tail
+            .checked_sub(COLORS.len() + vertices * 4)
             .ok_or("Incomplete STEP colors.")?;
-        let colors = bytes.as_chunks::<4>().0;
+        let mut colors = vec![[0_u8; 4]; vertices];
+        input
+            .read_exact(bytemuck::cast_slice_mut(&mut colors))
+            .map_err(|_| SIZE_ERROR)?;
         if colors.iter().any(|c| c[3] != 255 && *c != [0; 4]) {
             return Err("Invalid STEP color.".into());
         }
-        (colors.to_vec(), rest)
+        table.clear();
+        (colors, remaining)
     } else {
-        (Vec::new(), table.as_slice())
+        (Vec::new(), tail)
     };
-    let components = components::decode(table, triangles * 3)?;
+    if remaining > components::MAX_BYTES {
+        return Err(SIZE_ERROR.into());
+    }
+    let limit = remaining + 1 - table.len();
+    table.reserve_exact(limit);
+    input
+        .take(limit as u64)
+        .read_to_end(&mut table)
+        .map_err(|_| SIZE_ERROR)?;
+    if table.len() != remaining {
+        return Err(SIZE_ERROR.into());
+    }
+    let components = components::decode(&table, triangles * 3)?;
     let vertices = vertex_data;
     let mut low = glam::Vec3::splat(f32::INFINITY);
     let mut high = glam::Vec3::splat(f32::NEG_INFINITY);
@@ -734,6 +746,31 @@ mod tests {
         let mut oversized = bytes;
         oversized.splice(MAGIC.len()..MAGIC.len(), [b' '; 128]);
         assert!(decode(&oversized).is_err());
+    }
+
+    #[test]
+    fn streamed_component_prefix_survives_without_colors_and_checks_eof() {
+        let mut bytes = triangle();
+        let offset = bytes.len();
+        bytes.extend(b"formatlas-components-v1\n0\t0\tRoot\n1\t1\tPart\n");
+        let read = |data: &[u8], len| decode_stream(BufReader::with_capacity(1, data), len);
+        let mesh = read(&bytes, bytes.len()).unwrap();
+        assert!(mesh.colors.is_empty());
+        assert_eq!(mesh.components[1].name, "Part");
+        for end in offset + 1..=offset + COLORS.len() {
+            assert!(read(&bytes[..end], end).is_err());
+        }
+        bytes.truncate(offset);
+        bytes.extend(COLORS);
+        bytes.extend([10, 0, 10, 255].repeat(3));
+        let end = bytes.len();
+        let mesh = read(&bytes, end).unwrap();
+        assert_eq!(mesh.colors, [[10, 0, 10, 255]; 3]);
+        assert!(mesh.components.is_empty());
+        bytes.push(0);
+        assert!(read(&bytes, end).is_err());
+        assert!(read(&bytes[..end], end + 1).is_err());
+        assert!(read(&bytes, end + components::MAX_BYTES + 1).is_err());
     }
 
     #[test]
