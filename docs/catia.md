@@ -84,6 +84,15 @@ a self-contained STEP file from the original application.
   on both ends of each half-cylinder and check the stored normal words.
   Keep the original display triangles. The support opens on its own;
   this does not add assembly geometry to CATProduct.
+- The V5R21 chamfered washer uses a separate directory layout.
+  Account for the unnamed range without reading it as a stream.
+  Check both copies of each named entry and match child identities
+  and names against the parent tables. Follow the active tool's
+  Chamfer back to its Pad and check the selected eight-face shell.
+  The two native cone frames are left-handed. Check their orientation,
+  trim intervals and positions against the saved normals and all five
+  circular stations. Keep all 372 original triangles. This does not
+  enable arbitrary chamfers, materials or native dimensions.
 - For the ring layouts, verify the main body's single Solid or its
   current fillet after a pocket, plus a separate coordinate system
   with origin, labelled axes and three planes. Only the part is drawn.

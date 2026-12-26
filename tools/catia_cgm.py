@@ -91,7 +91,9 @@ class Shell:
             require(len(self.records) < 4096)
             self.records[address] = flag, kind, data[pos:pos+size]
         (region,), trailer = references(slot, self.record(slot, 0x5b, 0x13))
-        require(len(trailer) == 31 and trailer[:5] == b"\1\0\0\0\1" and trailer[-2:] == b"\xea\x0f")
+        chamfer = isinstance(self, ChamferRing)
+        require(len(trailer) == 31 and trailer[:5] == b"\1\0\0\0\1"
+                and trailer[-2:] == (bytes(2) if chamfer else b"\xea\x0f"))
         box = struct.unpack_from("<6f", trailer, 5)
         require(all(math.isfinite(x) and abs(x) <= 1e6 for x in box))
         self.bounds = tuple(zip(box[::2], box[1::2]))
@@ -115,17 +117,23 @@ class Shell:
             # The bottom plane is reversed by the shell, not by its face.
             bottom = (self.bottom_exception and self.records[carrier][1] == 0x27
                       and self.records[carrier][2][:24] == bytes(24))
-            require(1 <= len(members) <= self.max_loops
-                    and sense == struct.pack("<h", 1 if bottom else self.senses[face]))
+            bevel = chamfer and self.records[carrier][1] == 0x3b
+            expected = (-1 if bevel else 1) if chamfer else (1 if bottom else self.senses[face])
+            require(1 <= len(members) <= self.max_loops and sense == struct.pack("<h", expected))
             self.carriers[face] = carrier
             for index, loop in enumerate(members):
                 require(loop not in loops)
                 loops.add(loop)
                 links, tail = references(loop, self.record(loop, 0x62))
                 n = len(links)//2
-                require(n >= 2 and len(links) == 2*n+1 and links[-1] == carrier
-                        and len(tail) == 4+(3*n+7)//8 and tail[0] == 128+n
-                        and tail[1] == (0x50 if index else 0x41) and tail[-2:] == bytes(2))
+                require(n >= 2 and len(links) == 2*n+1 and links[-1] == carrier)
+                if bevel:
+                    require(n == 4 and len(tail) == 79 and tail.startswith(b"\x84\xc1\xbf\4\3\0"))
+                    require(face not in self.trims)
+                    self.trims[face] = tail[6:]
+                else:
+                    require(len(tail) == 4+(3*n+7)//8 and tail[0] == 128+n
+                            and tail[1] == (0x50 if index else 0x41) and tail[-2:] == bytes(2))
                 self.loops.append(links[1::2])
                 for curve, edge in zip(links[:-1:2], links[1::2]):
                     require(self.records[curve][1] in (0x18, 0x19, 0x20)
@@ -150,7 +158,12 @@ class Shell:
             require({faces[left], faces[right]} == uses.keys())
             # The two parameter-space curves for a circular trim are a
             # line on the cylinder and an arc on the adjoining plane.
-            require(sorted(uses.values()) == expected[support] and (group == 1 or support == 2))
+            if isinstance(self, ChamferRing):
+                types = sorted(self.records[self.carriers[f]][1] for f in uses)
+                require((support, group) == ((2, 2) if types[0] == types[1] else (18, 1))
+                        and sorted(uses.values()) == [24, 25 if types[0] == 39 else 24])
+            else:
+                require(sorted(uses.values()) == expected[support] and (group == 1 or support == 2))
             (start, end, u, v), tail = references(tag, self.record(tag, 0x5e), 4)
             require(tail == self.edge_tail(a, b, group, support) and start != end
                     and {vertices[start], vertices[end]} == {a, b})
@@ -170,8 +183,106 @@ class Shell:
             (point,), tail = references(tag, self.record(tag, 0x5d), 1)
             require(tail == b"\0")
             params, tail = references(point, self.record(point, 5))
-            require(not tail and len(incident) == 3 and len(set(params)) == len(params)
+            degree = len(incident) in (3, 4) if isinstance(self, ChamferRing) else len(incident) == 3
+            require(not tail and degree and len(set(params)) == len(params)
                     and set(params) == set(incident))
+
+
+class ChamferRing(Shell):
+    """Two half-cones on an annular Pad with an axial bore."""
+    faces, loop_count, edges, vertex_count = 8, 10, 16, 10
+    max_loops, bottom_exception = 2, False
+    angle = math.radians(37.5)
+    shoulder = .5 - .1875*math.tan(angle)
+
+    def __init__(self, data, allocations, slot):
+        self.trims = {}
+        super().__init__(data, allocations, slot)
+        require(len(self.trims) == 2 and len(set(self.carriers.values())) == 6)
+        require(self.bounds == tuple(struct.iter_unpack("<ff", struct.pack("<6f", -.1, .6, -3.6, 3.6, -3.6, 3.6))))
+        self.rings = [(.0, 1.6, 30), (.5, 1.6, 30), (0., 3.5, 42),
+                      (self.shoulder, 3.5, 42), (.5, 3.3125, 42)]
+        self.stations = set()
+        self.bases = set()
+        self.patches = set()
+
+    @staticmethod
+    def edge_tail(a, b, group, support):
+        return b"\1"
+
+    def face(self, tag, frame, wall, samples, sense):
+        require(sense == self.senses[tag])
+        carrier = self.carriers[tag]
+        if frame:
+            x = 0. if sense == -1 else .5
+            require(frame == (sense, 0., 0.) and self.record(carrier, 39, 3 if x else 19)
+                    == struct.pack("<3dB2d", x, 0., 0., 0xdd, 1., 1.))
+            pair = (0, 2) if not x else (1, 4)
+        elif wall.radius:
+            r = 1.6 if sense == -1 else 3.5
+            raw = self.record(carrier, 40)
+            require(wall.origin == (.25, 0., 0.) and wall.axis == (1., 0., 0.)
+                    and abs(wall.radius-r) < 1e-7 and len(raw) == 82
+                    and raw[:49] == struct.pack("<3dB3d", .25, 0., 0., 29, 1., 1., r)
+                    and raw[49:] == struct.pack("<4dB", 0., math.tau*r, -.25, .25, 7))
+            pair = (0, 1) if sense == -1 else (2, 3)
+        else:
+            (base, plane, cylinder, arc, line), tail = references(carrier, self.record(carrier, 59))
+            require(plane in self.carriers.values() and cylinder in self.carriers.values()
+                    and self.record(plane, 39)[:8] == struct.pack("<d", .5)
+                    and self.record(cylinder, 40)[41:49] == struct.pack("<d", 3.5)
+                    and self.record(arc, 25) and self.record(line, 24)
+                    and tail == struct.pack("<IBiI2d", 1, 1, -1, 4, .1875, self.angle))
+            require(base not in self.bases)
+            self.bases.add(base)
+            self.cone(struct.unpack("<23d", self.record(base, 41)), wall, self.trims[tag], samples)
+            pair = (3, 4)
+        stations = set()
+        for x, y, z in samples:
+            i, = (i for i in pair if abs(self.rings[i][0]-x) < 1e-8
+                  and abs(self.rings[i][1]-math.hypot(y, z)) < 1.3e-7)
+            _, r, count = self.rings[i]
+            step = round(math.atan2(z, y)*count/math.tau) % count
+            theta = step*math.tau/count
+            require(math.hypot(y-r*math.cos(theta), z-r*math.sin(theta)) < 1.3e-7)
+            stations.add((i, step))
+        require(len(stations) == len(samples))
+        side = 0 if frame else (1 if sum(p[2] for p in samples) > 0 else -1)
+        expected = set()
+        for i in pair:
+            count = self.rings[i][2]
+            start = count//2 if side < 0 else 0
+            for step in range(count if frame else count//2+1):
+                expected.add((i, (start+step) % count))
+        require(stations == expected and (pair, side) not in self.patches)
+        self.patches.add((pair, side))
+        self.stations.update(stations)
+
+    def cone(self, values, wall, trim, samples):
+        # The native cone uses a left-handed basis. Its negative shell
+        # sense therefore selects the outward profile derivative.
+        apex = (.5 + 3.3125*math.tan(self.angle), 0., 0.)
+        u, v, axis = values[3:6], values[6:9], values[9:12]
+        start, low, end, high = struct.unpack_from("<4d", trim)
+        side = 1 if u[1] > 0 else -1
+        zrange = (-.1, 3.6) if side == 1 else (-3.6, .1)
+        require(all(math.isfinite(x) for x in values) and values[18] == 100
+                and abs((end-start)/values[18]-math.pi) < 1e-10
+                and (low, high) == values[16:18]
+                and trim[32:] == struct.pack("<4IB6f", 1, 1, 1, 1, 1, self.shoulder-.1, .6, -3.6, 3.6, *zrange)
+                and all(side*p[2] >= -1e-10 for p in samples))
+        angle = start/values[18]
+        direction = tuple(a*math.cos(angle)+b*math.sin(angle) for a, b in zip(u, v))
+        require(math.dist(direction, (0., side, 0.)) < 1e-9)
+        require(math.dist(values[:3], apex) < 1e-9 and math.dist(axis, (-1., 0., 0.)) < 1e-9
+                and abs(math.hypot(*u)-1) < 1e-9 and math.dist(v, (0., -u[2], u[1])) < 1e-9
+                and abs(u[0]) < 1e-9 and abs(values[12]-self.angle) < 1e-9
+                and abs(values[16]*math.cos(self.angle)-3.3125) < 1e-9
+                and abs(values[17]*math.cos(self.angle)-3.5) < 1e-9
+                and wall.sign == -1 and math.dist(wall.axis, axis) < 1e-9
+                and math.dist(wall.origin, apex) < 1e-7
+                and abs(wall.angle + self.angle - math.pi/2) < 1e-7)
+        wall.sign = 1
 
 
 class Socket(Shell):
