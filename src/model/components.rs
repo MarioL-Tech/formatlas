@@ -21,6 +21,8 @@ pub(super) struct Panel {
     collapsed: HashSet<usize>,
     query: String,
     filtered: Option<Vec<usize>>,
+    // Direct hits only. The filtered tree also includes their ancestors.
+    matches: Vec<usize>,
     pub(super) hidden: HashSet<usize>,
     before_isolation: Option<HashSet<usize>>,
     pub visible: Option<Arc<[Range<usize>]>>,
@@ -123,12 +125,13 @@ impl Panel {
         if self
             .filtered
             .as_ref()
-            .is_some_and(|hits| hits.contains(&index))
+            .is_some_and(|hits| hits.binary_search(&index).is_ok())
         {
             return;
         }
         self.query.clear();
         self.filtered = None;
+        self.matches.clear();
         component_tree::reveal(index, |i| rows[i].depth, &mut self.collapsed);
     }
 
@@ -266,6 +269,7 @@ impl Panel {
         // Labels and row numbers stay fixed for the lifetime of the model.
         // Don't lowercase every label again on each frame while orbiting.
         let query = self.query.trim().to_lowercase();
+        self.matches.clear();
         self.filtered = (!query.is_empty()).then(|| {
             let number = query
                 .strip_prefix('#')
@@ -275,14 +279,36 @@ impl Panel {
                 rows,
                 |row| row.depth,
                 |i, row| {
-                    if number.is_some() {
+                    let hit = if number.is_some() {
                         target == Some(i + 1)
                     } else {
                         row.name.to_lowercase().contains(&query)
+                    };
+                    if hit {
+                        self.matches.push(i);
                     }
+                    hit
                 },
             )
         });
+        self.matches.reverse();
+    }
+
+    fn step_match(&mut self, rows: &[Component], forward: bool) {
+        let hits = &self.matches;
+        if hits.is_empty() {
+            return;
+        }
+        // The current selection may be a parent shown only for context.
+        let at = if forward {
+            hits.partition_point(|&i| self.selected.is_some_and(|s| i <= s)) % hits.len()
+        } else {
+            let before = hits.partition_point(|&i| self.selected.is_some_and(|s| i < s));
+            before.checked_sub(1).unwrap_or(hits.len() - 1)
+        };
+        let index = hits[at];
+        self.cancel_pick();
+        self.reveal(rows, index);
     }
 
     fn visible_rows(&self, rows: &[Component]) -> Vec<usize> {
@@ -342,6 +368,32 @@ impl Panel {
                 });
                 if reset {
                     self.filter_changed(rows);
+                }
+                if !self.matches.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .small_button("Prev")
+                            .on_hover_text("Previous match")
+                            .clicked()
+                        {
+                            self.step_match(rows, false);
+                        }
+                        if ui
+                            .small_button("Next")
+                            .on_hover_text("Next match")
+                            .clicked()
+                        {
+                            self.step_match(rows, true);
+                        }
+                        let count = self.matches.len();
+                        let current = self
+                            .selected
+                            .and_then(|i| self.matches.binary_search(&i).ok());
+                        ui.weak(match current {
+                            Some(i) => format!("{} / {count}", i + 1),
+                            None => format!("– / {count}"),
+                        });
+                    });
                 }
                 let mut selection = self
                     .selected
@@ -464,6 +516,53 @@ mod tests {
         assert!(panel.pending.is_none() && panel.queued.is_none());
         panel.selected = Some(4);
         assert_eq!(panel.apply(&rows, Action::Isolate).as_deref(), Some("0011"));
+    }
+
+    #[test]
+    fn stepping_search_skips_context_but_visits_matching_groups_and_hidden_parts() {
+        let rows = [
+            (0, "Root", 0..6),
+            (1, "Pin set", 0..3),
+            (2, "Pin", 0..3),
+            (1, "Pair", 3..6),
+            (2, "Pin", 3..6),
+        ]
+        .map(|(depth, name, indices)| Component {
+            depth,
+            name: name.into(),
+            indices,
+        });
+        let mut panel = Panel::default();
+        panel.collapsed.insert(1);
+        panel.apply_saved_visibility(&rows, &[true, false]);
+        panel.query = "pin".into();
+        panel.filter_changed(&rows);
+        assert_eq!(panel.matches, [1, 2, 4]);
+        assert_eq!(panel.visible_rows(&rows), [0, 1, 2, 3, 4]);
+        let ctx = egui::Context::default();
+        panel.submit_pick(&ctx, Box::new(|_| Ok(Some(0))));
+        panel.submit_pick(&ctx, Box::new(|_| Ok(Some(1))));
+        for (forward, expected) in [(false, 4), (true, 1), (true, 2), (true, 4), (false, 2)] {
+            panel.step_match(&rows, forward);
+            assert_eq!(panel.selected, Some(expected));
+            assert!(panel.scroll_to_selection);
+            assert!(panel.pending.is_none() && panel.queued.is_none());
+        }
+        for (forward, expected) in [(true, 4), (false, 2)] {
+            panel.reveal(&rows, 3);
+            panel.step_match(&rows, forward);
+            assert_eq!(panel.selected, Some(expected));
+        }
+        assert_eq!(panel.hidden, HashSet::from([4]));
+        assert_eq!(panel.collapsed, HashSet::from([1]));
+        panel.query = "#3".into();
+        panel.filter_changed(&rows);
+        panel.step_match(&rows, true);
+        assert_eq!(panel.selected, Some(2));
+        panel.reveal(&rows, 4);
+        assert!(panel.matches.is_empty());
+        panel.step_match(&rows, false);
+        assert_eq!(panel.selected, Some(4));
     }
 
     #[test]

@@ -21,16 +21,17 @@ pub fn visible_rows(depths: impl Iterator<Item = usize>, collapsed: &HashSet<usi
 }
 
 /// Keep matches and their ancestors without modifying the saved folds.
+/// Visit every row in reverse order, even a parent already kept for context.
 pub fn matching_rows<T>(
     rows: &[T],
     depth: impl Fn(&T) -> usize,
-    matches: impl Fn(usize, &T) -> bool,
+    mut matches: impl FnMut(usize, &T) -> bool,
 ) -> Vec<usize> {
     let mut indices = Vec::new();
     let mut below = 0;
     for (i, row) in rows.iter().enumerate().rev() {
         let level = depth(row);
-        if level < below || matches(i, row) {
+        if matches(i, row) || level < below {
             indices.push(i);
             below = level;
         }

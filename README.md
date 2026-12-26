@@ -86,7 +86,10 @@ SOLIDWORKS parts and [saved assembly meshes](docs/solidworks.md#saved-assembly-m
 click a visible part in the model to reveal it in
 **Components**, or select a part or group in the tree.
 In **Components**, type part of a name or a row number such as `#12`.
-Search includes hidden parts and shows the parents of matches. **×**
+Search includes hidden parts and shows the parents of matches.
+**Prev** and **Next** cycle through matching rows in tree order, skipping
+parents shown only for context. Selecting a hidden result does not show
+its geometry. The counter shows your position among direct matches. **×**
 restores the folded tree. Picking a part outside the results clears
 the search. Row numbers match the loaded component CSV, not SOLIDWORKS
 Parts groups. Search does not hide geometry or restrict group actions,
