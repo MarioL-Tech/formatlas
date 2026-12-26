@@ -1079,6 +1079,14 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### Older SOLIDWORKS parts
 
+- **ArmRobot3DOF loader checkpoint:** alongside the five-part, 3,400-
+  triangle assembly, four of its five standalone files return 3D.
+  Three use conversions (5,304, 1,020 and 264 triangles); the fourth
+  uses a 564-triangle saved display, not a converted solid. The
+  remaining 42-face part has six untransferred carriers and four
+  unpaired shell edges despite measured area and volume. Keep it
+  refused. Checked through the isolated Rust loader, not the GUI.
+
 - **CAD-12 — [saved chamfer history](solidworks.md#saved-solids-with-incomplete-sketch-history)
   (#123).** The standalone version-11000 ArmRobot3DOF link opens as
   a checked conversion. The 5,304 converted triangles and the separate
@@ -1177,10 +1185,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   (15 now open); 11 NIST outcomes and the supplied part were unchanged.
   All 350 package tests passed. No new GUI checks.
   The rear coupling has a similar history but not the same rim profile.
-  The split taper collar has three bound states. Independent integration
-  matches its volume, area and six face areas; both rational quadratic
-  slot edges lie on the cone and match the original endpoints. It still
-  needs separate history, trim and transfer checks before admission.
+- **CAD-12 — [Inventor split taper collars](inventor.md#three-state-split-taper-collars)
+  (#132).** Verified the three feature bindings, active body, six face
+  loops and 24 paired edge uses. Both exact rational quadratic slot
+  curves retained their poles, weights and knots in the conversion.
+  Independent integration matched 167.992976 mm³, 358.072992 mm² and
+  all six face areas. All 1,272 triangles matched the trims and none
+  bridged the slot. Rejected 234 altered source checks, 43 altered
+  Open Cascade inputs and six truncations. The collar was the only
+  change among 68 public IPTs (16 now open); the 11 NIST outcomes and
+  supplied control were unchanged. All 352 package tests passed.
+  Geometry-only preview; no native dimensions or new GUI verification.
 - **CAD-12 — [Inventor single-state links](inventor.md#single-state-body-references)
   (#124).** The wrist pin and exhaust manifold gasket open from their
   own linked solids, without inferring which feature made them. The
