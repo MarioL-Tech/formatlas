@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `b8a9edf` (#134), the package passed 200 Rust and 157 Python
+At `39a69ac` (#138), the package passed 203 Rust and 161 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -58,10 +58,9 @@ source bytes. No window is created. The desktop gate is still open.
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
-test build, not a window or the installed GUI. All 64 earlier outcomes
-matched. The 16 additions included the Inventor washer and split collar,
-the five-part robot assembly and four standalone robot parts (three
-opened), plus new CATIA checks and aliases. Of 80 inputs, 32 returned
+test build, not a window or the installed GUI. Rebuilt with the current
+helpers at #138, it matched all 80 earlier outcomes plus two Inventor
+couplings (6,860 and 9,050 triangles). Of 82 inputs, 34 returned
 indexed meshes, five returned triangle files, three SOLIDWORKS assemblies
 had meshes and one had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -1251,15 +1250,19 @@ passed 103 Rust, 20 Python and 23 native tests.
   (15 now open); 11 NIST outcomes and the supplied part were unchanged.
   All 350 package tests passed. No new GUI checks.
   The rear coupling has a similar history but not the same rim profile.
-- **CAD-12 — side coupling, research only:** the 45° bend has a
+- **CAD-12 — [Inventor side coupling](inventor.md#four-state-side-couplings)
+  (#138):** the 45° bend has a
   20.32 mm centerline radius and straight lengths of 15.24 and 5.08 mm.
   Independent integration matched all ten areas, 2,994.970889 mm²
-  total, and 2,987.221671 mm³. An isolated OCCT transfer checked
-  9,050 triangles against ten face records. Four history bindings
-  (84, 86, 89, 91) end at the active delta, but features 12, 13, 15
-  and 16 interleave with a sketch and datum. Two Boolean references
-  trigger the inventory diagnostic. Still refused; need independent
-  ownership, graphics, trim and negative checks before admission.
+  total, and 2,987.221671 mm³. Verified the version-23 body link,
+  four interleaved feature bindings, two Boolean references, ten
+  keyed graphics boxes and both endpoints of all ten circular joins.
+  Using the OCCT display frame rather than the tight solid box,
+  all 5,229 vertex slots on 9,050 triangles matched the ten trims
+  within 0.0000007 mm. Refused 426 altered records and 70 altered
+  face checks. Only the side coupling changed in 68 public IPTs
+  (18 open). The 11 NIST outcomes and supplied control were unchanged.
+  Geometry only; no GUI checks during recovery.
 - **CAD-12 — [Inventor split taper collars](inventor.md#three-state-split-taper-collars)
   (#132).** Verified the three feature bindings, active body, six face
   loops and 24 paired edge uses. Both exact rational quadratic slot
