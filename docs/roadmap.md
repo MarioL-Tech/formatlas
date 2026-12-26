@@ -371,6 +371,14 @@ Keep measurement pins temporary and tab-local by default.
   133,380 exported rows with a separate traversal of the yaw and battery
   IAMs and a synthetic 4,096-row tree at depth 32. SOLIDWORKS assemblies
   retain their separate saved Parts export. See [export scope](export.md).
+- **CAD-11 — visible display triangles (#149):** appended an eighth
+  column to the loaded component CSV. Hidden leaves contribute zero
+  visible triangles but keep their full counts. Verified 136,880 rows
+  independently, including mixed leaf sizes and 4,096 rows at depth 32.
+  Compared 20,600 selection scopes against component properties during
+  isolation and after restoration with search active, using nested STEP
+  and two Inventor trees. Package: 209 Rust and 170 Python tests. No
+  export dialog test during desktop recovery.
 - **CAD-11 — component properties (#116):** the 3D tree identifies the
   selected occurrence by row and path, counts visible descendants and
   shows display triangle totals. On STEP, **Measure selection** checks
@@ -794,8 +802,27 @@ passed 103 Rust, 20 Python and 23 native tests.
   save have the same 19/18 pair as AmDc; the following values differ
   (42 versus 34). The unequal IDs alone therefore cannot decide which
   bodies to display. Nine placements also have expanded node boxes
-  with unchanged centers. Keep these saves blocked until the body
-  roles, effective visibility and box transforms are established.
+  with unchanged centers.
+- **CAD-03 — Inventor servo box transforms:** applying the absolute
+  rotation to local half-extents and its absolute transpose to the
+  resulting world half-extents explains all 465 node boxes after
+  binary32 rounding (maximum residual below 1e-13 cm). Use parent-first
+  Meta placements: both matrix copies in each of 2,507 draw records
+  across the eight documents agree with those transforms to within
+  1e-10 after binary32 rounding. In one save, 30 of 75 full AmDc
+  transforms checked disagree with Meta. Do not select a placement
+  just because it reproduces the graphics.
+- **CAD-03 — surface bodies, still blocked:** independently checked the
+  original X430 cover and M3×6 screw IPTs at HaptHexa revision
+  `f3c2eb3ed8b34da0b37aa20f55f0ef3abed68e67`. Both have a
+  `Surface Bodies` entry referencing the result set at node 19, named
+  `Srf1`. The two sets of secondary graphics bounds match the respective
+  AmRx boxes exactly, including the omitted cover surface. The cover
+  has 23 and 126 graphics records in those groups, the screw one and
+  two. PmDc result-set flags differ by 0x4000, while the assembly
+  values 42 and 34 differ by 8. Two correlated examples do not prove
+  effective visibility or authorize dropping a body. No runtime IPT
+  lookup or change to assembly admission.
 - **CAD-03 — Standalone mirrored servo.** A third HaptHexa save
   opens. Matched 14 body IDs and boxes at 13 placements, 77 draws
   and every emitted vertex and index. All 17,454 oriented triangles
