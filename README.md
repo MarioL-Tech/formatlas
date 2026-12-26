@@ -94,8 +94,12 @@ measurements, printing or exports.
 
 Click empty space to clear the highlight. While measuring, clicks go
 to the measurement tool. **Hide**, **Show** and **Isolate** affect that
-occurrence, not other copies of the part. **Show all** restores the whole
-model. Closing the panel keeps the filter. Measurements and printed views
+occurrence, not other copies of the part. **Exit isolation** restores the
+visibility you had before the first **Isolate**, even if you isolated
+several parts in succession. **Show all** instead reveals the whole model.
+Changing visibility with **Hide** or **Show**, using **Show all** or choosing
+a saved display state ends isolation. Closing the panel keeps the filter.
+Measurements and printed views
 use only visible parts; the amber selection is not printed. Changing the
 filter ends the current measurement. Pins reappear when you restore the
 same set of visible parts. All these changes stay in the tab.

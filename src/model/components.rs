@@ -22,6 +22,7 @@ pub(super) struct Panel {
     query: String,
     filtered: Option<Vec<usize>>,
     pub(super) hidden: HashSet<usize>,
+    before_isolation: Option<HashSet<usize>>,
     pub visible: Option<Arc<[Range<usize>]>>,
     pub(super) pending: Option<Job<Option<usize>>>,
     pick_lifetime: Option<Arc<()>>,
@@ -35,6 +36,7 @@ enum Action {
     Hide,
     Show,
     Isolate,
+    ExitIsolation,
     All,
 }
 
@@ -137,6 +139,10 @@ impl Panel {
     }
 
     fn apply(&mut self, rows: &[Component], action: Action) -> Option<String> {
+        if let Action::ExitIsolation = action {
+            let previous = self.before_isolation.take()?;
+            return Some(self.set_hidden(rows, previous));
+        }
         let selection = &rows[self.selected.unwrap_or(0)].indices;
         let mut hidden = HashSet::new();
         let mut any_visible = false;
@@ -149,6 +155,7 @@ impl Panel {
                 Action::Hide => member || self.hidden.contains(&i),
                 Action::Show => !member && self.hidden.contains(&i),
                 Action::Isolate => !member,
+                Action::ExitIsolation => unreachable!(),
                 Action::All => false,
             };
             if hide {
@@ -160,11 +167,19 @@ impl Panel {
         if !any_visible || hidden == self.hidden {
             return None;
         }
+        // Moving between isolated parts should not lose the original view.
+        if let Action::Isolate = action {
+            self.before_isolation
+                .get_or_insert_with(|| std::mem::take(&mut self.hidden));
+        } else {
+            self.before_isolation = None;
+        }
         Some(self.set_hidden(rows, hidden))
     }
 
     /// Saved visibility is in leaf order. Groups own no triangles of their own.
     pub fn apply_saved_visibility(&mut self, rows: &[Component], mask: &[bool]) -> String {
+        self.before_isolation = None;
         let leaves = (0..rows.len()).filter(|&i| !is_group(rows, i));
         debug_assert_eq!(leaves.clone().count(), mask.len());
         let hidden = leaves
@@ -228,6 +243,14 @@ impl Panel {
                 if self.selected != Some(0) && ui.button("Isolate").clicked() {
                     action = Some(Action::Isolate);
                 }
+            }
+            if self.before_isolation.is_some()
+                && ui
+                    .button("Exit isolation")
+                    .on_hover_text("Restore visibility from before the first Isolate.")
+                    .clicked()
+            {
+                action = Some(Action::ExitIsolation);
             }
             if !self.hidden.is_empty() && ui.button("Show all").clicked() {
                 action = Some(Action::All);
@@ -535,6 +558,7 @@ mod tests {
         panel.selected = Some(4);
         assert_eq!(panel.apply(&rows, Action::Isolate).as_deref(), Some("0001"));
         assert_eq!(panel.apply_saved_visibility(&rows, &mask), "1101");
+        assert_eq!(panel.apply(&rows, Action::ExitIsolation), None);
         panel.selected = Some(2);
         let ctx = egui::Context::default();
         panel.submit_pick(&ctx, Box::new(|_| Ok(Some(2))));
@@ -548,6 +572,51 @@ mod tests {
         assert_eq!(panel.visible.as_deref(), Some(&[][..]));
         assert_eq!(panel.apply(&rows, Action::All).as_deref(), Some(""));
         assert!(panel.visible.is_none());
+    }
+
+    #[test]
+    fn exit_isolation_restores_the_first_mask_across_search_and_repeated_parts() {
+        let rows =
+            [(0, 0..9), (1, 0..6), (2, 0..3), (2, 3..6), (1, 6..9)].map(|(depth, indices)| {
+                Component {
+                    depth,
+                    indices,
+                    name: "Copy".into(),
+                }
+            });
+        let mut panel = Panel::default();
+        panel.collapsed.insert(1);
+        panel.apply_saved_visibility(&rows, &[true, false, true]);
+        panel.selected = Some(1);
+        assert_eq!(panel.apply(&rows, Action::Isolate).as_deref(), Some("110"));
+        panel.query = "#4".into();
+        panel.filter_changed(&rows);
+        panel.selected = Some(3);
+        assert_eq!(panel.apply(&rows, Action::Isolate).as_deref(), Some("010"));
+        panel.selected = Some(3);
+        assert_eq!(panel.apply(&rows, Action::Hide), None);
+        let ctx = egui::Context::default();
+        panel.submit_pick(&ctx, Box::new(|_| Ok(Some(3))));
+        panel.submit_pick(&ctx, Box::new(|_| Ok(None)));
+        assert_eq!(
+            panel.apply(&rows, Action::ExitIsolation).as_deref(),
+            Some("101")
+        );
+        assert_eq!(panel.visible.as_deref().unwrap(), [0..3, 6..9]);
+        assert_eq!(panel.hidden, HashSet::from([3]));
+        assert_eq!(panel.visible_rows(&rows), [0, 1, 3]);
+        assert!(panel.collapsed.contains(&1));
+        assert!(panel.selected.is_none() && panel.pending.is_none() && panel.queued.is_none());
+        assert_eq!(panel.apply(&rows, Action::ExitIsolation), None);
+
+        for edit in [Action::Hide, Action::Show, Action::All] {
+            panel.apply_saved_visibility(&rows, &[true, false, true]);
+            panel.selected = Some(1);
+            panel.apply(&rows, Action::Isolate).unwrap();
+            panel.selected = Some(if matches!(edit, Action::Hide) { 2 } else { 4 });
+            panel.apply(&rows, edit).unwrap();
+            assert_eq!(panel.apply(&rows, Action::ExitIsolation), None);
+        }
     }
 
     #[test]
