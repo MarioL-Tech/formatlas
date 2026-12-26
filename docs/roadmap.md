@@ -521,6 +521,15 @@ STEP reader and matches local placements against the original transfer.
   positions without selection tint. This is a display layout, not a saved
   disassembly sequence. Radial centers can overlap; at 100% the axis
   layouts separate the component bounds along the chosen model axis.
+- **CAD-14 — closing a tab during Explode (#148):** the bounds scan
+  checks the request lifetime at each leaf and every 8,192 indices.
+  Dropping the request at the third check stopped the background job
+  even with the mesh retained. Compared 9,166 leaves in 1,024 generated
+  trees: ranges, centers and half sizes were identical. Twelve stops
+  on ordered and strided three-million-triangle inputs returned no
+  partial results. A complete scan took about 20 or 147 ms respectively;
+  this avoids obsolete work, not a speedup for completed layouts.
+  Package: 208 Rust and 170 Python tests. No window interaction tested.
 - **CAD-13 — [STEP placement colors](https://github.com/MarioL-Tech/formatlas/pull/114):**
   Support two-sided opaque RGB fills linked to an individual single-solid
   placement. Explicit face colors win over placement colors. Compared
@@ -777,6 +786,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   an unmatched entry at 16:2. Records at 16:2 and 16:13 have unequal
   body fields (19 and 18). Even matching every cache link cannot
   justify loading or substituting an external assembly.
+- **CAD-03 — repeated unmatched servo body:** compared 31 placements
+  across eight HaptHexa saves, including the standalone servo. All
+  16 AmDc body tails (104 bytes each) match by relative occurrence
+  and ID pair. Every scene has 15 nodes, missing body 19 on child 2
+  but including body 19 on child 13. Both AmRx entries in the standalone
+  save have the same 19/18 pair as AmDc; the following values differ
+  (42 versus 34). The unequal IDs alone therefore cannot decide which
+  bodies to display. Nine placements also have expanded node boxes
+  with unchanged centers. Keep these saves blocked until the body
+  roles, effective visibility and box transforms are established.
 - **CAD-03 — Standalone mirrored servo.** A third HaptHexa save
   opens. Matched 14 body IDs and boxes at 13 placements, 77 draws
   and every emitted vertex and index. All 17,454 oriented triangles
