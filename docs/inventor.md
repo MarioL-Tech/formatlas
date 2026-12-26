@@ -64,6 +64,21 @@ of the rounded annulus. Open Cascade also checks all six transferred
 faces. This is a geometry-only preview, not general multi-state part
 support or a source of native measurements.
 
+### Pivot pins with two chamfered ends
+
+The version-24 pin has two naming-bound features, but its final kernel
+record is **not** the second feature's state. The saved timeline ends
+after that feature, with one current body at ordinal 4 (identifier 0).
+The prior evaluation points back to this same position. Require the
+second feature's ordinal 3 identifier to match the selected carrier
+delta, and the independent wrapper and kernel key to select that body.
+Zero is not a wildcard for any other history. No feature is replayed.
+
+Check the two end planes, equal 45° chamfers, shaft, four full circles,
+paired trims and seam vertices against the analytic profile. Compare
+area and volume and check all five faces against the graphics bounds
+and transferred solid. This is a read-only preview without dimensions.
+
 ### Two-state rounded couplings
 
 The version-24 rear coupling has a straight bore and equal outside

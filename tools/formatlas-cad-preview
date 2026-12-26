@@ -629,6 +629,8 @@ def wrapper_candidate(report):
 
 def wrapper_states(step):
     # Distinct candidate profiles, not a general rule for Inventor history.
+    if step.get("CONICAL_SURFACE") == 2:
+        return 2
     if step.get("CONICAL_SURFACE"):
         return 3
     if step.get("TOROIDAL_SURFACE") == 4:
@@ -686,7 +688,7 @@ def inventor_face_checks(result, report, body, blends=None):
 
 
 def face_checks(result, report, body, blends, normalized, *, shared_planes=False, shared_cylinders=False,
-                single_cone=False):
+                expected_cones=0):
     faces = result["measure"]["faces"]
     if not 1 <= len(faces) == report["check_report"]["entity_counts"]["faces"] <= FACE_LIMIT:
         raise ValueError(UNSUPPORTED)
@@ -715,7 +717,7 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
         if carrier["analytic"] is not True or kind not in ("torus", "plane", "cylinder", "cone", "sphere"):
             raise ValueError(UNSUPPORTED)
         record = [kind]
-        if not normalized and kind not in ("plane", "cylinder") and not (single_cone and kind == "cone"):
+        if not normalized and kind not in ("plane", "cylinder") and not (expected_cones and kind == "cone"):
             raise ValueError(UNSUPPORTED)
         if kind == "cylinder":
             cylinders += 1
@@ -742,7 +744,7 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
     if normalized:
         if not rings or rings != step.get("TOROIDAL_SURFACE", 0):
             raise ValueError(UNSUPPORTED)
-    elif single_cone and not cones == step.get("CONICAL_SURFACE") == 1:
+    elif expected_cones and not cones == step.get("CONICAL_SURFACE") == expected_cones:
         raise ValueError(UNSUPPORTED)
     elif (len(cylinder_ids) if shared_cylinders else cylinders) != step.get("CYLINDRICAL_SURFACE", 0):
         raise ValueError(UNSUPPORTED)
@@ -822,7 +824,17 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             codes = [l["code"]["value"]["code"] for l in decode_losses]
             states = wrapper_states(step)
             decode_policy = INVENTOR_WRAPPER
-            if states == 3:
+            if step.get("CONICAL_SURFACE") == 2:
+                if (any(step.get(k) != n for k, n in {
+                        "PLANE": 2, "CYLINDRICAL_SURFACE": 1, "CIRCLE": 4,
+                    }.items()) or step.get("TOROIDAL_SURFACE") or step.get("VERTEX_LOOP")
+                        or any(model.get(k) != n for k, n in {
+                            "faces": 5, "edges": 4, "vertices": 4, "loops": 8, "coedges": 8,
+                            "procedural_curves": 0, "procedural_surfaces": 0,
+                            "native.inventor.feature_history_states": 2, "native.inventor.history_states": 2,
+                        }.items())):
+                    return False
+            elif states == 3:
                 if (any(step.get(k) != n for k, n in {
                         "PLANE": 4, "CYLINDRICAL_SURFACE": 1, "CONICAL_SURFACE": 1,
                         "CIRCLE": 4, "LINE": 6, "B_SPLINE_CURVE_WITH_KNOTS": 2,
@@ -1014,6 +1026,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
         thread = extension == "ipt" and bool(thread_notes(result))
         wrapper = extension == "ipt" and wrapper_candidate(result)
         states = wrapper_states(result["export"]["census"]["counts"]) if wrapper else 0
+        pin = wrapper and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 2
         if legacy or relations or thread or wrapper or (extension == "ipt" and parameter_units(result)):
             body, = measured["measure"]["bodies"]
             entities = measure(report, extension, "--faces")
@@ -1061,9 +1074,10 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
             if chamfer:
                 chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
-            args.append(face_checks(entities, result, body["body"], {}, chamfer or states in (2, 4),
+            args.append(face_checks(entities, result, body["body"], {}, chamfer or (states in (2, 4) and not pin),
                                     shared_planes=legacy or bool(relations),
-                                    shared_cylinders=extension == "ipt", single_cone=thread or states == 3))
+                                    shared_cylinders=extension == "ipt",
+                                    expected_cones=2 if pin else int(thread or states == 3)))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends

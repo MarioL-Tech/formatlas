@@ -337,11 +337,15 @@ class ConversionTests(unittest.TestCase):
         args = (dict(measure=dict(faces=faces)), self.report, "solid", {}, False)
         with self.assertRaises(ValueError):
             helper["face_checks"](*args)
-        self.assertTrue(helper["face_checks"](*args, single_cone=True).startswith("cone 0.5 "))
+        self.assertTrue(helper["face_checks"](*args, expected_cones=1).startswith("cone 0.5 "))
+        with patch.dict(faces[1], carrier=faces[0]["carrier"]), patch.dict(self.step, PLANE=4, CONICAL_SURFACE=2):
+            self.assertEqual(helper["face_checks"](*args, expected_cones=2).count("cone 0.5 "), 2)
+            with self.assertRaises(ValueError):
+                helper["face_checks"](*args, expected_cones=1)
         for target, change in [(self.step, dict(CONICAL_SURFACE=2)), (angle, dict(unit="deg")),
                                (self.step, dict(PLANE=6)), (faces[1], dict(carrier=faces[0]["carrier"]))]:
             with patch.dict(target, change), self.assertRaises(ValueError):
-                helper["face_checks"](*args, single_cone=True)
+                helper["face_checks"](*args, expected_cones=1)
 
     def test_solidworks_multibody_requires_each_saved_solid(self):
         self.solidworks()
@@ -483,7 +487,7 @@ class ConversionTests(unittest.TestCase):
             "metadata.property-unmapped": "Retained 1 property value(s) without neutral metadata mapping.",
         }
         items = [dict(loss("inventor", k), message=v) for k, v in messages.items()]
-        report = dict(decode_report=dict(losses=items))
+        report = dict(decode_report=dict(losses=items), export=dict(census=dict(counts={})))
         verify = blends["verify_wrapper"]
         self.assertEqual(verify(doc, report), 24)
         for record, change in [(active, dict(delta_state=8)), (link, dict(entity_id=81)),
@@ -514,6 +518,31 @@ class ConversionTests(unittest.TestCase):
                                (history, dict(state_after=dict(ordinal=1, state_id=10)))]:
             with patch.dict(target, change), self.assertRaises(ValueError):
                 verify(doc, report, count=2)
+
+        first, last = native["history_states"]
+        for i, binding in enumerate(native["feature_history_states"], 12):
+            binding["id"] = f"inventor:pmdc:feature-history-state#model-{i}"
+        first.update(id="inventor:history:state#1")
+        before, after = [dict(kind="feature", value=f["id"]) for f in doc["design"]["features"][:2]]
+        at = dict(kind="after", value=after)
+        current = dict(at=at, bodies=["solid"], poses=[], status="current", native_ref="inventor:history:state#4")
+        scope = dict(definition="inventor:document:product#root", roots=["root"], current=[current])
+        timeline = dict(id="root", kind="timeline", members=[before, after])
+        prior = dict(kind="state", value=dict(kind="after", value=before))
+        evaluation = dict(native_ref=first["id"], scope=scope["definition"], status="current", of=prior,
+                          content=dict(base=dict(kind="current", value=at)))
+        doc["design"].update(scopes=[scope], containers=[dict(kind="ordered", value=timeline)],
+                             evaluations=[evaluation])
+        with patch.dict(last, ordinal=4, identifier=0, id=current["native_ref"]):
+            with self.assertRaises(ValueError):
+                verify(doc, report, count=2)
+            with patch.dict(report["export"]["census"]["counts"], CONICAL_SURFACE=2):
+                self.assertEqual(verify(doc, report, count=2), 24)
+                for target, change in [(active, dict(delta_state=10)), (current, dict(bodies=[])),
+                                       (last, dict(identifier=11)), (current, dict(native_ref=first["id"])),
+                                       (timeline, dict(members=[after, before])), (evaluation, dict(status="stale"))]:
+                    with patch.dict(target, change), self.assertRaises(ValueError):
+                        verify(doc, report, count=2)
 
         active.update(record_ordinal=6, selected_key=0x80000007, history_reference=0x80000008, delta_state=14)
         link["body"]["index"] = 7

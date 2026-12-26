@@ -262,6 +262,28 @@ def verify_symmetry(doc, report, warnings):
             and {(w["code"]["value"]["code"], w["message"]) for w in warnings} == expected)
 
 
+def check_pin_history(design, states, body):
+    # State 3 names the last feature; the closed chain ends one record
+    # later. Require the current timeline position, not a zero-ID wildcard.
+    first, last = states
+    scope, = design["scopes"]
+    timeline, = design["containers"]
+    evaluation, = design["evaluations"]
+    before, after = [{"kind": "feature", "value": f["id"]} for f in design["features"][:2]]
+    at = {"kind": "after", "value": after}
+    require(first["id"] == evaluation["native_ref"] == "inventor:history:state#1"
+            and last == {"id": "inventor:history:state#4", "ordinal": 4, "identifier": 0}
+            and timeline["kind"] == "ordered" and timeline["value"]["kind"] == "timeline"
+            and scope["roots"] == [timeline["value"]["id"]]
+            and timeline["value"]["members"][-2:] == [before, after]
+            and scope["current"] == [{"at": at, "bodies": [body], "poses": [],
+                                      "status": "current", "native_ref": last["id"]}]
+            and evaluation["scope"] == scope["definition"] == "inventor:document:product#root"
+            and evaluation["status"] == "current"
+            and evaluation["of"] == {"kind": "state", "value": {"kind": "after", "value": before}}
+            and evaluation["content"]["base"] == {"kind": "current", "value": at})
+
+
 def verify_wrapper(doc, report, *, count=1):
     """Bind the saved solid without inferring which operation produced it."""
     native = doc["native"]["inventor"]
@@ -322,8 +344,11 @@ def verify_wrapper(doc, report, *, count=1):
          + "0"*32 + " as native."),
         ("metadata.property-unmapped", "Retained 1 property value(s) without neutral metadata mapping."),
     ]
-    # Naming-bound states occupy odd ordinals. Check each link, not just
-    # the last warning, and require the final state to be current.
+    pin = count == 2 and report["export"]["census"]["counts"].get("CONICAL_SURFACE") == 2
+    if pin:
+        check_pin_history(doc["design"], native["history_states"], key["body"])
+    # Naming-bound states occupy odd ordinals. The pin's last feature
+    # names the selected carrier delta rather than the terminal record.
     previous = 0
     sources = set()
     for i, (feature, source, history, state) in enumerate(zip(
@@ -332,6 +357,8 @@ def verify_wrapper(doc, report, *, count=1):
         record = (12, 13, 15, 16)[i] if count == 4 else 12+i
         suffix = f"{owner}-{record}"
         after = 2*i+1
+        if pin:
+            require(history["id"] == f"inventor:pmdc:feature-history-state#{suffix}")
         require(feature["suppressed"] == {"kind": "literal", "value": False}
                 and feature["definition"]["operation"]["value"]["kind"] == "inventor:" + kind
                 and feature["id"] == f"inventor:design:feature#{suffix}"
@@ -341,10 +368,14 @@ def verify_wrapper(doc, report, *, count=1):
                 and source["header"]["source_index"] == history["source_index"]
                 and history["source_index"] not in sources
                 and history["kind"] == "native:" + kind and history["status"] == "bound"
-                and history["state_before"] == after-1 and state["ordinal"] == after
-                and state["identifier"] > previous
-                and history["state_after"] == {"ordinal": after, "state_id": state["identifier"]})
-        previous = state["identifier"]
+                and history["state_before"] == after-1)
+        if pin and i == 1:
+            identifier = active["delta_state"]
+        else:
+            require(state["ordinal"] == after)
+            identifier = state["identifier"]
+        require(identifier > previous and history["state_after"] == {"ordinal": after, "state_id": identifier})
+        previous = identifier
         sources.add(history["source_index"])
         expected.append(("feature.result-body-assumed", f"Feature {feature['id']} result is read as the sole body "
                          f"{key['body']} of naming-bound history state {after}."))
@@ -518,13 +549,15 @@ def check_elbow(geometry, surfaces, body):
              (a, R, x), (a, r, x), (b, R, diagonal), (b, r, diagonal),
              (xyz(last["center"]), R, diagonal), (right, R-f, diagonal), (right, r, diagonal)]
     joins = [(9, 8), (1, 2), (0, 1), (8, 7), (3, 2), (9, 6), (5, 7), (5, 3), (6, 4), (0, 4)]
-    check_rings(geometry, rings, joins)
+    senses = ("fr", "ff", "fr", "ff", "rr", "rf", "rr", "ff", "rr", "rf")
+    rings = [(p, r, tuple(-v for v in axis) if i in (2, 5, 6, 8, 9) else axis)
+             for i, (p, r, axis) in enumerate(rings)]
+    check_rings(geometry, rings, joins, senses)
 
 
-def check_rings(geometry, rings, joins):
+def check_rings(geometry, rings, joins, senses):
     loops, uses, edges, curves = (indexed(geometry[k]) for k in ("loops", "coedges", "edges", "curves"))
     pairs = [[] for _ in rings]
-    senses = ("fr", "ff", "fr", "ff", "rr", "rf", "rr", "ff", "rr", "rf")
     for face, pair, signs in zip(geometry["faces"], joins, senses, strict=True):
         for loop, i, sign in zip(face["loops"]["loops"], pair, signs, strict=True):
             entry = loops.pop(loop)
@@ -544,9 +577,52 @@ def check_rings(geometry, rings, joins):
                 and curve["kind"] == "solved" and s["kind"] == "circle"
                 and abs(s["radius"]-radius) < 1e-9
                 and math.dist(point, [s["center"][k] for k in "xyz"]) < 1e-9
-                and tuple(s["axis"][k] for k in "xyz") ==
-                (tuple(-x for x in axis) if i in (2, 5, 6, 8, 9) else axis))
+                and tuple(s["axis"][k] for k in "xyz") == axis)
     require(not (loops or uses or edges or curves))
+
+
+def check_pin(geometry, surfaces, body):
+    """Two equal 45-degree chamfers and four complete circular joins."""
+    low, upper, high, lower, shaft = [
+        surfaces[f["surface"]]["geometry"]["value"] for f in geometry["faces"]]
+    require(len(surfaces) == 5 and low["kind"] == high["kind"] == "plane"
+            and upper["kind"] == lower["kind"] == "cone" and shaft["kind"] == "cylinder"
+            and [f["sense"] for f in geometry["faces"]] == ["forward"]*2 + ["reversed"] + ["forward"]*2)
+    x, y, top = (shaft["origin"][k] for k in "xyz")
+    bottom = low["origin"]["z"]
+    R = shaft["radius"]
+    d = 2*(top-upper["origin"]["z"])
+    h = top-bottom
+    r = R-d
+    up, down = (0, 0, 1), (0, 0, -1)
+    ref = dict(x=-1, y=0, z=0)
+    require(0 < d < min(h/2, R) and high["origin"]["z"] == top
+            and all(f["loops"]["kind"] == "unspecified" for f in geometry["faces"])
+            and all(p["origin"]["x"] == x and p["origin"]["y"] == y for p in (low, high))
+            and low["u_axis"] == high["u_axis"] == shaft["ref_direction"]
+            == lower["ref_direction"] == upper["ref_direction"] == ref
+            and shaft["axis"] == low["normal"] == high["normal"] == dict(x=0, y=0, z=-1))
+    for cone, z, axis in ((lower, bottom+d/2, up), (upper, top-d/2, down)):
+        require(tuple(cone["axis"][k] for k in "xyz") == axis and cone["ratio"] == 1
+                and abs(cone["half_angle"]-math.pi/4) < 1e-12
+                and abs(cone["radius"]-(R+r)/2) < 1e-9
+                and math.dist([cone["origin"][k] for k in "xyz"], (x, y, z)) < 1e-9)
+    rings = [((x, y, bottom), r, up), ((x, y, bottom+d), R, down),
+             ((x, y, top-d), R, up), ((x, y, top), r, down)]
+    check_rings(geometry, rings, [(0,), (3, 2), (3,), (0, 1), (2, 1)], ("r", "ff", "r", "ff", "rr"))
+    vertices, points, curves = (indexed(geometry[k]) for k in ("vertices", "points", "curves"))
+    for edge in geometry["edges"]:
+        vertex = vertices.pop(edge["ends"]["start"])
+        point = points.pop(vertex["point"])["position"]
+        curve = curves.pop(edge["carrier"]["curve"])["geometry"]["value"]
+        # With a -X reference, both ends of [-pi, pi] are at +X.
+        require(edge["carrier"]["param_range"] == [-math.pi, math.pi] and curve["ref_direction"] == ref
+                and math.dist([point[k] for k in "xyz"], (x+curve["radius"], y, curve["center"]["z"])) < 1e-9)
+    require(not (vertices or points or curves))
+    volume = math.pi*(R*R*(h-2*d) + 2*d*(R*R+R*r+r*r)/3)
+    area = 2*math.pi*(r*r + R*(h-2*d) + (R+r)*math.sqrt(2)*d)
+    require(math.isclose(volume, body["volume"]["value"], rel_tol=1e-8)
+            and math.isclose(area, body["area"]["value"], rel_tol=1e-8))
 
 
 def cone_trim(curve, interval, ends, side, radius, slope, height):
@@ -656,7 +732,12 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
             and len({(g["segment_token"], g["parent_reference"]) for g in graphics.values()}) == 1
             and len({g["surface_reference"] for g in graphics.values()}) == len(faces))
     kinds = {"plane": 1161822208, "cylinder": 1178599424}
-    if states in (2, 4):
+    step = report["export"]["census"]["counts"]
+    pin = states == 2 and step.get("CONICAL_SURFACE") == 2
+    if pin:
+        require(version == 24)
+        kinds["cone"] = 1212153856
+    elif states in (2, 4):
         require(version == (23 if states == 4 else 24))
         kinds["torus"] = 1279262720
     elif version == 23 or states == 3:
@@ -676,12 +757,13 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
         require(len(g["bounds"]) == 6 and all(abs(10*x-y) <= 1e-6 for x, y in zip(g["bounds"], bounds)))
     # Two distinct trimmed faces can occupy the same cylinder. Count the
     # source carriers, then let OCCT verify each of the trims individually.
-    step = report["export"]["census"]["counts"]
     require(surfaces.keys() == {f["surface"] for f in faces.values()})
-    if states == 3:
+    if pin:
+        check_pin(geometry, surfaces, body)
+    elif states == 3:
         require(version == 24 and step["CONICAL_SURFACE"] == 1)
         check_collar(geometry, faces, surfaces)
-    if states in (2, 4):
+    elif states in (2, 4):
         require(len(faces) == len(surfaces) == 2 + 2*states and step["TOROIDAL_SURFACE"] == states
                 and all(sum(s["geometry"]["value"]["kind"] == k for s in surfaces.values()) == (2 if k == "plane" else states)
                         for k in kinds))
