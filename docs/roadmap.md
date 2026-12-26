@@ -1074,6 +1074,22 @@ passed 103 Rust, 20 Python and 23 native tests.
   after seam comparison. The other three fasteners have only a plain
   cached body, not the corroborating partition. Two contain actual
   edges shorter than 0.00005 mm, not virtual comparison intervals.
+- **CAD-12 — Creo single-extrusion candidates (research only):** strict
+  cadmpeg 0.7.17 refused eight numbered parts from mesh-iit/creo2urdf
+  (`a6092162`, examples/2bars) and the six smallest from
+  schu-lab/Creo-FanAssembly (`9fe588c2`). Eight nevertheless emitted
+  all six candidate faces in diagnostic mode. With the pinned 0.7.11,
+  five bars have one current protrusion owning all six visible surface
+  rows and a separate datum owning the nonvisible plane. The face and
+  edge IDs match one component; 24 coedges pair with opposite senses.
+  Sketch width 10 and centre spacing 45 or 30 mm, plus the 7 mm end
+  plane, predict all eight vertices and the reported area and volume
+  within 1e-12 relative error. A sixth six-face bar has three current
+  protrusions and its first sketch does not describe the final shape.
+  Three shorter bars lack an explicit lower outline plane. Verify cap
+  support, trims, units and current selection independently before
+  considering a preview. DispDataTable remains unreadable; neither
+  diagnostic output nor a six-face count authorizes an import.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22
