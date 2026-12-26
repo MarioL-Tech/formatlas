@@ -262,6 +262,78 @@ def verify_symmetry(doc, report, warnings):
             and {(w["code"]["value"]["code"], w["message"]) for w in warnings} == expected)
 
 
+def verify_wrapper(doc, report):
+    """Bind the saved solid without inferring which operation produced it."""
+    native = doc["native"]["inventor"]
+    root, = native["pm_dc_model_roots"]
+    segment, = (s for s in native["segment_meta"] if s["kind"] == "pm_brep")
+    active, = native["active_carrier"]
+    key, = native["body_native_keys"]
+    version = active["segment_version_major"]
+    token = active["segment_token"]
+    owner = root["segment_token"]
+    require(version in (23, 24) and owner and token and token != owner
+            and root["save_version_major"] == version
+            and root["brep_segment"] == segment["display_name"] == "PmBRepSegment"
+            and segment["id"] == f"inventor:rse:segment-meta#{token}"
+            and active["header_state"] == 0 and active["record_ordinal"] == 4
+            and active["history_reference"] == active["selected_key"] + 1
+            and not native["property_set_issues"])
+
+    # The unqualified wrapper reference crosses into the root's BRep
+    # segment. Its kernel link must identify both the selected record
+    # and the original ASM body key, not just a single available body.
+    prop, = (p for p in native["pm_dc_feature_properties"] if p["kind"]["form"] == "surface_body")
+    wrapper, = native["body_wrapper_links"]
+    link = indexed(native["pm_dc_kernel_entity_links"])[wrapper["link"]]
+    require(prop["id"] == wrapper["wrapper"] == f"inventor:pmdc:feature-property#{owner}-8"
+            and prop["segment_token"] == owner and prop["record_ordinal"] == 8
+            and prop["save_version_major"] == link["save_version_major"] == version
+            and prop["type_id"] == "474d8790d011f8d10008cabc0663dc09"
+            and prop["kind"]["body"] == wrapper["reference"] == {"index": 4, "qualified": False}
+            and link["id"] == f"inventor:pmdc:kernel-entity-link#{token}-2"
+            and link["type_id"] == "21750fccd1112780e38619962259017a"
+            and link["segment_token"] == token and link["record_ordinal"] == 2
+            and link["selection_source"] == 2 and link["state"] == 0
+            and link["body"] == {"index": 5, "qualified": True}
+            and active["selected_key"] == 0x80000005 and link["entity_type"] == active["schema"]
+            and link["entity_id"] == key["asm_body_key"] > 0 and key["body_ordinal"] == 0)
+
+    source, = native["pm_dc_features"]
+    history, = native["feature_history_states"]
+    state, = native["history_states"]
+    features = doc["design"]["features"]
+    require([f["definition"]["operation"]["kind"] for f in features]
+            == ["native"] + ["datum"]*7 + ["sketch"])
+    feature = features[0]
+    kind = "InventorClass:" + "0"*32
+    require(feature["suppressed"] == {"kind": "literal", "value": False}
+            and feature["definition"]["operation"]["value"]["kind"] == "inventor:" + kind
+            and feature["id"] == f"inventor:design:feature#{owner}-12"
+            and feature["native_ref"] == source["id"] == history["feature"] == f"inventor:pmdc:feature#{owner}-12"
+            and source["segment_token"] == owner and source["save_version_major"] == version
+            and source["record_ordinal"] == 12 and source["state"] == 0
+            and source["header"]["source_index"] == history["source_index"]
+            and history["kind"] == "native:" + kind and history["status"] == "bound"
+            and history["state_before"] == 0 and state["ordinal"] == 1
+            and state["identifier"] == active["delta_state"] > 0
+            and history["state_after"] == {"ordinal": 1, "state_id": state["identifier"]})
+    expected = {
+        "feature.result-body-assumed": f"Feature {feature['id']} result is read as the sole body "
+                                       f"{key['body']} of naming-bound history state 1.",
+        "feature.operation-graph-open": "1 typed Inventor feature record(s) have an operation graph that is "
+            "not closed: each is retained as a native record, has no history placement, has a chamfer edge "
+            "group that is unresolved, or is typed with a native profile or section selection.",
+        "feature.native-class-unrecognized": "Retained 1 feature(s) of unrecognized feature-label class "
+                                             + "0"*32 + " as native.",
+        "metadata.property-unmapped": "Retained 1 property value(s) without neutral metadata mapping.",
+    }
+    warnings = [l for l in report["decode_report"]["losses"] if l["code"]["value"]["code"] in expected]
+    require(len(warnings) == len(expected)
+            and {l["code"]["value"]["code"]: l["message"] for l in warnings} == expected)
+    return version
+
+
 def verify_thread(doc):
     """Corroborate a retained note on a revolved solid, not a modeled helix."""
     native = doc["native"]["inventor"]

@@ -36,6 +36,20 @@ compares cone half-angles and sphere radii within 0.001%. Missing or
 ambiguous measurements block the preview. These checks are internal,
 not dimensions available in the viewer.
 
+### Single-state body references
+
+Some version-23 and version-24 parts identify the current solid even
+when the converter cannot establish which feature made it. Formatlas
+does not use the inferred feature output. It follows the model's own
+body reference into the selected BRep segment and checks the original
+ASM body key, the single bound history state and the active kernel state.
+The saved graphics bounds must agree with every planar and cylindrical
+face. Open Cascade independently checks the transferred solid and trims.
+
+Verified on a wrist pin and an exhaust manifold gasket. Missing body
+links, ambiguous states and warnings about absent result keys do not
+qualify. This does not resolve references in the engine assembly.
+
 ### Parameter display units
 
 Some Inventor parts lack a known unit for displaying parameter text.
