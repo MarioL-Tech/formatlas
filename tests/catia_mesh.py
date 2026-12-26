@@ -308,6 +308,15 @@ class SavedDisplay(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(faces, points, normals)
 
+    def test_small_root_marks_only_the_shifted_base(self):
+        ring = object.__new__(cgm.SmallRootRing)
+        ring.shifted = True
+        for x, r, marker in ((0., 2.5, 33), (0., 1.1, 1), (.1875, 2.5, 1), (.3, 2.3875, 1)):
+            self.assertEqual(ring.edge_tail((x, r, 0.), (x, -r, 0.), 1, 18), bytes([marker]))
+        ring.shifted = False
+        with self.assertRaises(ValueError):
+            ring.edge_tail((0., 2.5, 0.), (0., -2.5, 0.), 1, 18)
+
     def test_compact_ring_phase_marks_outer_arcs_only(self):
         ring = object.__new__(cgm.CompactRing)
         for ring.shifted in (False, True):

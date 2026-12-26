@@ -6,7 +6,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.catia_visibility import _PLACED_HEADER, _R21_HEADER, check_visibility
+from tools.catia_visibility import _PLACED_HEADER, _R21_HEADER, _material_row, _unique_entities, check_visibility
 
 
 NAMES = ('CATCatalogManager', 'catalogManager', 'catalogLinks', '',
@@ -63,6 +63,18 @@ def fixture(*, body='MechanicalTool', result='Solid', groups=None, names=NAMES,
 
 
 class Visibility(unittest.TestCase):
+    def test_material_identity_follows_both_selectors_not_reference_bytes(self):
+        data = bytes.fromhex("000032010000003202000000ea7f0000008012345678008050ea4caf80c0")
+        row = (0, [(127, 12), (3229658956, 25)])
+        catalog = ['String', 'Material']
+        with self.assertRaises(ValueError):
+            _unique_entities([row])
+        self.assertEqual(_unique_entities([_material_row(data, row, catalog)]), {127: (0, 0, 12)})
+        with self.assertRaises(ValueError):
+            _material_row(data, row, catalog[::-1])
+        with self.assertRaises(ValueError):
+            _unique_entities([_material_row(data, (0, row[1][1:]), catalog)])
+
     def test_explicit_and_inherited_show(self):
         self.assertIsNone(check_visibility(fixture(), PATH))
         empty = [b'\x81'] * 4

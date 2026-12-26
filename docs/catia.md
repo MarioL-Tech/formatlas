@@ -104,7 +104,11 @@ a self-contained STEP file from the original application.
   312-triangle variant has no unnamed range or tool appearance block.
   Its current feature is the Chamfer itself. Check the shorter coordinate
   table, full normal table and outer edge markers against the saved
-  base circle's start parameter. These layouts do not enable arbitrary
+  base circle's start parameter. A 192-handle variant with appearance
+  on the part shifts only the base rim. Require distinct position/normal
+  pairs and reproduce all three signed-word encoding passes on every
+  curved patch. Locate the final material identity after its two class
+  selectors, not inside a later reference. These layouts do not enable arbitrary
   chamfers, materials or native dimensions.
 - For the ring layouts, verify the main body's single Solid or its
   current fillet after a pocket, plus a separate coordinate system

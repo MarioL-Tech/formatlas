@@ -1087,7 +1087,23 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
     _require(visual.at == visual.end)
 
 
+def _material_row(prt, row, catalog):
+    # The final String has exactly two class selectors. A later EA can
+    # be part of the serialized reference following the identity.
+    start, options = row
+    _require(start is not None)
+    prefix = _Reader(prt, start, len(prt))
+    _require(prefix.byte() == prefix.byte() == 0)
+    for name in ('String', 'Material'):
+        index = prefix.selector(feature=True)
+        _require(0 <= index < len(catalog) and catalog[index] == name)
+    return start, [pair for pair in options if pair[1] == prefix.at]
+
+
 def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high, compact, root_style):
+    if root_style:
+        _require(len(rows) == 88)
+        rows = [*rows[:-1], _material_row(prt, rows[-1], catalog)]
     entities = _unique_entities(rows)
     objects = [graph.frame(9) for _ in rows]
     _require(graph.at == graph.end)
