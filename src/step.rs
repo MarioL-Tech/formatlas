@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -245,15 +245,15 @@ fn read_cache(path: &Path, stamp: &str) -> Option<Geometry> {
     if header != stamp.as_bytes() {
         return None;
     }
-    let mut bytes = Vec::new();
-    (&mut file)
-        .take(MAX_CACHE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_CACHE_BYTES {
+    let len = file
+        .metadata()
+        .ok()?
+        .len()
+        .checked_sub(stamp.len() as u64)?;
+    if len > MAX_CACHE_BYTES {
         return None;
     }
-    let mesh = decode(&bytes).ok()?;
+    let mesh = decode_stream(BufReader::new(&file), len as usize).ok()?;
     // Use the opened file, not its path, in case another process replaces it.
     let _ = file.set_modified(SystemTime::now());
     Some(mesh)
@@ -329,15 +329,25 @@ fn evict_cache(dir: &Path, newest: &Path, budget: u64, limit: usize) -> std::io:
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
-    let body = bytes
-        .strip_prefix(MAGIC)
-        .ok_or("Invalid STEP mesh header.")?;
-    let end = body
-        .iter()
-        .position(|&byte| byte == b'\n')
-        .ok_or("Invalid STEP mesh header.")?;
-    let (header, payload) = (&body[..end], &body[end + 1..]);
-    let mut fields = str::from_utf8(header)
+    decode_stream(bytes, bytes.len())
+}
+
+// Read the large arrays directly into their final storage. On a cache hit
+// this avoids keeping a second, serialized mesh alive during validation.
+fn decode_stream(mut input: impl BufRead, len: usize) -> LoadResult<Geometry> {
+    const SIZE_ERROR: &str = "Unexpected STEP mesh data length.";
+    let mut magic = [0; MAGIC.len()];
+    input.read_exact(&mut magic).map_err(|_| SIZE_ERROR)?;
+    let mut header = Vec::new();
+    input
+        .by_ref()
+        .take(128)
+        .read_until(b'\n', &mut header)
+        .map_err(|_| SIZE_ERROR)?;
+    if magic != MAGIC || header.last() != Some(&b'\n') {
+        return Err("Invalid STEP mesh header.".into());
+    }
+    let mut fields = str::from_utf8(&header)
         .map_err(|_| "Invalid STEP mesh header.")?
         .split_ascii_whitespace();
     let mut count = || {
@@ -367,10 +377,37 @@ pub(crate) fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
         .and_then(|field| field.parse::<f64>().ok())
         .filter(|&value| value.is_finite() && value > 0.0 && fields.next().is_none())
         .ok_or("Invalid STEP mesh length scale.")?;
-    let vertex_bytes = vertices * VERTEX_BYTES;
-    let (payload, table) = payload
-        .split_at_checked(vertex_bytes + triangles * 3 * INDEX_BYTES)
-        .ok_or("Unexpected STEP mesh data length.")?;
+    let tail = len
+        .checked_sub(
+            MAGIC.len() + header.len() + vertices * VERTEX_BYTES + triangles * 3 * INDEX_BYTES,
+        )
+        .filter(|&n| n <= COLORS.len() + vertices * 4 + components::MAX_BYTES)
+        .ok_or(SIZE_ERROR)?;
+    let mut vertex_data = vec![[0.0_f32; 6]; vertices];
+    let mut indices = vec![0_u32; triangles * 3];
+    input
+        .read_exact(bytemuck::cast_slice_mut(&mut vertex_data))
+        .map_err(|_| SIZE_ERROR)?;
+    input
+        .read_exact(bytemuck::cast_slice_mut(&mut indices))
+        .map_err(|_| SIZE_ERROR)?;
+    #[cfg(target_endian = "big")]
+    {
+        for value in vertex_data.iter_mut().flatten() {
+            *value = f32::from_bits(value.to_bits().swap_bytes());
+        }
+        for index in &mut indices {
+            *index = index.swap_bytes();
+        }
+    }
+    let mut table = Vec::with_capacity(tail + 1);
+    input
+        .take(tail as u64 + 1)
+        .read_to_end(&mut table)
+        .map_err(|_| SIZE_ERROR)?;
+    if table.len() != tail {
+        return Err(SIZE_ERROR.into());
+    }
     let (colors, table) = if let Some(data) = table.strip_prefix(COLORS) {
         let (bytes, rest) = data
             .split_at_checked(vertices * 4)
@@ -381,16 +418,10 @@ pub(crate) fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
         }
         (colors.to_vec(), rest)
     } else {
-        (Vec::new(), table)
+        (Vec::new(), table.as_slice())
     };
     let components = components::decode(table, triangles * 3)?;
-    let (vertex_data, index_data) = payload.split_at(vertex_bytes);
-    let vertices = vertex_data
-        .chunks_exact(VERTEX_BYTES)
-        .map(|bytes| {
-            std::array::from_fn(|i| f32::from_le_bytes(bytes[i * 4..][..4].try_into().unwrap()))
-        })
-        .collect::<Vec<_>>();
+    let vertices = vertex_data;
     let mut low = glam::Vec3::splat(f32::INFINITY);
     let mut high = glam::Vec3::splat(f32::NEG_INFINITY);
     for vertex in &vertices {
@@ -401,10 +432,6 @@ pub(crate) fn decode(bytes: &[u8]) -> LoadResult<Geometry> {
         low = low.min(point);
         high = high.max(point);
     }
-    let indices = index_data
-        .chunks_exact(INDEX_BYTES)
-        .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
-        .collect::<Vec<_>>();
     if indices
         .iter()
         .any(|&index| index as usize >= vertices.len())
@@ -681,6 +708,32 @@ mod tests {
                 "This STEP mesh exceeds the viewer's mesh budget."
             );
         }
+    }
+
+    #[test]
+    fn streamed_mesh_checks_exact_length_and_preserves_optional_tables() {
+        let mut bytes = triangle();
+        bytes.extend(COLORS);
+        bytes.extend([12, 34, 56, 255].repeat(3));
+        bytes.extend(b"formatlas-components-v1\n0\t0\tRoot\n1\t1\tPart\n");
+        let len = bytes.len();
+        for size in [1, 7, 37, 8192] {
+            let input = || BufReader::with_capacity(size, bytes.as_slice());
+            let mesh = decode_stream(input(), len).unwrap();
+            assert_eq!(mesh.components[1].indices, 0..3);
+            assert_eq!(mesh.colors, [[12, 34, 56, 255]; 3]);
+            assert_eq!(mesh.indices, [0, 1, 2]);
+            assert_eq!(mesh.display_bounds, [Vec3::ZERO, Vec3::new(1., 1., 0.)]);
+            for wrong in [len - 1, len + 1, usize::MAX] {
+                assert!(decode_stream(input(), wrong).is_err());
+            }
+        }
+        for end in 0..len {
+            assert!(decode_stream(&bytes[..end], len).is_err());
+        }
+        let mut oversized = bytes;
+        oversized.splice(MAGIC.len()..MAGIC.len(), [b' '; 128]);
+        assert!(decode(&oversized).is_err());
     }
 
     #[test]
