@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `559389e` (#140), the package passed 203 Rust and 165 Python
+At `aa592d1` (#141), the package passed 204 Rust and 165 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -58,12 +58,12 @@ source bytes. No window is created. The desktop gate is still open.
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
-test build, not a window or the installed GUI. With the #140 helper
-and unchanged Rust loader, all 84 earlier outcomes matched, including
-the two Inventor couplings and the #139 washer. Both compact
-CATIA washers opened. Of 86 inputs, 37 returned
-indexed meshes, five returned triangle files, three SOLIDWORKS assemblies
-had meshes and one had only structure. Two CATProducts returned structure,
+test build, not a window or the installed GUI. Rebuilt at #141, all
+86 earlier outcomes matched. The front and rear SOLIDWORKS axles
+returned 698 and 4,832 triangles. KUKA returned eight structure rows
+without geometry. Of 89 inputs, 37 returned indexed meshes, five
+returned triangle files, five SOLIDWORKS assemblies had meshes and two
+had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
 space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
@@ -277,6 +277,14 @@ Keep measurement pins temporary and tab-local by default.
   among 242,498 prototype triangles one opposes all three saved normals,
   and four other prototypes fail edge pairing.
 
+- **CAD-11 — Parent navigation (#141):** jump to the selected
+  occurrence's containing group by row number. Preserve search and
+  visibility, cancel outstanding picks and count visible triangles
+  independently of the full branch total. Checked 272,445 row scopes
+  from 250 generated trees. Compared parent links, highlights, masks
+  and CSV snapshots across 4,138 rows in STEP, FreeCAD, IAM, SOLIDWORKS
+  and a deep synthetic tree. Verify button interaction and wrapping
+  after desktop recovery.
 - **CAD-11 — 3D component search (#137):** find names or one-based
   rows such as `#12`, including hidden occurrences and parent paths.
   Searching does not change the visibility mask or narrow group actions.
