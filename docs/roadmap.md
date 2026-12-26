@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `26df196` (#139), the package passed 203 Rust and 163 Python
+At `559389e` (#140), the package passed 203 Rust and 165 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -58,10 +58,10 @@ source bytes. No window is created. The desktop gate is still open.
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
-test build, not a window or the installed GUI. With the #139 helper
-and unchanged Rust loader, all 82 earlier outcomes matched, including
-the two Inventor couplings. The new CATIA washer opened and the
-companion panel remained refused. Of 84 inputs, 35 returned
+test build, not a window or the installed GUI. With the #140 helper
+and unchanged Rust loader, all 84 earlier outcomes matched, including
+the two Inventor couplings and the #139 washer. Both compact
+CATIA washers opened. Of 86 inputs, 37 returned
 indexed meshes, five returned triangle files, three SOLIDWORKS assemblies
 had meshes and one had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -75,6 +75,11 @@ panel CATProduct, multi-component Fusion, stale SolidCraft, required
 3MF extensions, the CATIA spur gear, Inventor pivot pin, robot part 3
 and NX MTC plate and box, plus the panel CATPart. A refusal checks
 the boundary, not format support.
+
+A trial skipping identity transforms during picking did not resolve
+the interleaved case. On a globally shuffled 2,880,000-triangle grid,
+three paired runs gave median scans of 139–140 ms before and 141 ms
+after. The ordered grid only improved from 69 to 67 µs. No change shipped.
 
 ## Next and blocked
 
@@ -1126,8 +1131,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   active scene and visual packets. Packed triangle order and winding
   matched. Refused 2,055 targeted changes. Both supplied CATParts
   remained byte-identical. No graphical tests during recovery.
-  Two smaller public washers with 200 handles have a different scene,
-  tag ceiling and visual catalogue. They remain unsupported.
+- **CAD-12 — Compact V5R21 washers (#140).** PBL 423_08 and 424_08
+  have identical saved displays but different native base circle starts.
+  The half-period shift coincides with marker changes on all six outer
+  arcs, not on the bore or straight edges. Check the two complete
+  patterns, the current Chamfer, 88 graph objects and separate style
+  packets. Compare the stored apex to the binary32 projection of the
+  native cone, not a wider tolerance. Both 312-triangle outputs matched
+  all 156 positions and 936 directed edges per part. Maximum packed
+  position error was below 0.0000001 mm. Refused 2,284 targeted changes
+  and ten truncations. Both supplied CATPart outputs remained unchanged.
 
 - **CAD-12 — CATIA FTC-09 remains blocked:** only two of the eight
   visible allocation ends match the saved scene. Walking both declared
