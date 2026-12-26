@@ -3,22 +3,65 @@ use super::{CadMesh, Range, Vec3};
 use crate::loaders::LoadResult;
 
 const MEMORY: &str = "Not enough memory to prepare display edges.";
+const POSITION_SAMPLE: usize = 8192;
+
+// Also called on both sides of each comparison in the sort fallback.
+#[inline(always)]
+fn position_key(p: Vec3) -> [u32; 3] {
+    p.to_array().map(|x| if x == 0. { 0 } else { x.to_bits() })
+}
+
+// Expanded triangle lists typically repeat each point several times.
+// Reuse the sort buffer as a table of original indices. Hashes choose
+// slots only: a match still requires identical coordinates.
+fn match_positions(slots: &mut [u32], ids: &mut [u32], point: impl Fn(u32) -> Vec3) -> bool {
+    use std::hash::{BuildHasher, RandomState};
+    let hash = RandomState::new();
+    let mut budget = slots.len();
+    let mut repeated = false;
+    for (i, id) in ids.iter_mut().enumerate() {
+        // Avoid filling the table on meshes of disconnected triangles.
+        if i == POSITION_SAMPLE && !repeated {
+            return false;
+        }
+        let p = point(i as u32);
+        let mut slot = hash.hash_one(position_key(p)) as usize % slots.len();
+        while slots[slot] != u32::MAX && point(slots[slot]) != p {
+            // Bound total collision work before reverting to sorting.
+            if budget == 0 {
+                return false;
+            }
+            budget -= 1;
+            slot = (slot + 1) % slots.len();
+        }
+        if slots[slot] == u32::MAX {
+            slots[slot] = i as u32;
+        } else {
+            repeated = true;
+        }
+        *id = slots[slot];
+    }
+    true
+}
 
 // Different faces often have separate vertices at the same position.
 // Compare compact IDs when sorting the much larger set of triangle edges.
 // These IDs are for matching only; draws always use original indices.
-fn position_ids(count: usize, point: impl Fn(u32) -> Vec3) -> LoadResult<Vec<u32>> {
+fn position_ids(count: usize, expanded: bool, point: impl Fn(u32) -> Vec3) -> LoadResult<Vec<u32>> {
     let mut order = Vec::new();
     let mut ids = Vec::new();
     order.try_reserve_exact(count).map_err(|_| MEMORY)?;
     ids.try_reserve_exact(count).map_err(|_| MEMORY)?;
-    order.extend(0..count as u32);
     ids.resize(count, 0);
-    let key = |&i: &u32| {
-        point(i)
-            .to_array()
-            .map(|x| if x == 0. { 0 } else { x.to_bits() })
-    };
+    if expanded && count > POSITION_SAMPLE {
+        order.resize(count, u32::MAX);
+        if match_positions(&mut order, &mut ids, &point) {
+            return Ok(ids);
+        }
+        order.clear();
+    }
+    order.extend(0..count as u32);
+    let key = |&i: &u32| position_key(point(i));
     order.sort_unstable_by_key(key);
     for group in order.chunk_by(|a, b| key(a) == key(b)) {
         for &i in group {
@@ -91,7 +134,8 @@ impl Edges {
             CadMesh::Step(g) => {
                 let point = |index: u32| Vec3::from_slice(&g.vertices[index as usize]);
                 let index = |i: u32| g.indices[i as usize];
-                let ids = position_ids(g.vertices.len(), point)?;
+                let ids =
+                    position_ids(g.vertices.len(), g.vertices.len() == g.indices.len(), point)?;
                 if g.components.is_empty() {
                     edges.add(0..g.indices.len(), index, point, &ids, false)?;
                 } else {
@@ -110,7 +154,7 @@ impl Edges {
             CadMesh::Triangles(g) => {
                 let count = g.triangles.len() * 3;
                 let point = |i: u32| g.triangles[i as usize / 3][i as usize % 3];
-                let ids = position_ids(count, point)?;
+                let ids = position_ids(count, true, point)?;
                 edges.add(0..count, |i| i, point, &ids, true)?;
             }
         }
@@ -224,6 +268,37 @@ mod tests {
             unit: LengthUnit::Source,
         };
         Edges::build(&CadMesh::Triangles(mesh)).unwrap()
+    }
+
+    #[test]
+    fn expanded_positions_keep_signed_zero_and_distinct_neighbors() {
+        let points = [
+            Vec3::new(1., -0., 0.),
+            Vec3::X,
+            Vec3::new(1.0_f32.next_up(), 0., 0.),
+            Vec3::Y,
+        ];
+        let point = |i: u32| points[i as usize % points.len()];
+        let ids = position_ids(POSITION_SAMPLE * 2, true, point).unwrap();
+        for group in ids.chunks_exact(4) {
+            assert_eq!(group[0], group[1]);
+            assert_ne!(group[0], group[2]);
+            assert_ne!(group[2], group[3]);
+            for (&id, p) in group.iter().zip(points) {
+                assert_eq!(point(id), p);
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_prefix_falls_back_without_losing_late_duplicates() {
+        let count = POSITION_SAMPLE + 3;
+        let point = |i: u32| Vec3::X * (i as usize % POSITION_SAMPLE) as f32;
+        let ids = position_ids(count, true, point).unwrap();
+        assert_eq!(ids, position_ids(count, false, point).unwrap());
+        assert_eq!(ids[..3], ids[POSITION_SAMPLE..]);
+        // Even a completely occupied table must stop probing.
+        assert!(!match_positions(&mut [0; 8], &mut [0; 8], point));
     }
 
     #[test]
