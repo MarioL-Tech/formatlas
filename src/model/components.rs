@@ -11,7 +11,7 @@ use crate::{
     step::Component,
 };
 
-type Pick = Box<dyn FnOnce() -> LoadResult<Option<usize>> + Send>;
+type Pick = Box<dyn FnOnce(std::sync::Weak<()>) -> LoadResult<Option<usize>> + Send>;
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -22,6 +22,7 @@ pub(super) struct Panel {
     pub(super) hidden: HashSet<usize>,
     pub visible: Option<Arc<[Range<usize>]>>,
     pub(super) pending: Option<Job<Option<usize>>>,
+    pick_lifetime: Option<Arc<()>>,
     queued: Option<Pick>,
     bounds: Arc<super::pick::Bounds>,
     properties: properties::Properties,
@@ -54,7 +55,7 @@ impl Panel {
         let bounds = self.bounds.clone();
         self.submit_pick(
             ctx,
-            Box::new(move || {
+            Box::new(move |lifetime| {
                 let CadMesh::Step(model) = mesh.as_ref() else {
                     return Ok(None);
                 };
@@ -62,10 +63,10 @@ impl Panel {
                     model,
                     &bounds,
                     visible.as_deref(),
-                    origin,
-                    direction,
+                    (origin, direction),
                     plane,
                     placements.as_deref(),
+                    || lifetime.strong_count() == 0,
                 ))
             }),
         );
@@ -74,9 +75,15 @@ impl Panel {
     fn submit_pick(&mut self, ctx: &egui::Context, pick: Pick) {
         // Keep only the latest click behind a running triangle scan.
         if self.pending.is_some() {
+            // Interrupt the old scan, but wait for it to finish before
+            // starting another. Dropping the panel also expires its token.
+            self.pick_lifetime = None;
             self.queued = Some(pick);
         } else {
-            self.pending = Some(Job::spawn(ctx, pick));
+            let lifetime = Arc::new(());
+            let token = Arc::downgrade(&lifetime);
+            self.pick_lifetime = Some(lifetime);
+            self.pending = Some(Job::spawn(ctx, move || pick(token)));
         }
     }
 
@@ -85,6 +92,7 @@ impl Panel {
             return;
         };
         self.pending = None;
+        self.pick_lifetime = None;
         if let Some(pick) = self.queued.take() {
             // Never flash the obsolete hit or clear selection for an old miss.
             self.submit_pick(ctx, pick);
@@ -99,6 +107,7 @@ impl Panel {
     }
 
     pub fn cancel_pick(&mut self) {
+        self.pick_lifetime = None;
         self.queued = None;
         self.pending = None;
     }
@@ -304,6 +313,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scan_token_expires_on_replacement_cancellation_and_panel_drop() {
+        use std::{sync::mpsc, time::Duration};
+
+        let ctx = egui::Context::default();
+        for action in 0..3 {
+            let mut panel = Panel::default();
+            let (send, receive) = mpsc::channel();
+            let (resume, wait) = mpsc::channel();
+            panel.submit_pick(
+                &ctx,
+                Box::new(move |token| {
+                    send.send(token.strong_count()).unwrap();
+                    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                    send.send(token.strong_count()).unwrap();
+                    Ok(None)
+                }),
+            );
+            let count = || receive.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(count(), 1);
+            match action {
+                0 => panel.submit_pick(&ctx, Box::new(|_| Ok(None))),
+                1 => panel.cancel_pick(),
+                _ => drop(panel),
+            }
+            resume.send(()).unwrap();
+            assert_eq!(count(), 0);
+        }
+    }
+
+    #[test]
     fn rapid_picks_run_only_first_and_last_and_apply_only_last() {
         use std::{
             sync::mpsc,
@@ -326,7 +365,7 @@ mod tests {
                 let tx = tx.clone();
                 panel.submit_pick(
                     &ctx,
-                    Box::new(move || {
+                    Box::new(move |_| {
                         tx.send(i).unwrap();
                         Ok(if i == 0 { first } else { last })
                     }),
@@ -367,8 +406,8 @@ mod tests {
         assert_eq!(panel.apply_saved_visibility(&rows, &mask), "1101");
         panel.selected = Some(2);
         let ctx = egui::Context::default();
-        panel.submit_pick(&ctx, Box::new(|| Ok(Some(2))));
-        panel.submit_pick(&ctx, Box::new(|| Ok(Some(4))));
+        panel.submit_pick(&ctx, Box::new(|_| Ok(Some(2))));
+        panel.submit_pick(&ctx, Box::new(|_| Ok(Some(4))));
         assert!(panel.queued.is_some());
         assert_eq!(panel.apply_saved_visibility(&rows, &mask), "1101");
         assert!(panel.selected.is_none());
