@@ -106,7 +106,8 @@ same set of visible parts. All these changes stay in the tab.
 
 Use **Files → Export** to save the loaded **Components** tree as CSV,
 including hidden rows. Row and parent numbers distinguish repeated
-copies. Group totals include their descendants; sum only component rows
+copies. The CSV shows both total and visible counts for components and
+display triangles. Group totals include their descendants; sum only component rows
 to avoid double-counting. Visibility reflects this tab when you request
 the export. SOLIDWORKS assemblies instead export their saved Parts list.
 Neither inventory is a manufacturing BOM.
