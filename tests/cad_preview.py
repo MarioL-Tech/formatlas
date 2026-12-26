@@ -612,6 +612,58 @@ class ConversionTests(unittest.TestCase):
             with patch.dict(target, change), self.assertRaises(ValueError):
                 verify(native, note)
 
+    def test_elbow_has_two_distinct_version_23_inventory_flags(self):
+        props = [dict(segment_token="s", id=f"inventor:pmdc:feature-property#s-{i}",
+                      record_ordinal=i, save_version_major=23, type_id="284d8790d011f8d10008cabc0663dc09",
+                      kind=dict(form="boolean", name="", name_value=0, value=False)) for i in (10, 12)]
+        refs = [dict(index=i, qualified=bool(i)) for i in (11, 13, 0, 0)]
+        native = dict(pm_dc_features=[dict(segment_token="s", properties=dict(references=[None]*12+[r]))
+                                      for r in refs], pm_dc_feature_properties=props)
+        note = dict(message="The edge-naming and stored-edge joins have no archive records: archive.")
+        verify = blends["coupling_history"]
+        verify(native, note, elbow=True)
+        for obj, change in [(props[1], dict(save_version_major=24)), (refs[1], dict(index=11)),
+                            (refs[0], dict(qualified=False)), (refs[2], dict(index=13))]:
+            with patch.dict(obj, change), self.assertRaises(ValueError):
+                verify(native, note, elbow=True)
+
+    def test_elbow_requires_two_tangent_legs_and_matching_bend_radii(self):
+        c = .5**.5
+
+        def point(x, y, z=0):
+            return dict(x=x, y=y, z=z)
+
+        def cylinder(origin, axis, radius):
+            return dict(kind="cylinder", origin=origin, axis=axis, radius=radius)
+
+        def torus(center, axis, major, minor):
+            return dict(kind="torus", center=center, axis=axis, major_radius=major, minor_radius=minor)
+
+        x, diag, z = point(1, 0), point(c, c), point(0, 0, 1)
+        a, b = point(0, 0), point(20.32*c, 20.32*(1-c))
+        end = point(25.4*c, 20.32-15.24*c)
+        values = [
+            dict(kind="plane", origin=end, normal=point(-c, -c)),
+            torus(point(-13.97, 0), x, 6.096, 1.27),
+            dict(kind="plane", origin=point(-15.24, 0), normal=point(-1, 0)),
+            torus(point(24.13*c, 20.32-16.51*c), point(-c, -c), 6.096, 1.27),
+            cylinder(a, x, 7.366), cylinder(b, diag, 5.2705), cylinder(b, diag, 7.366),
+            torus(point(0, 20.32), z, 20.32, 7.366), torus(point(0, 20.32), z, 20.32, 5.2705),
+            cylinder(a, x, 5.2705),
+        ]
+        surfaces = {i: dict(geometry=dict(value=s)) for i, s in enumerate(values)}
+        geometry = dict(faces=[dict(surface=i, sense="reversed" if i in (0, 5, 8, 9) else "forward")
+                               for i in range(10)])
+        body = dict(area=dict(value=2994.970889168425), volume=dict(value=2987.2216707863))
+        verify = blends["check_elbow"]
+        with patch.dict(verify.__globals__, check_rings=Mock()):
+            verify(geometry, surfaces, body)
+            for target, change in [(end, dict(z=0, x=10)), (b, dict(y=0)), (values[7], dict(major_radius=21)),
+                                   (values[8], dict(minor_radius=5)), (values[3]["center"], dict(z=1)),
+                                   (diag, dict(x=1)), (body["area"], dict(value=2994))]:
+                with patch.dict(target, change), self.assertRaises(ValueError):
+                    verify(geometry, surfaces, body)
+
     def test_coupling_requires_opposite_outer_rounds_and_matching_integrals(self):
         axis = dict(x=1, y=0, z=0)
         values = []

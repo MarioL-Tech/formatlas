@@ -272,9 +272,11 @@ def verify_wrapper(doc, report, *, count=1):
     version = active["segment_version_major"]
     token = active["segment_token"]
     owner = root["segment_token"]
-    require(count in (1, 2, 3))
-    ordinal = {1: 4, 2: 5, 3: 6}[count]
-    if count > 1:
+    require(count in (1, 2, 3, 4))
+    ordinal = {1: 4, 2: 5, 3: 6, 4: 7}[count]
+    if count == 4:
+        require(version == 23 and active["schema"] == 42)
+    elif count > 1:
         require(version == 24 and active["schema"] == 43)
     require(version in (23, 24) and owner and token and token != owner
             and root["save_version_major"] == version
@@ -304,8 +306,13 @@ def verify_wrapper(doc, report, *, count=1):
             and link["entity_id"] == key["asm_body_key"] > 0 and key["body_ordinal"] == 0)
 
     features = doc["design"]["features"]
-    require([f["definition"]["operation"]["kind"] for f in features]
-            == ["native"]*count + ["datum"]*7 + ["sketch"]*(3 if count == 3 else 1))
+    operations = [f["definition"]["operation"]["kind"] for f in features]
+    if count == 4:
+        require(operations == ["native", "sketch", "native", "datum", "native", "native"]
+                + ["datum"]*7 + ["sketch"]*2)
+        features = [features[i] for i in (0, 2, 4, 5)]
+    else:
+        require(operations == ["native"]*count + ["datum"]*7 + ["sketch"]*(3 if count == 3 else 1))
     kind = "InventorClass:" + "0"*32
     expected = [
         ("feature.operation-graph-open", f"{count} typed Inventor feature record(s) have an operation graph that is "
@@ -322,14 +329,15 @@ def verify_wrapper(doc, report, *, count=1):
     for i, (feature, source, history, state) in enumerate(zip(
             features[:count], native["pm_dc_features"], native["feature_history_states"],
             native["history_states"], strict=True)):
-        suffix = f"{owner}-{12+i}"
+        record = (12, 13, 15, 16)[i] if count == 4 else 12+i
+        suffix = f"{owner}-{record}"
         after = 2*i+1
         require(feature["suppressed"] == {"kind": "literal", "value": False}
                 and feature["definition"]["operation"]["value"]["kind"] == "inventor:" + kind
                 and feature["id"] == f"inventor:design:feature#{suffix}"
                 and feature["native_ref"] == source["id"] == history["feature"] == f"inventor:pmdc:feature#{suffix}"
                 and source["segment_token"] == owner and source["save_version_major"] == version
-                and source["record_ordinal"] == 12+i and source["state"] == 0
+                and source["record_ordinal"] == record and source["state"] == 0
                 and source["header"]["source_index"] == history["source_index"]
                 and history["source_index"] not in sources
                 and history["kind"] == "native:" + kind and history["status"] == "bound"
@@ -408,20 +416,26 @@ def check_washer(surfaces, body):
             and math.isclose(area, body["area"]["value"], rel_tol=1e-8))
 
 
-def coupling_history(native, warning):
+def coupling_history(native, warning, *, elbow=False):
     # The converter requests an edge inventory for any nonzero slot 12.
-    # Here the sole such reference is a Boolean, not a selected edge.
+    # Here each such reference is a Boolean, not a selected edge.
     require(warning["message"] == "The edge-naming and stored-edge joins have no archive records: archive.")
-    first, second = native["pm_dc_features"]
-    ref = first["properties"]["references"][12]
-    require(ref["qualified"] is True and ref["index"] > 0
-            and second["properties"]["references"][12] == {"index": 0, "qualified": False})
-    token = first["segment_token"]
+    features = native["pm_dc_features"]
+    refs = [feature["properties"]["references"][12] for feature in features]
+    n = 2 if elbow else 1
+    require(len(refs) == 2*n and refs[n:] == [{"index": 0, "qualified": False}]*n
+            and len({ref["index"] for ref in refs[:n]}) == n)
+    for ref in refs[:n]:
+        coupling_flag(native, features[0]["segment_token"], ref, 23 if elbow else 24)
+
+
+def coupling_flag(native, token, ref, version):
+    require(ref["qualified"] is True and ref["index"] > 0)
     ordinal = ref["index"] - 1
     prop, = (p for p in native["pm_dc_feature_properties"]
              if p["segment_token"] == token and p["record_ordinal"] == ordinal)
     require(prop["id"] == f"inventor:pmdc:feature-property#{token}-{ordinal}"
-            and prop["save_version_major"] == 24 and prop["type_id"] == "284d8790d011f8d10008cabc0663dc09"
+            and prop["save_version_major"] == version and prop["type_id"] == "284d8790d011f8d10008cabc0663dc09"
             and prop["kind"] == {"form": "boolean", "name": "", "name_value": 0, "value": False}
             and prop["kind"]["value"] is False)
 
@@ -444,12 +458,95 @@ def check_coupling(surfaces, body):
                 and math.isclose(s["center"]["x"], x, abs_tol=1e-10, rel_tol=0)
                 and all(s["center"][k] == inner["origin"][k] for k in ("y", "z")))
     require(all(s["axis"] == axis for s in (inner, outer, low, high)))
+    coupling_integrals(body, r, R, h, f)
+
+
+def coupling_integrals(body, r, R, h, f):
+    # The annular bend has the same integrals as its unrolled centerline.
+    a = R-f
     # Integrate each rounded end with outside radius a + sqrt(f² - x²).
     pi = math.pi
     volume = pi*((R*R-r*r)*(h-2*f) + 2*f*(a*a-r*r + pi*a*f/2 + 2*f*f/3))
     area = 2*pi*(a*a-r*r + r*h + R*(h-2*f) + pi*a*f + 2*f*f)
     require(math.isclose(volume, body["volume"]["value"], rel_tol=1e-8)
             and math.isclose(area, body["area"]["value"], rel_tol=1e-8))
+
+
+def check_elbow(geometry, surfaces, body):
+    """Two tangent legs joined by a 45-degree circular sweep in the XY plane."""
+    def xyz(p):
+        return p["x"], p["y"], p["z"]
+
+    def shift(p, axis, distance):
+        return tuple(v + d*distance for v, d in zip(p, axis))
+
+    faces = geometry["faces"]
+    values = [surfaces[face["surface"]]["geometry"]["value"] for face in faces]
+    require([face["sense"] for face in faces] ==
+            ["reversed" if i in (0, 5, 8, 9) else "forward" for i in range(10)])
+    require([s["kind"] for s in values] == ["plane", "torus", "plane", "torus", "cylinder",
+            "cylinder", "cylinder", "torus", "torus", "cylinder"])
+    end, first, start, last, outer, bore2, outer2, bend, bore, bore1 = values
+    c = math.sqrt(.5)
+    x, diagonal, z = (1, 0, 0), (c, c, 0), (0, 0, 1)
+    require([xyz(s["axis"] if "axis" in s else s["normal"]) for s in values]
+            == [(-c, -c, 0), x, (-1, 0, 0), (-c, -c, 0), x, diagonal, diagonal, z, z, x])
+    r, R, radius = bore["minor_radius"], bend["minor_radius"], bend["major_radius"]
+    f = first["minor_radius"]
+    require(0 < r < R-f < R < radius and f == last["minor_radius"]
+            and bend["center"] == bore["center"] and radius == bore["major_radius"]
+            and all(math.isclose(s["major_radius"], R-f, rel_tol=1e-12) for s in (first, last)))
+    center = xyz(bend["center"])
+    a = shift(center, (0, -1, 0), radius)
+    b = shift(center, (c, -c, 0), radius)
+    left = shift(xyz(first["center"]), x, -f)
+    right = shift(xyz(last["center"]), diagonal, f)
+    l1, l2 = math.dist(left, a), math.dist(b, right)
+    require(min(l1, l2) > f and math.dist(shift(left, x, l1), a) < 1e-9
+            and math.dist(shift(b, diagonal, l2), right) < 1e-9)
+    for plane, point, axis in ((start, left, x), (end, right, diagonal)):
+        require(abs(sum((u-v)*w for u, v, w in zip(xyz(plane["origin"]), point, axis))) < 1e-9)
+    for s, point, axis, size in ((outer, a, x, R), (bore1, a, x, r),
+                                (outer2, b, diagonal, R), (bore2, b, diagonal, r)):
+        origin = xyz(s["origin"])
+        require(math.isclose(s["radius"], size, rel_tol=1e-12)
+                and math.dist(shift(origin, axis, (point[0]-origin[0])/axis[0]), point) < 1e-9)
+    coupling_integrals(body, r, R, l1 + radius*math.pi/4 + l2, f)
+
+    # Each ring is a full circle shared by exactly two adjacent trims.
+    rings = [(left, r, x), (left, R-f, x), (xyz(first["center"]), R, x),
+             (a, R, x), (a, r, x), (b, R, diagonal), (b, r, diagonal),
+             (xyz(last["center"]), R, diagonal), (right, R-f, diagonal), (right, r, diagonal)]
+    joins = [(9, 8), (1, 2), (0, 1), (8, 7), (3, 2), (9, 6), (5, 7), (5, 3), (6, 4), (0, 4)]
+    check_rings(geometry, rings, joins)
+
+
+def check_rings(geometry, rings, joins):
+    loops, uses, edges, curves = (indexed(geometry[k]) for k in ("loops", "coedges", "edges", "curves"))
+    pairs = [[] for _ in rings]
+    senses = ("fr", "ff", "fr", "ff", "rr", "rf", "rr", "ff", "rr", "rf")
+    for face, pair, signs in zip(geometry["faces"], joins, senses, strict=True):
+        for loop, i, sign in zip(face["loops"]["loops"], pair, signs, strict=True):
+            entry = loops.pop(loop)
+            use, = entry["boundary"]["coedges"]
+            side = uses.pop(use)
+            require(entry["face"] == face["id"] and entry["boundary"]["kind"] == "ring"
+                    and side["owner_loop"] == loop and side["sense"] == ("forward" if sign == "f" else "reversed"))
+            pairs[i].append(side)
+    for i, ((a, b), (point, radius, axis)) in enumerate(zip(pairs, rings)):
+        require(a["edge"] == b["edge"] and a["radial_next"] == b["id"] and b["radial_next"] == a["id"]
+                and {a["sense"], b["sense"]} == {"forward", "reversed"})
+        edge = edges.pop(a["edge"])
+        lo, hi = edge["carrier"]["param_range"]
+        curve = curves.pop(edge["carrier"]["curve"])["geometry"]
+        s = curve["value"]
+        require(edge["ends"]["start"] == edge["ends"]["end"] and abs(hi-lo-math.tau) < 1e-10
+                and curve["kind"] == "solved" and s["kind"] == "circle"
+                and abs(s["radius"]-radius) < 1e-9
+                and math.dist(point, [s["center"][k] for k in "xyz"]) < 1e-9
+                and tuple(s["axis"][k] for k in "xyz") ==
+                (tuple(-x for x in axis) if i in (2, 5, 6, 8, 9) else axis))
+    require(not (loops or uses or edges or curves))
 
 
 def cone_trim(curve, interval, ends, side, radius, slope, height):
@@ -559,10 +656,10 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
             and len({(g["segment_token"], g["parent_reference"]) for g in graphics.values()}) == 1
             and len({g["surface_reference"] for g in graphics.values()}) == len(faces))
     kinds = {"plane": 1161822208, "cylinder": 1178599424}
-    if states == 2:
-        require(version == 24)
+    if states in (2, 4):
+        require(version == (23 if states == 4 else 24))
         kinds["torus"] = 1279262720
-    if version == 23 or states == 3:
+    elif version == 23 or states == 3:
         kinds["cone"] = 1212153856
     for face in entities["faces"]:
         name, carrier = face["face"], face["carrier"]
@@ -584,13 +681,17 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
     if states == 3:
         require(version == 24 and step["CONICAL_SURFACE"] == 1)
         check_collar(geometry, faces, surfaces)
-    if states == 2:
-        require(len(faces) == len(surfaces) == 6 and step["TOROIDAL_SURFACE"] == 2
-                and all(sum(s["geometry"]["value"]["kind"] == k for s in surfaces.values()) == 2
+    if states in (2, 4):
+        require(len(faces) == len(surfaces) == 2 + 2*states and step["TOROIDAL_SURFACE"] == states
+                and all(sum(s["geometry"]["value"]["kind"] == k for s in surfaces.values()) == (2 if k == "plane" else states)
                         for k in kinds))
         warnings = [l for l in report["decode_report"]["losses"]
                     if l["code"]["value"]["code"] == "feature.edge-inventory-unavailable"]
-        if warnings:
+        if states == 4:
+            warning, = warnings
+            coupling_history(native, warning, elbow=True)
+            check_elbow(geometry, surfaces, body)
+        elif warnings:
             warning, = warnings
             coupling_history(native, warning)
             check_coupling(surfaces, body)

@@ -631,6 +631,8 @@ def wrapper_states(step):
     # Distinct candidate profiles, not a general rule for Inventor history.
     if step.get("CONICAL_SURFACE"):
         return 3
+    if step.get("TOROIDAL_SURFACE") == 4:
+        return 4
     return 2 if step.get("TOROIDAL_SURFACE") else 1
 
 
@@ -831,16 +833,18 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
                             "native.inventor.feature_history_states": 3, "native.inventor.history_states": 3,
                         }.items())):
                     return False
-            elif states == 2:
-                if "feature.edge-inventory-unavailable" in codes:
-                    if step.get("CIRCLE") != 6 or step.get("VERTEX_LOOP"):
+            elif states in (2, 4):
+                faces = 2 + 2*states
+                if states == 4 or "feature.edge-inventory-unavailable" in codes:
+                    if step.get("CIRCLE") != faces or step.get("VERTEX_LOOP"):
                         return False
                     decode_policy = INVENTOR_COUPLING
-                if (not all(step.get(k) == 2 for k in ("PLANE", "CYLINDRICAL_SURFACE", "TOROIDAL_SURFACE"))
+                if (step.get("PLANE") != 2 or step.get("CYLINDRICAL_SURFACE") != states
+                        or step.get("TOROIDAL_SURFACE") != states
                         or any(model.get(k) != n for k, n in {
-                            "faces": 6, "edges": 6, "vertices": 6, "loops": 12, "coedges": 12,
+                            "faces": faces, "edges": faces, "vertices": faces, "loops": 2*faces, "coedges": 2*faces,
                             "procedural_curves": 0, "procedural_surfaces": 0,
-                            "native.inventor.feature_history_states": 2, "native.inventor.history_states": 2,
+                            "native.inventor.feature_history_states": states, "native.inventor.history_states": states,
                         }.items())):
                     return False
             elif step.get("PLANE", 0) + step.get("CYLINDRICAL_SURFACE", 0) != model["faces"]:
@@ -1057,7 +1061,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
             if chamfer:
                 chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
-            args.append(face_checks(entities, result, body["body"], {}, chamfer or states == 2,
+            args.append(face_checks(entities, result, body["body"], {}, chamfer or states in (2, 4),
                                     shared_planes=legacy or bool(relations),
                                     shared_cylinders=extension == "ipt", single_cone=thread or states == 3))
         elif extension == "ipt" and inventor_blend_count(result):

@@ -75,6 +75,17 @@ an edge selection. Do not replay either feature. Check the original
 coaxial surfaces, round locations and integrated area and volume, then
 verify all six transferred faces. This preview is geometry only.
 
+### Four-state side couplings
+
+The version-23 side coupling has a 45° bend between two straight legs.
+Check the four native features separately from interleaved sketch and
+datum records. Both nonzero inventory references must resolve to distinct
+local Boolean properties. Match the current body, all ten keyed face
+boxes and the circular joins between adjacent trims. Check tangency and
+integrate the annular section along the straight and curved centerline,
+including the rounded ends. The preview shows the verified saved solid,
+not replayed features or native dimensions.
+
 ### Three-state split taper collars
 
 The version-24 flywheel taper collar has three bound features and a
