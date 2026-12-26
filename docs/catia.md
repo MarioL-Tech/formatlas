@@ -77,6 +77,13 @@ a self-contained STEP file from the original application.
   and vertex references. Keep the original triangles, including those
   around the transverse opening. Neither the assembly nor a separate
   mesh is needed.
+- A V5R21 support with two stepped shafts uses a direct Solid and an
+  empty construction set. Its one-byte handles refer to long coordinate
+  and normal tables. Follow the selected CGM shell and check all 18
+  faces, 22 loops, 36 edges and 24 vertices. Match the shaft stations
+  on both ends of each half-cylinder and check the stored normal words.
+  Keep the original display triangles. The support opens on its own;
+  this does not add assembly geometry to CATProduct.
 - For the ring layouts, verify the main body's single Solid or its
   current fillet after a pocket, plus a separate coordinate system
   with origin, labelled axes and three planes. Only the part is drawn.

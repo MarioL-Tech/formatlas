@@ -203,6 +203,50 @@ class SocketDisplay(unittest.TestCase):
 
 
 class SavedDisplay(unittest.TestCase):
+    def test_support_short_handles_with_long_word_tables_and_a_planar_suffix(self):
+        coords = (b"\xff\xff\2\0\1" + pack("<BIx", 184, 176) + bytes(46)
+                  + b"\xff" + pack("<I", 552) + pack("<3f", 1., 2., 3.)*184)
+        normals = b"\xff" + pack("<I", 352) + bytes(704+88)
+        data = coords + normals + pack("<f", .1) + b"\0\4\2\x0a"
+        points, pos = reader.positions(data, support=True)
+        self.assertEqual(points, [(1., 2., 3.)]*184)
+        self.assertEqual(pos, len(coords))
+        self.assertEqual(reader.packed_normals(data, pos, support=True), [(1., 0., 0.)]*176)
+        for options in ({}, dict(planar=True), dict(pad=True)):
+            with self.assertRaises(ValueError):
+                reader.positions(data, **options)
+        for index in (5, 6, 10, 57, 58, pos, pos+1):
+            bad = bytearray(data)
+            bad[index] ^= 1
+            with self.assertRaises(ValueError):
+                _, offset = reader.positions(bad, support=True)
+                reader.packed_normals(bad, offset, support=True)
+
+    def test_support_cylinder_preserves_both_levels_and_signed_normal_words(self):
+        from types import SimpleNamespace
+        wall = SimpleNamespace(origin=(0., 0., 0.), radius=2.)
+        points, normals, tags, cells = [], [], [], []
+        for i in range(10):
+            angle = i*math.pi/9
+            n = (0., math.cos(angle), math.sin(angle))
+            axis = max(range(3), key=lambda k: abs(n[k]))
+            for x in (1., 3.):
+                points.append(struct.unpack("<3f", pack("<3f", x, 2*n[1], 2*n[2])))
+                tags.append(2*axis + (n[axis] < 0))
+                normals.append(tuple(math.trunc(v*32767)/32767 for v in n))
+            if i:
+                a = 2*i
+                cells.extend([(a-2, a-1, a), (a, a-1, a+1)])
+        def verify():
+            cgm.Support.stations(wall, cells, points, tags, normals)
+        verify()
+        for items, bad in ((points, (1., 2., 0.1)), (points, points[1]),
+                           (normals, (0., 1., 1/32767)), (cells, (0, 1, 4))):
+            old, items[0] = items[0], bad
+            with self.assertRaises(ValueError):
+                verify()
+            items[0] = old
+
     def test_planar_short_coordinates_without_curved_handles(self):
         good = fixture(planar=True)
         rep, surf, layout, mixed = reader.representation(good)
