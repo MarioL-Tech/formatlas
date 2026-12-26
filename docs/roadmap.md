@@ -228,6 +228,17 @@ Keep measurement pins temporary and tab-local by default.
   on a synthetic 2,880,000-triangle grid and checked 40 bursts of 101
   requests with three final hits and one miss per round. Non-GUI checks
   only. Dropping stale answers does not interrupt an active scan.
+- **CAD-11 — bounding boxes for component picks (#126):** for at least
+  4,096 triangles, bound groups of 256 on demand in the pick worker.
+  Compare the current ray with the transformed boxes, then test only
+  visible triangles in the surviving ranges, in original order.
+  Matched the previous scan on 12,000 rays across two IAM displays,
+  including sections, visibility changes and separated placements.
+  Mean CPU time changed from 397 to 57 µs on the yaw unit and 99 to
+  26 µs on the battery lid. On a spatially ordered 2.88M-triangle grid,
+  the first pick took 16 instead of 50 ms; subsequent median 0.07 ms.
+  Shuffling triangles across all parts made median scans 13–17% slower.
+  These are CPU checks, not frame rate, GUI latency or opening times.
 - **CAD-11 — component properties (#116):** the 3D tree identifies the
   selected occurrence by row and path, counts visible descendants and
   shows display triangle totals. On STEP, **Measure selection** checks
