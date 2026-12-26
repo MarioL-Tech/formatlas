@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `39a69ac` (#138), the package passed 203 Rust and 161 Python
+At `26df196` (#139), the package passed 203 Rust and 163 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -58,9 +58,10 @@ source bytes. No window is created. The desktop gate is still open.
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
-test build, not a window or the installed GUI. Rebuilt with the current
-helpers at #138, it matched all 80 earlier outcomes plus two Inventor
-couplings (6,860 and 9,050 triangles). Of 82 inputs, 34 returned
+test build, not a window or the installed GUI. With the #139 helper
+and unchanged Rust loader, all 82 earlier outcomes matched, including
+the two Inventor couplings. The new CATIA washer opened and the
+companion panel remained refused. Of 84 inputs, 35 returned
 indexed meshes, five returned triangle files, three SOLIDWORKS assemblies
 had meshes and one had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -68,11 +69,12 @@ space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 34 refusals comprise 22 invalid-file
-controls and 12 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+Source hashes were unchanged. The 35 refusals comprise 22 invalid-file
+controls and 13 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
 panel CATProduct, multi-component Fusion, stale SolidCraft, required
 3MF extensions, the CATIA spur gear, Inventor pivot pin, robot part 3
-and NX MTC plate and box. A refusal checks the boundary, not format support.
+and NX MTC plate and box, plus the panel CATPart. A refusal checks
+the boundary, not format support.
 
 ## Next and blocked
 
@@ -1104,7 +1106,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   sample without changing any position. Six of 14 public parts open;
   the two supplied displays remain byte-identical.
 
-- **CAD-12 — V5R21 chamfered ring (research, not enabled).** The
+- **CAD-12 — V5R21 chamfered ring (#139).** The
   [PBL 484 second part](https://github.com/temisAP/PBL_paneles/tree/07ef71bb2f4a2e7874bf0c120b3a9b9f679a66de/48/484)
   has one visible allocation, 14210. In an isolated diagnostic read,
   the part's current tool (9) selects Chamfer 84 → Solid 85, with
@@ -1116,13 +1118,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   triangles paired; the signed volume agreed with the independent
   polygonal profile within 0.0000001 mm³. All 684 curved triangle
   corners agreed with outward profile normals within 0.000078.
-  The generic cone sign instead gives opposite normals: establish
-  the carrier and shell orientation rule before using this layout.
-  The outer directory also has an unnamed zero-length entry backed
-  by 422 physical bytes. The diagnostic bypassed that length check;
-  it is not a valid import. Verify directory ownership, the extra
-  part metadata stream, appearance groups and visual flags before
-  admission. Do not ignore unnamed extents or flip normals on error.
+  Both native cone frames are left-handed with negative shell sense.
+  Verified each half-turn interval and outward normal, not a fallback
+  on failed alignment. The 422-byte range belongs to unnamed record
+  one, separate from the 55 named entries. Checked both directory
+  copies, all parent tables, the extra one-byte metadata companion,
+  active scene and visual packets. Packed triangle order and winding
+  matched. Refused 2,055 targeted changes. Both supplied CATParts
+  remained byte-identical. No graphical tests during recovery.
+  Two smaller public washers with 200 handles have a different scene,
+  tag ceiling and visual catalogue. They remain unsupported.
 
 - **CAD-12 — CATIA FTC-09 remains blocked:** only two of the eight
   visible allocation ends match the saved scene. Walking both declared
