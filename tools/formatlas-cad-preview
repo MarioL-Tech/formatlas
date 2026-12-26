@@ -807,10 +807,22 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         if wrapper_candidate(report):
             # Provisional only: never use the inferred feature output.
             # Require an independent, current body link before tessellation.
-            if (blends or len(decode_losses) != len(INVENTOR_WRAPPER)
-                    or {l["code"]["value"]["code"] for l in decode_losses} != {x[1] for x in INVENTOR_WRAPPER}
-                    or not 1 <= model["faces"] <= FACE_LIMIT
-                    or step.get("PLANE", 0) + step.get("CYLINDRICAL_SURFACE", 0) != model["faces"]):
+            codes = [l["code"]["value"]["code"] for l in decode_losses]
+            rounded = step.get("TOROIDAL_SURFACE", 0) != 0
+            if rounded:
+                if (not all(step.get(k) == 2 for k in ("PLANE", "CYLINDRICAL_SURFACE", "TOROIDAL_SURFACE"))
+                        or any(model.get(k) != n for k, n in {
+                            "faces": 6, "edges": 6, "vertices": 6, "loops": 12, "coedges": 12,
+                            "procedural_curves": 0, "procedural_surfaces": 0,
+                            "native.inventor.feature_history_states": 2, "native.inventor.history_states": 2,
+                        }.items())):
+                    return False
+            elif step.get("PLANE", 0) + step.get("CYLINDRICAL_SURFACE", 0) != model["faces"]:
+                return False
+            if (blends or not 1 <= model["faces"] <= FACE_LIMIT
+                    or len(codes) != len(INVENTOR_WRAPPER) + int(rounded)
+                    or codes.count("feature.result-body-assumed") != (2 if rounded else 1)
+                    or set(codes) != {x[1] for x in INVENTOR_WRAPPER}):
                 return False
             decode_policy = INVENTOR_WRAPPER
         elif normalized_inventor(report):
@@ -971,6 +983,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
         relations = native_relations(result) if extension == "ipt" else []
         thread = extension == "ipt" and bool(thread_notes(result))
         wrapper = extension == "ipt" and wrapper_candidate(result)
+        rounded = wrapper and result["export"]["census"]["counts"].get("TOROIDAL_SURFACE") == 2
         if legacy or relations or thread or wrapper or (extension == "ipt" and parameter_units(result)):
             body, = measured["measure"]["bodies"]
             entities = measure(report, extension, "--faces")
@@ -1001,7 +1014,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                 doc = inventor_blends.read_geometry(result)
                 version = 24
                 if wrapper:
-                    version = inventor_blends.verify_wrapper(doc, result)
+                    version = inventor_blends.verify_wrapper(doc, result, rounded=rounded)
                     if measured["measure"]["document"]["unavailable"] and not repeated_moment(
                             measured["measure"]["document"], body):
                         sys.exit(UNSUPPORTED)
@@ -1013,11 +1026,12 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                     if not repeated_moment(measured["measure"]["document"], body):
                         sys.exit(UNSUPPORTED)
                     version = 23
-                inventor_blends.verify_scale(doc, result, measured["measure"], faces, tight_bounds, version=version)
+                inventor_blends.verify_scale(doc, result, measured["measure"], faces, tight_bounds,
+                                             version=version, rounded=rounded)
             if chamfer:
                 chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
-            args.append(face_checks(entities, result, body["body"], {}, chamfer,
+            args.append(face_checks(entities, result, body["body"], {}, chamfer or rounded,
                                     shared_planes=legacy or bool(relations),
                                     shared_cylinders=extension == "ipt", single_cone=thread))
         elif extension == "ipt" and inventor_blend_count(result):

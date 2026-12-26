@@ -262,7 +262,7 @@ def verify_symmetry(doc, report, warnings):
             and {(w["code"]["value"]["code"], w["message"]) for w in warnings} == expected)
 
 
-def verify_wrapper(doc, report):
+def verify_wrapper(doc, report, *, rounded=False):
     """Bind the saved solid without inferring which operation produced it."""
     native = doc["native"]["inventor"]
     root, = native["pm_dc_model_roots"]
@@ -272,11 +272,15 @@ def verify_wrapper(doc, report):
     version = active["segment_version_major"]
     token = active["segment_token"]
     owner = root["segment_token"]
+    count = 2 if rounded else 1
+    ordinal = 5 if rounded else 4
+    if rounded:
+        require(version == 24 and active["schema"] == 43)
     require(version in (23, 24) and owner and token and token != owner
             and root["save_version_major"] == version
             and root["brep_segment"] == segment["display_name"] == "PmBRepSegment"
             and segment["id"] == f"inventor:rse:segment-meta#{token}"
-            and active["header_state"] == 0 and active["record_ordinal"] == 4
+            and active["header_state"] == 0 and active["record_ordinal"] == ordinal
             and active["history_reference"] == active["selected_key"] + 1
             and not native["property_set_issues"])
 
@@ -295,42 +299,52 @@ def verify_wrapper(doc, report):
             and link["type_id"] == "21750fccd1112780e38619962259017a"
             and link["segment_token"] == token and link["record_ordinal"] == 2
             and link["selection_source"] == 2 and link["state"] == 0
-            and link["body"] == {"index": 5, "qualified": True}
-            and active["selected_key"] == 0x80000005 and link["entity_type"] == active["schema"]
+            and link["body"] == {"index": ordinal+1, "qualified": True}
+            and active["selected_key"] == 0x80000001+ordinal and link["entity_type"] == active["schema"]
             and link["entity_id"] == key["asm_body_key"] > 0 and key["body_ordinal"] == 0)
 
-    source, = native["pm_dc_features"]
-    history, = native["feature_history_states"]
-    state, = native["history_states"]
     features = doc["design"]["features"]
     require([f["definition"]["operation"]["kind"] for f in features]
-            == ["native"] + ["datum"]*7 + ["sketch"])
-    feature = features[0]
+            == ["native"]*count + ["datum"]*7 + ["sketch"])
     kind = "InventorClass:" + "0"*32
-    require(feature["suppressed"] == {"kind": "literal", "value": False}
-            and feature["definition"]["operation"]["value"]["kind"] == "inventor:" + kind
-            and feature["id"] == f"inventor:design:feature#{owner}-12"
-            and feature["native_ref"] == source["id"] == history["feature"] == f"inventor:pmdc:feature#{owner}-12"
-            and source["segment_token"] == owner and source["save_version_major"] == version
-            and source["record_ordinal"] == 12 and source["state"] == 0
-            and source["header"]["source_index"] == history["source_index"]
-            and history["kind"] == "native:" + kind and history["status"] == "bound"
-            and history["state_before"] == 0 and state["ordinal"] == 1
-            and state["identifier"] == active["delta_state"] > 0
-            and history["state_after"] == {"ordinal": 1, "state_id": state["identifier"]})
-    expected = {
-        "feature.result-body-assumed": f"Feature {feature['id']} result is read as the sole body "
-                                       f"{key['body']} of naming-bound history state 1.",
-        "feature.operation-graph-open": "1 typed Inventor feature record(s) have an operation graph that is "
-            "not closed: each is retained as a native record, has no history placement, has a chamfer edge "
-            "group that is unresolved, or is typed with a native profile or section selection.",
-        "feature.native-class-unrecognized": "Retained 1 feature(s) of unrecognized feature-label class "
-                                             + "0"*32 + " as native.",
-        "metadata.property-unmapped": "Retained 1 property value(s) without neutral metadata mapping.",
-    }
-    warnings = [l for l in report["decode_report"]["losses"] if l["code"]["value"]["code"] in expected]
-    require(len(warnings) == len(expected)
-            and {l["code"]["value"]["code"]: l["message"] for l in warnings} == expected)
+    expected = [
+        ("feature.operation-graph-open", f"{count} typed Inventor feature record(s) have an operation graph that is "
+         "not closed: each is retained as a native record, has no history placement, has a chamfer edge "
+         "group that is unresolved, or is typed with a native profile or section selection."),
+        ("feature.native-class-unrecognized", f"Retained {count} feature(s) of unrecognized feature-label class "
+         + "0"*32 + " as native."),
+        ("metadata.property-unmapped", "Retained 1 property value(s) without neutral metadata mapping."),
+    ]
+    # Naming-bound states occupy odd ordinals. Check each link, not just
+    # the last warning, and require the final state to be current.
+    previous = 0
+    sources = set()
+    for i, (feature, source, history, state) in enumerate(zip(
+            features[:count], native["pm_dc_features"], native["feature_history_states"],
+            native["history_states"], strict=True)):
+        suffix = f"{owner}-{12+i}"
+        after = 2*i+1
+        require(feature["suppressed"] == {"kind": "literal", "value": False}
+                and feature["definition"]["operation"]["value"]["kind"] == "inventor:" + kind
+                and feature["id"] == f"inventor:design:feature#{suffix}"
+                and feature["native_ref"] == source["id"] == history["feature"] == f"inventor:pmdc:feature#{suffix}"
+                and source["segment_token"] == owner and source["save_version_major"] == version
+                and source["record_ordinal"] == 12+i and source["state"] == 0
+                and source["header"]["source_index"] == history["source_index"]
+                and history["source_index"] not in sources
+                and history["kind"] == "native:" + kind and history["status"] == "bound"
+                and history["state_before"] == after-1 and state["ordinal"] == after
+                and state["identifier"] > previous
+                and history["state_after"] == {"ordinal": after, "state_id": state["identifier"]})
+        previous = state["identifier"]
+        sources.add(history["source_index"])
+        expected.append(("feature.result-body-assumed", f"Feature {feature['id']} result is read as the sole body "
+                         f"{key['body']} of naming-bound history state {after}."))
+    require(previous == active["delta_state"])
+    codes = {code for code, _ in expected}
+    warnings = [(l["code"]["value"]["code"], l["message"]) for l in report["decode_report"]["losses"]
+                if l["code"]["value"]["code"] in codes]
+    require(sorted(warnings) == sorted(expected))
     return version
 
 
@@ -366,7 +380,35 @@ def verify_thread(doc):
             and selection["kind"]["family"] == "face_collection")
 
 
-def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24):
+def check_washer(surfaces, body):
+    """Cross-check a coaxial annulus with equal rounds on the top rims."""
+    values = [s["geometry"]["value"] for s in surfaces.values()]
+    inner, outer = sorted((s for s in values if s["kind"] == "cylinder"), key=lambda s: s["radius"])
+    low, high = sorted(s["origin"]["z"] for s in values if s["kind"] == "plane")
+    r, R = inner["radius"], outer["radius"]
+    h = high-low
+    small, large = sorted((s for s in values if s["kind"] == "torus"), key=lambda s: s["major_radius"])
+    f = small["minor_radius"]
+    require(0 < r < R and 0 < f < min(h, (R-r)/2) and f == large["minor_radius"]
+            and math.isclose(small["major_radius"], r+f, rel_tol=1e-12)
+            and math.isclose(large["major_radius"], R-f, rel_tol=1e-12))
+    for s in values:
+        axis = s["normal"] if s["kind"] == "plane" else s["axis"]
+        require(axis["x"] == axis["y"] == 0 and abs(axis["z"]) == 1)
+        if s["kind"] != "plane":
+            p = s["center"] if s["kind"] == "torus" else s["origin"]
+            require(all(p[k] == inner["origin"][k] for k in ("x", "y")))
+            if s["kind"] == "torus":
+                require(math.isclose(high-p["z"], f, rel_tol=1e-12))
+    # The two removed corners are mirror images about the mean radius.
+    circumference = math.pi*(R+r)
+    volume = circumference*((R-r)*h - (2-math.pi/2)*f*f)
+    area = circumference*(2*(R-r+h) + (math.pi-4)*f)
+    require(math.isclose(volume, body["volume"]["value"], rel_tol=1e-8)
+            and math.isclose(area, body["area"]["value"], rel_tol=1e-8))
+
+
+def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, rounded=False):
     """Match the selected ASM trims (mm) to their saved PmGraphics boxes (cm)."""
     body, = measured["bodies"]
     summary = measured["document"]
@@ -395,6 +437,9 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24):
             and len({(g["segment_token"], g["parent_reference"]) for g in graphics.values()}) == 1
             and len({g["surface_reference"] for g in graphics.values()}) == len(faces))
     kinds = {"plane": 1161822208, "cylinder": 1178599424}
+    if rounded:
+        require(version == 24)
+        kinds["torus"] = 1279262720
     if version == 23:
         kinds["cone"] = 1212153856
     for face in entities["faces"]:
@@ -414,6 +459,11 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24):
     # source carriers, then let OCCT verify each of the trims individually.
     step = report["export"]["census"]["counts"]
     require(surfaces.keys() == {f["surface"] for f in faces.values()})
+    if rounded:
+        require(len(faces) == len(surfaces) == 6 and step["TOROIDAL_SURFACE"] == 2
+                and all(sum(s["geometry"]["value"]["kind"] == k for s in surfaces.values()) == 2
+                        for k in kinds))
+        check_washer(surfaces, body)
     for kind, entity in (("plane", "PLANE"), ("cylinder", "CYLINDRICAL_SURFACE")):
         require(sum(s["geometry"]["value"]["kind"] == kind for s in surfaces.values()) == step[entity])
 
