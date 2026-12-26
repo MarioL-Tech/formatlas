@@ -130,7 +130,7 @@ metadata and each render transform. Only a single Default design view
 without decoded visibility overrides is supported. A material may refer
 to a texture path; the reader skips material data and never opens it.
 It checks mesh buffer ranges, local bounds, triangle orientation and
-connected closure per body. Geometry stays in the saved triangle
+connected closure per shell. Geometry stays in the saved triangle
 order. Limits: 64 MiB input, 24 MiB expanded scene, 256 occurrences,
 300,000 placed vertices and 300,000 triangles. Other layouts,
 incomplete caches and uncertain placements are refused.

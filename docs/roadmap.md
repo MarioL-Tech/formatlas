@@ -592,14 +592,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   across 16 body records. Verified group and child isolation, separate
   spacers and tab restoration in the packaged viewer. 17 of 80 IAMs
   now open; the other 79 outcomes are unchanged.
-- **CAD-03 — HaptHexa battery lid (research only).** The three
+- **CAD-03 — HaptHexa battery lid (#125).** The three
   occurrences each have one AmRx and one AmDc body, but the bodies
   contain one, two and four disconnected closed shells respectively.
   Matched all 3,040, 1,248 and 896 oriented triangles to separate
-  public IPT saves (125, 46 and 24 keyed faces). Do not use the
-  separate files to render the assembly. Still verify the design
-  view, seven retained constraint projections, first identity draw,
-  three unused normal variants and all seven shells independently.
+  public IPT saves (125, 46 and 24 keyed faces), including the exact
+  packed positions. The viewer opens only the assembly. Checked its
+  single design view, ten planes, seven retained projected references,
+  first identity draw, unused normal variants and all seven shells.
+  Verified all three isolation ranges and 399 picks without a GUI;
+  18 of 80 IAMs now open, the other 79 results unchanged.
 - **CAD-03 — HaptHexa Tibia (nested, blocked).** Both standalone sensor
   boards match all five LWUFRx records and four local placements under
   occurrence 31. Only the 56,840-byte board mesh appears byte-for-byte
