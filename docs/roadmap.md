@@ -925,8 +925,22 @@ passed 103 Rust, 20 Python and 23 native tests.
   changed in the 31-case CATPart comparison. Rejected 1,060 support
   alterations, 2,491 socket alterations and 182 earlier damaged inputs.
   All 346 package tests passed. GUI verification remains pending.
-  The spur gear still has unresolved face packets; the CATProduct
-  remains a structure inventory, not an interactive assembly.
+  The CATProduct remains a structure inventory, not a 3D assembly.
+- **CAD-12 — V5R21 spur gear remains blocked:** the second apparent
+  face marker is inside a packet. Starting after the packed normal
+  table gives 334 faces. Both edge tables (844 and 152 entries),
+  326 wide face indices and 664 endpoints reconcile through the end
+  of both streams. All 2,112 oriented triangles match the separate STL
+  at 1,056 distinct positions. That verifies the saved tessellation,
+  not its agreement with the native surfaces.
+  Sixteen cone normals differ by more than 0.0001. The 60 tooth flanks
+  have degree-four profiles with 21 control points at each axial end.
+  Projecting onto the monotone chord and checking the local derivative
+  bounds rules out binary32 coordinate rounding alone for 120 of 600
+  flank handles (cross-checked with de Boor and independent basis
+  evaluation). At the projected parameters 160 flank normals differ
+  by more than 0.0001 even allowing either sign. Do not silently use
+  the STL, fit replacement teeth or weaken the shared normal check.
 - **CAD-12 — V5R21 socket:** the current Pocket closes a chain of
   three Pads and two Pockets. Its visible allocation leads to 22 faces,
   24 loops, 66 two-sided edges and 44 vertices. All 640 oriented
