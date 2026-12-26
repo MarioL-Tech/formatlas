@@ -62,10 +62,10 @@ pub(super) fn occurrence(
     model: &Geometry,
     bounds: &Bounds,
     visible: Option<&[Range<usize>]>,
-    origin: Vec3,
-    direction: Vec3,
+    (origin, direction): (Vec3, Vec3),
     plane: Vec4,
     placements: Option<&[explode::Placement]>,
+    mut cancelled: impl FnMut() -> bool,
 ) -> Option<usize> {
     if model.components.is_empty() {
         return None;
@@ -82,6 +82,9 @@ pub(super) fn occurrence(
         // A block can straddle leaves. Bound the full block but only
         // scan the requested slice, with this leaf's transform.
         for block in range.start / BLOCK..range.end.div_ceil(BLOCK) {
+            if cancelled() {
+                return None;
+            }
             if model.indices.len() >= BLOCK * 16
                 && !intersects(bounds.block(model, block), transform, origin, direction)
             {
@@ -174,10 +177,10 @@ mod tests {
             model,
             &Bounds::default(),
             visible,
-            Vec3::new(x, 0.0, 2.0),
-            -4.0 * Vec3::Z,
+            (Vec3::new(x, 0.0, 2.0), -4.0 * Vec3::Z),
             plane,
             None,
+            || false,
         )
     }
 
@@ -191,10 +194,10 @@ mod tests {
                 &model,
                 &Bounds::default(),
                 None,
-                -2.0 * Vec3::Z,
-                4.0 * Vec3::Z,
+                (-2.0 * Vec3::Z, 4.0 * Vec3::Z),
                 Vec4::ZERO,
-                None
+                None,
+                || false,
             ),
             Some(1)
         );
@@ -244,10 +247,10 @@ mod tests {
                 &model,
                 &Bounds::default(),
                 visible,
-                Vec3::new(x, 0., 2.),
-                -4. * Vec3::Z,
+                (Vec3::new(x, 0., 2.), -4. * Vec3::Z),
                 Vec4::ZERO,
                 Some(&placements),
+                || false,
             )
         };
         assert_eq!(pick(-0.5, None), Some(1));
@@ -258,6 +261,31 @@ mod tests {
         assert_eq!(pick(0.5, Some(second)), Some(2));
         assert_eq!(pick(0.5, Some(&[])), None);
         assert!(click(&model, 0., None, Vec4::ZERO).is_some());
+    }
+
+    #[test]
+    fn interrupted_pick_discards_partial_hit_and_stops_building_boxes() {
+        let model = geometry(&vec![triangle(0., 0.); 4096]);
+        let bounds = Bounds::default();
+        let mut blocks = 0;
+        let hit = occurrence(
+            &model,
+            &bounds,
+            None,
+            (2. * Vec3::Z, -4. * Vec3::Z),
+            Vec4::ZERO,
+            None,
+            || {
+                blocks += 1;
+                blocks > 1
+            },
+        );
+        assert_eq!(hit, None);
+        assert_eq!(blocks, 2);
+        let cache = bounds.0.get().unwrap();
+        assert!(cache[0].get().is_some());
+        assert!(cache[1..].iter().all(|b| b.get().is_none()));
+        assert_eq!(click(&model, 0., None, Vec4::ZERO), Some(1));
     }
 
     #[test]
@@ -275,10 +303,10 @@ mod tests {
                 &model,
                 &bounds,
                 visible,
-                Vec3::new(x, 0., 2.),
-                -4. * Vec3::Z,
+                (Vec3::new(x, 0., 2.), -4. * Vec3::Z),
                 plane,
                 poses,
+                || false,
             )
         };
         let second = std::slice::from_ref(&model.components[2].indices);
@@ -302,10 +330,10 @@ mod tests {
                     &model,
                     &Bounds::default(),
                     None,
-                    z * Vec3::Z,
-                    -4.0 * Vec3::Z,
+                    (z * Vec3::Z, -4.0 * Vec3::Z),
                     Vec4::ZERO,
-                    None
+                    None,
+                    || false,
                 ),
                 expected
             );
