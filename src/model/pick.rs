@@ -71,6 +71,10 @@ pub(super) fn occurrence(
         return None;
     }
     let (origin, direction) = (origin.as_dvec3(), direction.as_dvec3());
+    // Gather a batch before testing rays so scattered vertex reads can
+    // overlap instead of waiting on the preceding triangle's branches.
+    const BATCH: usize = 3 * 64;
+    let mut positions = [Vec3::ZERO; BATCH];
     let all = 0..model.indices.len();
     let mut closest = 1.0;
     let mut element = None;
@@ -92,20 +96,25 @@ pub(super) fn occurrence(
             }
             let offset = range.start.max(block * BLOCK);
             let end = range.end.min((block + 1) * BLOCK);
-            let (triangles, _) = model.indices[offset..end].as_chunks::<3>();
-            for (i, &triangle) in triangles.iter().enumerate() {
-                let vertices = triangle.map(|index| {
-                    let [x, y, z, ..] = model.vertices[index as usize];
-                    ((Vec3::new(x, y, z) + transform.truncate()) * transform.w).as_dvec3()
-                });
-                let Some((t, point)) = ray_triangle(origin, direction, vertices, closest) else {
-                    continue;
-                };
-                if plane.dot(point.as_vec3().extend(1.0)) > 0.0 {
-                    continue;
+            for (batch, chunk) in model.indices[offset..end].chunks(BATCH).enumerate() {
+                let points = &mut positions[..chunk.len()];
+                for (p, &index) in points.iter_mut().zip(chunk) {
+                    *p = Vec3::from_slice(&model.vertices[index as usize]);
                 }
-                closest = t;
-                element = Some(offset + i * 3);
+                let (triangles, _) = points.as_chunks::<3>();
+                for (i, &triangle) in triangles.iter().enumerate() {
+                    let vertices =
+                        triangle.map(|p| ((p + transform.truncate()) * transform.w).as_dvec3());
+                    let Some((t, point)) = ray_triangle(origin, direction, vertices, closest)
+                    else {
+                        continue;
+                    };
+                    if plane.dot(point.as_vec3().extend(1.0)) > 0.0 {
+                        continue;
+                    }
+                    closest = t;
+                    element = Some(offset + batch * BATCH + i * 3);
+                }
             }
         }
     }
@@ -182,6 +191,24 @@ mod tests {
             None,
             || false,
         )
+    }
+
+    #[test]
+    fn partial_batches_preserve_row_offsets_and_first_hit_on_ties() {
+        let mut triangles = vec![triangle(0., -0.5); 270];
+        triangles[0] = triangle(0., 1.);
+        triangles[67] = triangle(0., 0.5);
+        triangles[68] = triangles[67];
+        triangles[269] = triangle(0., 0.75);
+        let model = geometry(&triangles);
+        let pick = |end: usize| {
+            let range = 3 * 4..3 * end;
+            click(&model, 0., Some(std::slice::from_ref(&range)), Vec4::ZERO)
+        };
+        assert_eq!(pick(67), Some(5));
+        assert_eq!(pick(69), Some(68));
+        assert_eq!(pick(269), Some(68));
+        assert_eq!(pick(270), Some(270));
     }
 
     #[test]
