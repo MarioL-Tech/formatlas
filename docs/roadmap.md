@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `da84c0f` (#144), the package passed 207 Rust and 165 Python
+At `6c88deb` (#145), the package passed 207 Rust and 167 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -58,14 +58,16 @@ source bytes. No window is created. The desktop gate is still open.
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
-test build, not a window or the installed GUI. Rebuilt at #143, all
-92 earlier outcomes matched. Three public binary STLs and a two-layer
+test build, not a window or the installed GUI. At #145 all 97 earlier
+outcomes matched, including the 348-triangle stepped support. The
+new CATIA box returned 12 triangles without measurement authority;
+a different 17-face CATPart was refused. Three public binary STLs and a two-layer
 test mesh opened, and a nonfinite last coordinate was refused.
 Three colored STEP assemblies had the
 expected color counts and identical vertex, index and color arrays
 on reopening. The front and rear SOLIDWORKS axles
 returned 698 and 4,832 triangles. KUKA returned eight structure rows
-without geometry. Of 97 inputs, 40 returned indexed meshes, nine
+without geometry. Of 99 inputs, 41 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -73,11 +75,11 @@ space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 36 refusals comprise 23 invalid-file
-controls and 13 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+Source hashes were unchanged. The 37 refusals comprise 23 invalid-file
+controls and 14 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
 panel CATProduct, multi-component Fusion, stale SolidCraft, required
 3MF extensions, the CATIA spur gear, Inventor pivot pin, robot part 3
-and NX MTC plate and box, plus the panel CATPart. A refusal checks
+and NX MTC plate and box, plus the panel and 17-face CATParts. A refusal checks
 the boundary, not format support.
 
 For exact-size binary STL, #143 reads up to 1,024 triangles at once.
@@ -1007,17 +1009,27 @@ passed 103 Rust, 20 Python and 23 native tests.
 
 ### CATIA saved graphics
 
-- **CAD-12 — PBL planar Pad candidate, not yet supported:** at
+- **CAD-12 — PBL planar Pad (#145):** at
   `temisAP/PBL_paneles` revision `07ef71bb2f4a2e7874bf0c120b3a9b9f679a66de`,
-  the isolated planar mesh reader accepts the graphics payload of
+  the complete reader opens the saved display in
   `40_M/40_M_01.CATPart`. Independently checked eight corners, six faces,
   12 outward triangles, 36 paired directed segments, area 1,120,000 mm²
   and volume 80,000,000 mm³. The part names Pad 44 as current feature;
   tool 4 points through its result to Solid 45. The additional empty
   display group 3 belongs to a GSMTool with sketch 16, not an empty
-  feature list. Verify its visibility, ownership of CGM allocation 655
-  and all scene records before accepting the document. The complete file
-  still fails the reader; do not infer a shown solid from the mesh alone.
+  feature list. Verified the hidden sketch, visible tool, Pad profile,
+  both body references (528 and 655) to solid 542, the shell's six
+  planes and loops, 24 curve owners and edge incidence. Rejected 812
+  targeted alterations and eight truncations. Changes to secondary
+  list tokens are not covered by the owner check. Rechecked 14 NIST,
+  both supplied and 23 other public outcomes. No general Pad support.
+- **CAD-12 — PBL sleeve, still refused:** in `42/424/424_07.CATPart`
+  the Shaft output feeds two successive Thread features. Allocation
+  37640 selects six native faces. All 184 triangles pair, but radial
+  normal error exceeds 0.0001 on 12 of 52 outer and 24 of 40 inner
+  handles (maximum 0.0002472). Do not reconstruct threads or loosen
+  the normal check. A separate 192-handle washer also fails normals;
+  the 236-handle washer reaches the distinct display-count gate.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
