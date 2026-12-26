@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `0513340` (#151), the package passed 211 Rust and 170 Python
+At `b9ca906` (#152), the package passed 212 Rust and 170 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -324,6 +324,17 @@ Keep measurement pins temporary and tab-local by default.
   and CSV snapshots across 4,138 rows in STEP, FreeCAD, IAM, SOLIDWORKS
   and a deep synthetic tree. Verify button interaction and wrapping
   after desktop recovery.
+- **CAD-11 — reuse selection properties (#152):** retain one path,
+  parent, mask and set of counts per panel. Recompute on a different
+  row and invalidate on visibility changes, including when a saved
+  state immediately reselects the same row. Compared 27,982 selection
+  states across STEP, FreeCAD, IAM, SOLIDWORKS and a deep synthetic
+  tree, 574 nonempty masks against original STEP geometry, and 272,445
+  generated scopes against independent parent paths and leaf counts.
+  At 4,096 rows with a selection change every eighth call, median CPU
+  time for selection preparation fell from 78.9 to 8.85 µs per call.
+  Results with a new row on every call were mixed. This excludes
+  widget layout, rendering and measurement work; not a frame-rate test.
 - **CAD-11 — component search navigation (#151):** Prev and Next wrap
   through direct hits only, including hidden parts and matching groups.
   Selection cancels outstanding picks. Verified 147,246 jumps across
@@ -1124,10 +1135,20 @@ passed 103 Rust, 20 Python and 23 native tests.
   reverse-paired directed edges, outward normals and the expected
   polygonal area and volume, with no measurement source. This does
   not exercise the tab loader. Feature 79 has zero current and backup
-  layer IDs, but the separate 14-layer array includes a rule-based
-  SURFACE layer. Its effective membership and display precedence are
-  unverified. DispDataTable remains unreadable. Do not infer visibility
+  layer IDs. DispDataTable remains unreadable. Do not infer visibility
   from the active body or from agreement with the saved properties.
+- **CAD-12 — Creo 9 layer rules:** in each bar's 14-layer array the
+  three feature-type selectors for COPY_GEOMETRY, CURVE and SURFACE
+  contain 1084, 949 and 942. PTC's
+  [feature type definitions](https://support.ptc.com/help/creo_toolkit/protoolkit_plus/usascii/creo_toolkit/api/dita/profeattype_h.html)
+  identify those as geometry copy, curve and datum surface, distinct
+  from the solid protrusion (917). A diagnostic rejected 45 selector
+  substitutions. The explicit layer lists instead name curves and
+  coordinate-system or plane features (8, 11, 13, 15), not feature 79.
+  This distinguishes a datum-surface rule from a reference to every
+  face of the solid. Toolkit constants alone do not verify rule
+  execution, saved layer isolation or effective body visibility. No
+  production admission.
 - **CAD-12 — converter recheck:** strict cadmpeg 0.7.12 still refused
   all 22 NIST Creo parts. CTC-02 (Creo 10) improved from 378 to 382
   admitted faces out of 651 candidates, not a complete model. All 22
