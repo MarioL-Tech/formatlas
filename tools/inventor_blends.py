@@ -408,6 +408,50 @@ def check_washer(surfaces, body):
             and math.isclose(area, body["area"]["value"], rel_tol=1e-8))
 
 
+def coupling_history(native, warning):
+    # The converter requests an edge inventory for any nonzero slot 12.
+    # Here the sole such reference is a Boolean, not a selected edge.
+    require(warning["message"] == "The edge-naming and stored-edge joins have no archive records: archive.")
+    first, second = native["pm_dc_features"]
+    ref = first["properties"]["references"][12]
+    require(ref["qualified"] is True and ref["index"] > 0
+            and second["properties"]["references"][12] == {"index": 0, "qualified": False})
+    token = first["segment_token"]
+    ordinal = ref["index"] - 1
+    prop, = (p for p in native["pm_dc_feature_properties"]
+             if p["segment_token"] == token and p["record_ordinal"] == ordinal)
+    require(prop["id"] == f"inventor:pmdc:feature-property#{token}-{ordinal}"
+            and prop["save_version_major"] == 24 and prop["type_id"] == "284d8790d011f8d10008cabc0663dc09"
+            and prop["kind"] == {"form": "boolean", "name": "", "name_value": 0, "value": False}
+            and prop["kind"]["value"] is False)
+
+
+def check_coupling(surfaces, body):
+    """Straight bore, equal outside rounds at opposite ends of the sleeve."""
+    values = [s["geometry"]["value"] for s in surfaces.values()]
+    inner, outer = sorted((s for s in values if s["kind"] == "cylinder"), key=lambda s: s["radius"])
+    left, right = sorted((s for s in values if s["kind"] == "plane"), key=lambda s: s["origin"]["x"])
+    start, end = left["origin"]["x"], right["origin"]["x"]
+    low, high = sorted((s for s in values if s["kind"] == "torus"), key=lambda s: s["center"]["x"])
+    r, R, h = inner["radius"], outer["radius"], end-start
+    f = low["minor_radius"]
+    a = R-f
+    axis = {"x": 1, "y": 0, "z": 0}
+    require(0 < r < a < R and h > 2*f and left["normal"] == dict(axis, x=-1)
+            and right["normal"] == axis and outer["origin"] == inner["origin"])
+    for s, x in ((low, start+f), (high, end-f)):
+        require(s["minor_radius"] == f and math.isclose(s["major_radius"], a, rel_tol=1e-12)
+                and math.isclose(s["center"]["x"], x, abs_tol=1e-10, rel_tol=0)
+                and all(s["center"][k] == inner["origin"][k] for k in ("y", "z")))
+    require(all(s["axis"] == axis for s in (inner, outer, low, high)))
+    # Integrate each rounded end with outside radius a + sqrt(f² - x²).
+    pi = math.pi
+    volume = pi*((R*R-r*r)*(h-2*f) + 2*f*(a*a-r*r + pi*a*f/2 + 2*f*f/3))
+    area = 2*pi*(a*a-r*r + r*h + R*(h-2*f) + pi*a*f + 2*f*f)
+    require(math.isclose(volume, body["volume"]["value"], rel_tol=1e-8)
+            and math.isclose(area, body["area"]["value"], rel_tol=1e-8))
+
+
 def cone_trim(curve, interval, ends, side, radius, slope, height):
     """Prove a single rational quadratic spans the slot on the negative-Y side."""
     lo, hi = interval
@@ -544,7 +588,14 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
         require(len(faces) == len(surfaces) == 6 and step["TOROIDAL_SURFACE"] == 2
                 and all(sum(s["geometry"]["value"]["kind"] == k for s in surfaces.values()) == 2
                         for k in kinds))
-        check_washer(surfaces, body)
+        warnings = [l for l in report["decode_report"]["losses"]
+                    if l["code"]["value"]["code"] == "feature.edge-inventory-unavailable"]
+        if warnings:
+            warning, = warnings
+            coupling_history(native, warning)
+            check_coupling(surfaces, body)
+        else:
+            check_washer(surfaces, body)
     for kind, entity in (("plane", "PLANE"), ("cylinder", "CYLINDRICAL_SURFACE")):
         require(sum(s["geometry"]["value"]["kind"] == kind for s in surfaces.values()) == step[entity])
 

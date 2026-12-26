@@ -64,6 +64,17 @@ of the rounded annulus. Open Cascade also checks all six transferred
 faces. This is a geometry-only preview, not general multi-state part
 support or a source of native measurements.
 
+### Two-state rounded couplings
+
+The version-24 rear coupling has a straight bore and equal outside
+rounds at opposite ends. It uses the two-state body checks above, but
+not the washer profile. The converter reports a missing historical
+edge inventory. Only accept that warning when the triggering reference
+resolves to the verified Boolean property on the first feature, not
+an edge selection. Do not replay either feature. Check the original
+coaxial surfaces, round locations and integrated area and volume, then
+verify all six transferred faces. This preview is geometry only.
+
 ### Three-state split taper collars
 
 The version-24 flywheel taper collar has three bound features and a
