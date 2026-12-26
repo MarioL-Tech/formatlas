@@ -262,7 +262,7 @@ def verify_symmetry(doc, report, warnings):
             and {(w["code"]["value"]["code"], w["message"]) for w in warnings} == expected)
 
 
-def verify_wrapper(doc, report, *, rounded=False):
+def verify_wrapper(doc, report, *, count=1):
     """Bind the saved solid without inferring which operation produced it."""
     native = doc["native"]["inventor"]
     root, = native["pm_dc_model_roots"]
@@ -272,9 +272,9 @@ def verify_wrapper(doc, report, *, rounded=False):
     version = active["segment_version_major"]
     token = active["segment_token"]
     owner = root["segment_token"]
-    count = 2 if rounded else 1
-    ordinal = 5 if rounded else 4
-    if rounded:
+    require(count in (1, 2, 3))
+    ordinal = {1: 4, 2: 5, 3: 6}[count]
+    if count > 1:
         require(version == 24 and active["schema"] == 43)
     require(version in (23, 24) and owner and token and token != owner
             and root["save_version_major"] == version
@@ -305,7 +305,7 @@ def verify_wrapper(doc, report, *, rounded=False):
 
     features = doc["design"]["features"]
     require([f["definition"]["operation"]["kind"] for f in features]
-            == ["native"]*count + ["datum"]*7 + ["sketch"])
+            == ["native"]*count + ["datum"]*7 + ["sketch"]*(3 if count == 3 else 1))
     kind = "InventorClass:" + "0"*32
     expected = [
         ("feature.operation-graph-open", f"{count} typed Inventor feature record(s) have an operation graph that is "
@@ -408,7 +408,85 @@ def check_washer(surfaces, body):
             and math.isclose(area, body["area"]["value"], rel_tol=1e-8))
 
 
-def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, rounded=False):
+def cone_trim(curve, interval, ends, side, radius, slope, height):
+    """Prove a single rational quadratic spans the slot on the negative-Y side."""
+    lo, hi = interval
+    require(curve["kind"] == "nurbs" and curve["degree"] == 2 and curve["periodic"] is False
+            and curve["poles"]["kind"] == "rational" and 0 == lo < hi < 1e6
+            and curve["knots"] == [lo]*3 + [hi]*3)
+    poles = curve["poles"]["points"]
+    require(len(poles) == 3)
+    for pole, end in zip(poles[::2], ends, strict=True):
+        require(all(abs(pole["point"][k]-end[k]) < 1e-9 for k in "xyz"))
+    z = [p["point"]["z"] for p in poles]
+    require(abs(min(z)) < 1e-9 and abs(max(z)-height) < 1e-9
+            and (z[0] < z[1] < z[2] or z[2] < z[1] < z[0]))
+    # In homogeneous coordinates X² + Y² - (R W - slope Z)² must
+    # vanish on the entire span. Check all five Bernstein coefficients.
+    controls = []
+    for pole in poles:
+        p, w = pole["point"], pole["weight"]
+        require(1 <= w <= 2 and abs(p["x"]-side) < 1e-9 and p["y"] < 0)
+        controls.append((w*p["x"], w*p["y"], w*(radius-slope*p["z"])))
+    for k in range(5):
+        value = math.fsum(math.comb(2, i)*math.comb(2, j)*(x*u+y*v-z*t)
+                          for i, (x, y, z) in enumerate(controls)
+                          for j, (u, v, t) in enumerate(controls) if i+j == k)
+        require(abs(value) < 1e-9)
+
+
+def check_collar(geometry, faces, surfaces):
+    """Both exact trim curves must connect the cone to opposite slot walls."""
+    values = {k: s["geometry"]["value"] for k, s in surfaces.items()}
+    cone, = (s for s in values.values() if s["kind"] == "cone")
+    bore, = (s for s in values.values() if s["kind"] == "cylinder")
+    planes = [s for s in values.values() if s["kind"] == "plane"]
+    bottom, height = sorted(s["origin"]["z"] for s in planes if s["normal"] == dict(x=0, y=0, z=-1))
+    require(len(values) == len(faces) == 6 and len(planes) == 4 and bottom == 0 < height
+            and cone["origin"] == bore["origin"] == dict(x=0, y=0, z=0)
+            and cone["axis"] == dict(x=0, y=0, z=-1) and bore["axis"] == dict(x=0, y=0, z=1)
+            and cone["ratio"] == 1 and 0 < cone["half_angle"] < math.pi/2)
+    slope = math.tan(cone["half_angle"])
+    radius = cone["radius"]
+    require(radius-height*slope > bore["radius"] > 0)
+    curves = indexed(geometry["curves"])
+    exact = indexed(geometry["procedural_curves"], "curve")
+    require(len(exact) == 2 and len(curves) == 12
+            and exact.keys() == {k for k, c in curves.items() if c["geometry"]["value"]["kind"] == "nurbs"})
+    loops = indexed(geometry["loops"])
+    vertices = indexed(geometry["vertices"])
+    points = indexed(geometry["points"])
+    edges = indexed(geometry["edges"], "id")
+    sides = []
+    for key, record in exact.items():
+        require(record["definition"] == {"kind": "exact", "cache": {"fit_tolerance": 0.0}}
+                and curves[key]["geometry"]["kind"] == "solved")
+        edge, = (e for e in edges.values() if e["carrier"]["curve"] == key)
+        uses = [c for c in geometry["coedges"] if c["edge"] == edge["id"]]
+        a, b = sorted(uses, key=lambda c: c["sense"])
+        require(a["sense"] == "forward" and b["sense"] == "reversed"
+                and a["radial_next"] == b["id"] and b["radial_next"] == a["id"])
+        owners = []
+        for use in (a, b):
+            loop = loops[use["owner_loop"]]
+            face = faces[loop["face"]]
+            require(face["loops"]["loops"] == [loop["id"]] and face["sense"] == use["sense"]
+                    and use["id"] in loop["boundary"]["coedges"] and not use["pcurves"])
+            owners.append(values[face["surface"]])
+        wall = owners[1]
+        require(owners[0] is cone and wall["kind"] == "plane"
+                and abs(wall["normal"]["x"]) == 1 and abs(wall["normal"]["y"]) < 1e-14
+                and wall["normal"]["z"] == 0)
+        side = wall["origin"]["x"]
+        require(0 < side*wall["normal"]["x"] < bore["radius"])
+        sides.append(side)
+        ends = [points[vertices[edge["ends"][k]]["point"]]["position"] for k in ("start", "end")]
+        cone_trim(curves[key]["geometry"]["value"], edge["carrier"]["param_range"], ends,
+                  side, radius, slope, height)
+    require(abs(sum(sides)) < 1e-9 and min(sides) < 0 < max(sides))
+
+
+def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, states=0):
     """Match the selected ASM trims (mm) to their saved PmGraphics boxes (cm)."""
     body, = measured["bodies"]
     summary = measured["document"]
@@ -437,10 +515,10 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, r
             and len({(g["segment_token"], g["parent_reference"]) for g in graphics.values()}) == 1
             and len({g["surface_reference"] for g in graphics.values()}) == len(faces))
     kinds = {"plane": 1161822208, "cylinder": 1178599424}
-    if rounded:
+    if states == 2:
         require(version == 24)
         kinds["torus"] = 1279262720
-    if version == 23:
+    if version == 23 or states == 3:
         kinds["cone"] = 1212153856
     for face in entities["faces"]:
         name, carrier = face["face"], face["carrier"]
@@ -459,7 +537,10 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, r
     # source carriers, then let OCCT verify each of the trims individually.
     step = report["export"]["census"]["counts"]
     require(surfaces.keys() == {f["surface"] for f in faces.values()})
-    if rounded:
+    if states == 3:
+        require(version == 24 and step["CONICAL_SURFACE"] == 1)
+        check_collar(geometry, faces, surfaces)
+    if states == 2:
         require(len(faces) == len(surfaces) == 6 and step["TOROIDAL_SURFACE"] == 2
                 and all(sum(s["geometry"]["value"]["kind"] == k for s in surfaces.values()) == 2
                         for k in kinds))
