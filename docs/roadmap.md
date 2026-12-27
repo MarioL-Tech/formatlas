@@ -53,7 +53,7 @@ source bytes. No window is created. The desktop gate is still open.
 | --- | --- | --- |
 | Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: #123–125, #162. The toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles; the load-cell contact loaded six leaves and 6,292 triangles. | BALL-E still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
 | Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06, #129 stepped support (348 triangles) and #165 direct Solid (778 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
-| Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`. Package checks covered measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume and nested CSV. | Check export dialog, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
+| Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`, `src/sldasm/inventory.rs`. Checked measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume, loaded and saved trees and grouped CSV. | Check export dialogs, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
 | Faster assembly loading and interaction | `src/step.rs` and `src/model/pick.rs`: #126–127 benchmarks below. Package tests covered clipped and displaced picks and exact stream length. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness and interleaved meshes. |
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
@@ -393,6 +393,21 @@ Keep measurement pins temporary and tab-local by default.
   matched. Another 40 cancellations and panel drops released the mesh
   early. Matched the full scan on 12,000 rays across two IAM displays;
   348 package tests passed. These checks measure work, not GUI latency.
+- **CAD-10 — native mesh output (#167):** write vertex and index words
+  in 32 KiB blocks. Seven alternating synthetic OCCT writer trials per
+  size gave median 425 → 74 ms at 2,999,436 triangles. All bytes matched,
+  including eight additional full and partial block cases. A 101-box
+  FreeCAD test checked both block boundaries and subsequent component
+  metadata. Fourteen whole-helper outputs matched, including IGES,
+  BREP, colored STEP and two large repeated-cylinder STEP assemblies.
+  Whole-helper timings varied under load, including a slower first set
+  for 4,500 cylinders. In six paired runs of the actual asynchronous
+  loader with an empty application cache, the 3,500-cylinder case
+  (868,000 triangles, 3,501 rows) went from 3.61 to 3.42 s median.
+  Both builds could read the other's large and colored STEP caches
+  without a helper. No change to OCCT transfer, repair or tessellation.
+  All 39 native tests, 415 package tests and 110 loader jobs passed.
+  No GPU or GUI timing.
 - **CAD-10 — reopening cached STEP assemblies (#127):** read vertices
   and indices directly into their final buffers. In an 11-read synthetic
   benchmark with 1,000 leaf rows and three million triangles, peak RSS
@@ -1015,6 +1030,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   unchanged CSV bytes. A forward stack independently checked 132,420
   synthetic branches, including identical names and overlapping flags.
   Button interaction and narrow layout still need graphical acceptance.
+- **CAD-12 — SOLIDWORKS saved tree CSV (#166):** Files → Export saved
+  tree preserves expanded occurrence order and joins each part to its
+  group in the same tab's Parts CSV. Compared all 14 columns with an
+  independent XML traversal of 24 inventories: 375 rows, 194 parent
+  links, 350 part rows and 122 groups. Checked empty search results,
+  folded rows, duplicate requests, no replacement and unchanged inputs.
+  A 4,096-row repeated-name tree retained 2,050 part links and 1,024
+  direct exclusions. These are saved references, not 3D visibility.
+  All 414 package tests and 110 loader jobs passed. Dialog interaction
+  still needs graphical verification.
 - **CAD-12 — SOLIDWORKS Parts CSV (#117):** Files → Export writes the
   full saved list, even from a filtered view. Reopened 24 exports in
   the CSV parser and verified byte-identical serialization. Compared
