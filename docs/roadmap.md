@@ -54,7 +54,7 @@ source bytes. No window is created. The desktop gate is still open.
 | Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: #123–125, #162. The toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles; the load-cell contact loaded six leaves and 6,292 triangles. | BALL-E still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
 | Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06, #129 stepped support (348 triangles), #165 direct Solid (778 triangles) and #168 one-sided Pad (12 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
 | Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`, `src/sldasm/inventory.rs`. Checked measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume, loaded and saved trees and grouped CSV. | Check export dialogs, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
-| Faster assembly loading and interaction | `src/step.rs` and `src/model/pick.rs`: #126–127 benchmarks below. Package tests covered clipped and displaced picks and exact stream length. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness and interleaved meshes. |
+| Faster assembly loading and interaction | `src/step.rs`, `src/model/pick.rs` and `src/cad_renderer/edges.rs`: #126–127, #150, #167 and #169 benchmarks below. Checked clipped and displaced picks, exact stream length and per-occurrence line ranges. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness, including interleaved meshes and exploded wireframes. |
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
@@ -630,6 +630,21 @@ STEP reader and matches local placements against the original transfer.
   retain blue. This is not transparency support: the 50.2% transparency
   in the NIST CTC-02 AP242 sample belongs to an item explicitly listed
   in an invisibility record, not evidence for a visible translucent part.
+- **CAD-13 — batched assembly outlines (#169):** previously each
+  leaf's smooth wire lines separated its creases from the next part.
+  Store all creases first and additional wire lines second in one index
+  buffer. Keep both in leaf order and stop packing cancelled jobs at
+  8,192-index boundaries. An unfiltered 3,500-cylinder STEP mesh now
+  needs one shaded-edge line range instead of 3,500; iterating the
+  ranges took 25 vs 1,858 ns (median of seven paired CPU trials).
+  Three IAM meshes went from 42, 15 and six ranges to one each.
+  Full wireframe stays at one range. A partial or exploded wireframe
+  run can now need two instead of one. No line indices are duplicated.
+  Compared exact directed index pairs with the previous reader over
+  374,836 generated intervals and 263,416 scopes including selection,
+  hiding and all four explosion layouts. Edge preparation on the
+  3,500-cylinder mesh was similar (355 vs 356 ms). All 425 package
+  tests and 111 loader jobs passed. No GPU or frame timing claim.
 - **CAD-13 — closed tabs (#136):** stop obsolete crease and wireframe
   jobs between phases, leaves and batches, even if another worker holds
   the model. A sort already running must finish. In 18 controlled
