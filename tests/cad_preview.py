@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 import io
 import json
+import math
 from pathlib import Path
 import runpy
 import tempfile
@@ -582,6 +583,27 @@ class ConversionTests(unittest.TestCase):
             with patch.dict(target, change), self.assertRaises(ValueError):
                 verify()
 
+    def test_inclined_cone_trim_requires_the_entire_bottom_intersection(self):
+        # At z=0 this cone gives x² = 1.2y + 2.6. The middle control
+        # point lies off the cone even though the entire curve lies on it.
+        cone = dict(origin=dict(x=0, y=0, z=1), axis=dict(x=0, y=.8, z=.6),
+                    radius=2.25, half_angle=math.atan(.75))
+        poles = [dict(point=dict(x=x, y=y, z=0), weight=1)
+                 for x, y in [(-.5, -47/24), (0, -57/24), (.5, -47/24)]]
+        curve = dict(kind="nurbs", degree=2, periodic=False, knots=[.1]*3+[.9]*3,
+                     poles=dict(kind="rational", points=poles))
+        ends = [p["point"].copy() for p in poles[::2]]
+
+        def verify():
+            blends["intake_trim"](curve, [.1, .9], ends, cone)
+
+        verify()
+        for target, change in [(poles[1], dict(weight=.99)), (poles[1]["point"], dict(y=-3.01)),
+                               (poles[1]["point"], dict(z=.01)), (cone, dict(radius=2.24)),
+                               (ends[0], dict(x=1)), (curve, dict(knots=[0]*3+[1]*3))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify()
+
     def test_incomplete_inventor_sector_stops_before_conversion(self):
         with patch.object(Path, "stat", return_value=Mock(st_size=4095)), patch("subprocess.run") as run:
             with self.assertRaises(SystemExit):
@@ -713,6 +735,30 @@ class ConversionTests(unittest.TestCase):
                                (body["area"], dict(value=2383)), (body["volume"], dict(value=2346))]:
             with patch.dict(target, change), self.assertRaises(ValueError):
                 verify(surfaces, body)
+
+    def test_intake_plate_requires_one_pole_and_five_history_bindings(self):
+        self.inventor()
+        self.step.update(PLANE=10, CYLINDRICAL_SURFACE=10, CONICAL_SURFACE=1, CIRCLE=18, ELLIPSE=4,
+                         LINE=25, B_SPLINE_CURVE_WITH_KNOTS=1, VERTEX_LOOP=1, ADVANCED_FACE=22,
+                         EDGE_LOOP=37, EDGE_CURVE=51, ORIENTED_EDGE=102, VERTEX_POINT=37)
+        self.model.update(faces=22, edges=52, vertices=37, loops=38, coedges=103,
+                          surfaces=21, curves=49, points=37, pcurves=0,
+                          procedural_curves=1, procedural_surfaces=0)
+        for key in ("feature_history_states", "history_states"):
+            self.model["native.inventor." + key] = 5
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_WRAPPER"]:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.extend([item]*(5 if name == "feature.result-body-assumed" else 1))
+        self.source["losses"] = warnings
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(self.source, dict(losses=warnings[:-1])),
+                               (self.model, {"native.inventor.history_states": 4}),
+                               (self.step, dict(VERTEX_LOOP=0)), (self.step, dict(PLANE=11)),
+                               (self.model, dict(procedural_curves=0)), (self.step, dict(ELLIPSE=3))]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
 
     def test_three_state_collar_requires_two_solved_trims_and_complete_history(self):
         self.inventor()

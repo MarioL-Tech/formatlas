@@ -262,26 +262,33 @@ def verify_symmetry(doc, report, warnings):
             and {(w["code"]["value"]["code"], w["message"]) for w in warnings} == expected)
 
 
-def check_pin_history(design, states, body):
-    # State 3 names the last feature; the closed chain ends one record
-    # later. Require the current timeline position, not a zero-ID wildcard.
-    first, last = states
+def check_terminal_history(design, states, body, features, terminal):
+    # The closed chain ends one record after the last naming-bound
+    # feature. Require the current timeline position, not a zero-ID wildcard.
+    last = states[-1]
     scope, = design["scopes"]
     timeline, = design["containers"]
-    evaluation, = design["evaluations"]
-    before, after = [{"kind": "feature", "value": f["id"]} for f in design["features"][:2]]
-    at = {"kind": "after", "value": after}
-    require(first["id"] == evaluation["native_ref"] == "inventor:history:state#1"
-            and last == {"id": "inventor:history:state#4", "ordinal": 4, "identifier": 0}
+    members = timeline["value"]["members"]
+    steps = [{"kind": "feature", "value": f["id"]} for f in features]
+    at = {"kind": "after", "value": steps[-1]}
+    require(last == {"id": f"inventor:history:state#{terminal}", "ordinal": terminal, "identifier": 0}
             and timeline["kind"] == "ordered" and timeline["value"]["kind"] == "timeline"
             and scope["roots"] == [timeline["value"]["id"]]
-            and timeline["value"]["members"][-2:] == [before, after]
+            and members[-1] == steps[-1] and [m for m in members if m in steps] == steps
+            and (terminal != 4 or members[-2:] == steps)
             and scope["current"] == [{"at": at, "bodies": [body], "poses": [],
-                                      "status": "current", "native_ref": last["id"]}]
-            and evaluation["scope"] == scope["definition"] == "inventor:document:product#root"
-            and evaluation["status"] == "current"
-            and evaluation["of"] == {"kind": "state", "value": {"kind": "after", "value": before}}
-            and evaluation["content"]["base"] == {"kind": "current", "value": at})
+                                      "status": "current", "native_ref": last["id"]}])
+    base = {"kind": "current", "value": at}
+    for state, step, evaluation in zip(reversed(states[:-1]), reversed(steps[:-1]),
+                                       reversed(design["evaluations"]), strict=True):
+        require(state["id"] == evaluation["native_ref"] == f'inventor:history:state#{state["ordinal"]}'
+                and evaluation["scope"] == scope["definition"] == "inventor:document:product#root"
+                and evaluation["status"] == "current"
+                and evaluation["of"] == {"kind": "state", "value": {"kind": "after", "value": step}}
+                and evaluation["content"]["base"] == base)
+        if terminal == 8:
+            require(evaluation["id"] == f'inventor:design:evaluation#{state["ordinal"]}')
+            base = {"kind": "evaluation", "value": evaluation["id"]}
 
 
 def verify_wrapper(doc, report, *, count=1):
@@ -294,8 +301,8 @@ def verify_wrapper(doc, report, *, count=1):
     version = active["segment_version_major"]
     token = active["segment_token"]
     owner = root["segment_token"]
-    require(count in (1, 2, 3, 4))
-    ordinal = {1: 4, 2: 5, 3: 6, 4: 7}[count]
+    require(count in (1, 2, 3, 4, 5))
+    ordinal = count+3
     if count == 4:
         require(version == 23 and active["schema"] == 42)
     elif count > 1:
@@ -329,7 +336,15 @@ def verify_wrapper(doc, report, *, count=1):
 
     features = doc["design"]["features"]
     operations = [f["definition"]["operation"]["kind"] for f in features]
-    if count == 4:
+    if count == 5:
+        require(operations == ["sketch", "native", "native", "datum", "datum", "native", "native",
+                               "sketch", "native"] + ["datum"]*5 + ["sketch", "datum", "datum", "sketch"])
+        features = [features[i] for i in (1, 2, 5, 6, 8)]
+        members = doc["design"]["containers"][0]["value"]["members"]
+        order = (20, 21, 22, 23, 24, 25, 26, 28, 12, 102, 13, 14, 15, 174, 16, 17, 244, 18)
+        require(members == [{"kind": "feature", "value": f"inventor:design:feature#{owner}-{i}"} for i in order]
+                and {m["value"] for m in members} == indexed(doc["design"]["features"]).keys())
+    elif count == 4:
         require(operations == ["native", "sketch", "native", "datum", "native", "native"]
                 + ["datum"]*7 + ["sketch"]*2)
         features = [features[i] for i in (0, 2, 4, 5)]
@@ -345,19 +360,20 @@ def verify_wrapper(doc, report, *, count=1):
         ("metadata.property-unmapped", "Retained 1 property value(s) without neutral metadata mapping."),
     ]
     pin = count == 2 and report["export"]["census"]["counts"].get("CONICAL_SURFACE") == 2
-    if pin:
-        check_pin_history(doc["design"], native["history_states"], key["body"])
-    # Naming-bound states occupy odd ordinals. The pin's last feature
-    # names the selected carrier delta rather than the terminal record.
+    terminal = pin or count == 5
+    if terminal:
+        check_terminal_history(doc["design"], native["history_states"], key["body"],
+                               features[:count], 4 if pin else 8)
     previous = 0
     sources = set()
+    records = {4: (12, 13, 15, 16), 5: (12, 13, 16, 17, 18)}.get(count, range(12, 12+count))
     for i, (feature, source, history, state) in enumerate(zip(
             features[:count], native["pm_dc_features"], native["feature_history_states"],
             native["history_states"], strict=True)):
-        record = (12, 13, 15, 16)[i] if count == 4 else 12+i
+        record = records[i]
         suffix = f"{owner}-{record}"
-        after = 2*i+1
-        if pin:
+        after = (1, 3, 4, 6, 7)[i] if count == 5 else 2*i+1
+        if terminal:
             require(history["id"] == f"inventor:pmdc:feature-history-state#{suffix}")
         require(feature["suppressed"] == {"kind": "literal", "value": False}
                 and feature["definition"]["operation"]["value"]["kind"] == "inventor:" + kind
@@ -369,7 +385,7 @@ def verify_wrapper(doc, report, *, count=1):
                 and history["source_index"] not in sources
                 and history["kind"] == "native:" + kind and history["status"] == "bound"
                 and history["state_before"] == after-1)
-        if pin and i == 1:
+        if terminal and i == count-1:
             identifier = active["delta_state"]
         else:
             require(state["ordinal"] == after)
@@ -703,6 +719,131 @@ def check_collar(geometry, faces, surfaces):
     require(abs(sum(sides)) < 1e-9 and min(sides) < 0 < max(sides))
 
 
+def intake_trim(curve, interval, ends, cone):
+    """The plate's bottom cuts the inclined cone along one rational quadratic."""
+    lo, hi = interval
+    require(curve["kind"] == "nurbs" and curve["degree"] == 2 and curve["periodic"] is False
+            and curve["knots"] == [lo]*3 + [hi]*3 and 0 < lo < hi < 1
+            and curve["poles"]["kind"] == "rational")
+    poles = curve["poles"]["points"]
+    require(len(poles) == 3 and poles[0]["point"]["x"] < poles[1]["point"]["x"] < poles[2]["point"]["x"])
+    for pole, end in zip(poles[::2], ends, strict=True):
+        require(all(abs(pole["point"][k]-end[k]) < 1e-9 for k in "xyz"))
+
+    # In homogeneous coordinates |D|² - axial² - (R*w + axial*tan(a))²
+    # must vanish identically, not just at the two shared vertices.
+    controls = []
+    for pole in poles:
+        w = pole["weight"]
+        require(0.5 < w < 2 and pole["point"]["z"] == 0)
+        d = {k: w*(pole["point"][k]-cone["origin"][k]) for k in "xyz"}
+        axial = sum(d[k]*cone["axis"][k] for k in "xyz")
+        radius = w*cone["radius"] + axial*math.tan(cone["half_angle"])
+        require(radius > 0)
+        controls.append((d, axial, radius))
+    for k in range(5):
+        residual = sum(math.comb(2, i)*math.comb(2, j)*(sum(d[c]*e[c] for c in "xyz")-a*b-r*s)
+                       for i, (d, a, r) in enumerate(controls)
+                       for j, (e, b, s) in enumerate(controls) if i+j == k)
+        require(abs(residual) < 1e-9)
+
+
+def intake_endpoints(curve, interval, ends):
+    def xyz(p):
+        return tuple(p[k] for k in "xyz")
+
+    lo, hi = interval
+    require(lo < hi)
+    if curve["kind"] == "line":
+        for t, end in zip(interval, ends, strict=True):
+            p = [curve["origin"][k]+t*curve["direction"][k] for k in "xyz"]
+            require(math.dist(p, xyz(end)) < 1e-9)
+        return
+    circle = curve["kind"] == "circle"
+    u = xyz(curve["ref_direction" if circle else "major_direction"])
+    axis = xyz(curve["axis"])
+    v = [axis[i-2]*u[i-1]-axis[i-1]*u[i-2] for i in range(3)]
+    a = curve["radius" if circle else "major_radius"]
+    b = a if circle else curve["minor_radius"]
+    require(0 < b <= a and hi-lo <= math.tau+1e-12
+            and all(abs(math.hypot(*d)-1) < 1e-12 for d in (axis, u, v)))
+    for t, end in zip(interval, ends, strict=True):
+        p = [x+a*math.cos(t)*y+b*math.sin(t)*z for x, y, z in zip(xyz(curve["center"]), u, v)]
+        require(math.dist(p, xyz(end)) < 1e-9)
+
+
+def check_intake(geometry, faces, surfaces):
+    values = {k: s["geometry"]["value"] for k, s in surfaces.items()}
+    shared, = (s for s in values if sum(f["surface"] == s for f in faces.values()) == 2)
+    require(len(faces) == 22 and len(values) == 21 and values[shared]["kind"] == "plane"
+            and values[shared]["normal"] == dict(x=0, y=0, z=1) and values[shared]["origin"]["z"] > 0)
+    cone, = (s for s in values.values() if s["kind"] == "cone")
+    axis = cone["axis"]
+    require(cone["ratio"] == 1 and 0 < cone["half_angle"] < math.pi/2 and cone["radius"] > 0
+            and cone["ref_direction"] == dict(x=1, y=0, z=0)
+            and axis["x"] == 0 and 0 < axis["z"] < axis["y"]
+            and abs(math.hypot(axis["y"], axis["z"])-1) < 1e-12)
+    curves = indexed(geometry["curves"])
+    exact, = geometry["procedural_curves"]
+    special = {}
+    for key, curve in curves.items():
+        require(curve["geometry"]["kind"] == "solved")
+        kind = curve["geometry"]["value"]["kind"]
+        if kind not in ("line", "circle", "ellipse"):
+            require(kind in ("nurbs", "degenerate") and kind not in special)
+            special[kind] = key
+    require(exact["curve"] == special["nurbs"]
+            and exact["definition"] == {"kind": "exact", "cache": {"fit_tolerance": 0.0}})
+    require(special.keys() == {"nurbs", "degenerate"})
+    vertices, points, loops, uses = (indexed(geometry[k]) for k in ("vertices", "points", "loops", "coedges"))
+    edges = indexed(geometry["edges"])
+    require(curves.keys() == {e["carrier"]["curve"] for e in edges.values()})
+    incident = {key: {} for key in edges}
+    for face in faces.values():
+        for loop_id in face["loops"]["loops"]:
+            loop = loops.pop(loop_id)
+            chain = loop["boundary"]["coedges"]
+            require(loop["face"] == face["id"] and loop["boundary"]["kind"] == "ring" and chain)
+            path = []
+            for name in chain:
+                use = uses.pop(name)
+                key, sense = use["edge"], use["sense"]
+                require(use["owner_loop"] == loop_id and not use["pcurves"]
+                        and sense in ("forward", "reversed") and sense not in incident[key])
+                incident[key][sense] = (use, values[face["surface"]], len(chain))
+                ends = edges[key]["ends"]
+                pair = (ends["start"], ends["end"])
+                path.append(pair if sense == "forward" else pair[::-1])
+            require(all(segment[1] == path[(i+1) % len(path)][0] for i, segment in enumerate(path)))
+    require(not loops and not uses)
+    for key, sides in incident.items():
+        if edges[key]["carrier"]["curve"] != special["degenerate"]:
+            a, b = sides["forward"][0], sides["reversed"][0]
+            require(a["radial_next"] == b["id"] and b["radial_next"] == a["id"])
+    for edge in edges.values():
+        key = edge["carrier"]["curve"]
+        ends = [points[vertices[edge["ends"][k]]["point"]]["position"] for k in ("start", "end")]
+        sides = incident[edge["id"]]
+        curve = curves[key]["geometry"]["value"]
+        kind = curve["kind"]
+        if kind not in special:
+            intake_endpoints(curve, edge["carrier"]["param_range"], ends)
+            continue
+        require(sum(e["carrier"]["curve"] == key for e in edges.values()) == 1)
+        if kind == "degenerate":
+            side, support, length = sides["reversed"]
+            distance = cone["radius"]/math.tan(cone["half_angle"])
+            require(len(sides) == length == 1 and support is cone and side["radial_next"] == side["id"]
+                    and edge["ends"]["start"] == edge["ends"]["end"]
+                    and all(abs(p[k]-(cone["origin"][k]-distance*axis[k])) < 1e-9
+                            for p in (ends[0], curve["point"]) for k in "xyz"))
+        else:
+            bottom = sides["forward"][1]
+            require(sides["reversed"][1] is cone and bottom["kind"] == "plane" and bottom["origin"]["z"] == 0
+                    and bottom["normal"] == dict(x=0, y=0, z=1))
+            intake_trim(curve, edge["carrier"]["param_range"], ends, cone)
+
+
 def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, states=0):
     """Match the selected ASM trims (mm) to their saved PmGraphics boxes (cm)."""
     body, = measured["bodies"]
@@ -734,7 +875,7 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
     kinds = {"plane": 1161822208, "cylinder": 1178599424}
     step = report["export"]["census"]["counts"]
     pin = states == 2 and step.get("CONICAL_SURFACE") == 2
-    if pin:
+    if pin or states == 5:
         require(version == 24)
         kinds["cone"] = 1212153856
     elif states in (2, 4):
@@ -760,6 +901,9 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
     require(surfaces.keys() == {f["surface"] for f in faces.values()})
     if pin:
         check_pin(geometry, surfaces, body)
+    elif states == 5:
+        require(step["CONICAL_SURFACE"] == step["VERTEX_LOOP"] == 1)
+        check_intake(geometry, faces, surfaces)
     elif states == 3:
         require(version == 24 and step["CONICAL_SURFACE"] == 1)
         check_collar(geometry, faces, surfaces)

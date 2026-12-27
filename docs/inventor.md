@@ -79,6 +79,21 @@ paired trims and seam vertices against the analytic profile. Compare
 area and volume and check all five faces against the graphics bounds
 and transferred solid. This is a read-only preview without dimensions.
 
+### Intake plate with an inclined bore
+
+The version-24 plate has five naming-bound features at ordinals
+1, 3, 4, 6 and 7. Four earlier evaluations lead to the current
+position after the last feature. Require the separate terminal
+record at ordinal 8, the last named delta and the active body key.
+
+The 22 faces use 21 surfaces: two trims share a plane. Check the
+closed loops, paired edge uses, line and arc endpoints and the
+single point edge at the cone apex. The bottom intersection is an
+exact rational quadratic. Check its homogeneous cone equation over
+the whole span, not just at the vertices. All faces still require
+matching graphics bounds and individual Open Cascade checks.
+Only the saved geometry is shown; no native measurements or replay.
+
 ### Two-state rounded couplings
 
 The version-24 rear coupling has a straight bore and equal outside

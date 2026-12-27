@@ -629,6 +629,8 @@ def wrapper_candidate(report):
 
 def wrapper_states(step):
     # Distinct candidate profiles, not a general rule for Inventor history.
+    if step.get("CONICAL_SURFACE") == 1 and step.get("VERTEX_LOOP") == 1:
+        return 5
     if step.get("CONICAL_SURFACE") == 2:
         return 2
     if step.get("CONICAL_SURFACE"):
@@ -824,7 +826,19 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             codes = [l["code"]["value"]["code"] for l in decode_losses]
             states = wrapper_states(step)
             decode_policy = INVENTOR_WRAPPER
-            if step.get("CONICAL_SURFACE") == 2:
+            if states == 5:
+                if (any(step.get(k) != n for k, n in {
+                        "PLANE": 10, "CYLINDRICAL_SURFACE": 10, "CIRCLE": 18, "ELLIPSE": 4,
+                        "LINE": 25, "B_SPLINE_CURVE_WITH_KNOTS": 1,
+                    }.items()) or step.get("TOROIDAL_SURFACE")
+                        or any(model.get(k) != n for k, n in {
+                            "faces": 22, "edges": 52, "vertices": 37, "loops": 38, "coedges": 103,
+                            "surfaces": 21, "curves": 49, "points": 37, "pcurves": 0,
+                            "procedural_curves": 1, "procedural_surfaces": 0,
+                            "native.inventor.feature_history_states": 5, "native.inventor.history_states": 5,
+                        }.items())):
+                    return False
+            elif step.get("CONICAL_SURFACE") == 2:
                 if (any(step.get(k) != n for k, n in {
                         "PLANE": 2, "CYLINDRICAL_SURFACE": 1, "CIRCLE": 4,
                     }.items()) or step.get("TOROIDAL_SURFACE") or step.get("VERTEX_LOOP")
@@ -1075,9 +1089,9 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                 chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
             args.append(face_checks(entities, result, body["body"], {}, chamfer or (states in (2, 4) and not pin),
-                                    shared_planes=legacy or bool(relations),
+                                    shared_planes=legacy or bool(relations) or states == 5,
                                     shared_cylinders=extension == "ipt",
-                                    expected_cones=2 if pin else int(thread or states == 3)))
+                                    expected_cones=2 if pin else int(thread or states in (3, 5))))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends
