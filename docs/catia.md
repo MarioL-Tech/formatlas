@@ -11,6 +11,20 @@ solid. Formatlas doesn't run CATIA, follow links, rebuild features,
 interpret PMI or offer measurements on these triangles. For other parts
 or for original-geometry measurements, export a self-contained STEP file.
 
+## Threaded sleeve display
+
+For one V5R21 Shaft layout, the two Thread features replace the outer
+and inner face references in turn. Their carriers and trims stay the
+same. Formatlas verifies the final scene, both annotation inputs, the
+six faces, eight loops and twelve edges. It shows the saved smooth
+walls, not modeled thread teeth. It neither evaluates the design table
+nor opens referenced files.
+
+The two cylindrical intervals determine 26 outside and 20 inside
+stations on each end. All stored normal words must match six encoding
+passes using a binary32 reciprocal. This rule is specific to the sleeve;
+there is no per-point choice of encoding or wider angle tolerance.
+
 ## Saved assembly structure
 
 Selected flat V5R21 `.CATProduct` files open in **Saved structure**.

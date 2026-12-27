@@ -203,6 +203,18 @@ class SocketDisplay(unittest.TestCase):
 
 
 class SavedDisplay(unittest.TestCase):
+    def test_sleeve_normal_uses_the_rounded_reciprocal_on_both_sides(self):
+        x = math.cos(1.5*math.pi+.5+math.tau*11/26)
+        self.assertAlmostEqual(abs(x)*32767, 546.464, places=2)
+        self.assertEqual(cgm.sleeve_word(abs(x)), 543)
+        self.assertEqual(cgm.sleeve_word(-abs(x)), -543)
+        sleeve = cgm.Sleeve.__new__(cgm.Sleeve)
+        sleeve.stations = {(1, 2): (abs(x), math.sqrt(1-x*x))}
+        sleeve.normal((1, 2, 0), 2, (543/32767, 1, 0))
+        for tag, word in [(2, 545), (3, 543), (2, -543)]:
+            with self.assertRaises(ValueError):
+                sleeve.normal((1, 2, 0), tag, (word/32767, 1, 0))
+
     def test_ring_directory_partitions_unnamed_bytes_and_checks_both_parent_tables(self):
         data = bytearray(reader.MAGIC + bytes(8) + b"\xff"*8 + bytes(40))
         directory = bytearray(b"CATIA_V5 CB0001\0N\3\xe8\0\x40\0\x0c" + pack(">HH39x", 3, 4))

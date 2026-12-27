@@ -6,7 +6,8 @@ import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.catia_visibility import _PLACED_HEADER, _R21_HEADER, _material_row, _unique_entities, check_visibility
+from tools.catia_visibility import (_PLACED_HEADER, _R21_HEADER, _Reader, _graph_fields, _material_row,
+                                    _unique_entities, check_visibility)
 
 
 NAMES = ('CATCatalogManager', 'catalogManager', 'catalogLinks', '',
@@ -63,6 +64,20 @@ def fixture(*, body='MechanicalTool', result='Solid', groups=None, names=NAMES,
 
 
 class Visibility(unittest.TestCase):
+    def test_sleeve_secondary_keys_belong_to_each_specific_child(self):
+        key = 0x12345678
+        data = b'\x12' + frame(10, sel('_FtrList') + b'\x83\x81\x84\x80' + word(key)
+                               + b'\x85\x80' + word(key+1) + b'\xfe')
+
+        def fields(keys):
+            return _graph_fields(_Reader(data, 0, len(data)), NAMES, {'_FtrList': tuple},
+                                 exact=True, secondary=keys)
+
+        self.assertEqual(fields({3: key, 4: key+1}), {'_FtrList': (3, 4)})
+        for changed in ({3: key+1, 4: key}, {3: key}, {3: key, 4: key}):
+            with self.assertRaises(ValueError):
+                fields(changed)
+
     def test_material_identity_follows_both_selectors_not_reference_bytes(self):
         data = bytes.fromhex("000032010000003202000000ea7f0000008012345678008050ea4caf80c0")
         row = (0, [(127, 12), (3229658956, 25)])
