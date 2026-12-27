@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tools"))
 import catia_mesh as reader
 import catia_cgm as cgm
+import catia_linked as linked
 
 visibility = runpy.run_path(str(ROOT / "tests/catia_visibility.py"))
 pack = struct.pack
@@ -203,6 +204,29 @@ class SocketDisplay(unittest.TestCase):
 
 
 class SavedDisplay(unittest.TestCase):
+    def test_compressed_frame_keeps_handedness_and_rejects_skew(self):
+        data = pack("<24xB4d", 9, 1, 0, 0, -1)
+        self.assertEqual(linked.basis(data), ((0, 1, 0), (0, 0, -1), (-1, 0, 0), 57))
+        with self.assertRaises(ValueError):
+            linked.basis(pack("<24xB4d", 9, 1, 0, .6, -.8))
+
+    def test_linked_path_requires_both_charts_and_sample_order(self):
+        def chart(t):
+            return (0., math.cos(t), -math.sin(t))
+        def reverse(t):
+            return chart(math.pi-t)
+        ends = [(0., math.pi), (math.pi, 0.)]
+        points = [chart(i*math.pi/6) for i in range(7)]
+        circle = (0., 0., 0., 1.)
+        linked.check_path(points, [chart, reverse], ends, circle)
+        with self.assertRaises(ValueError):
+            linked.check_path(points, [chart, chart], ends, circle)
+        with self.assertRaises(ValueError):
+            linked.check_path(points, [chart, reverse], ends, (0., 0., 0., .999))
+        points[2], points[3] = points[3], points[2]
+        with self.assertRaises(ValueError):
+            linked.check_path(points, [chart, reverse], ends, circle)
+
     def test_sleeve_normal_uses_the_rounded_reciprocal_on_both_sides(self):
         x = math.cos(1.5*math.pi+.5+math.tau*11/26)
         self.assertAlmostEqual(abs(x)*32767, 546.464, places=2)
