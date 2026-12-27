@@ -347,7 +347,8 @@ For Inventor `.ipt` parts, keep `tools/inventor_blends.py` next to the
 preview helper for the extra blend and scale checks.
 For `.iam`, also install Python `olefile` (tested with 0.47) for the
 helper's interpreter and keep `tools/inventor_assembly.py`,
-`tools/inventor_flat.py` and `tools/inventor_nested.py` next to
+`tools/inventor_flat.py`, `tools/inventor_nested.py` and
+`tools/inventor_patterns.py` next to
 `tools/formatlas-cad-preview`.
 The Nix package includes them.
 

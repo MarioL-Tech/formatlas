@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import inventor_assembly as iam
 import inventor_flat as flat
 import inventor_nested as nested
+import inventor_patterns as patterns
 
 
 def ints(*values):
@@ -529,6 +530,28 @@ class AssemblyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 display(parent, overlay)
 
+    def test_paired_patterns_keep_surfaces_after_the_overlay(self):
+        _, _, _, buff, world = scene()
+        start, end = world.index(iam.tag(iam.SUB)), world.index(iam.tag(iam.EDGES))
+        first = world[start:end]+b"\0"
+        nested = node(iam.NESTED, 302)+b"\1"+matrix(iam.IDENTITY)+bytes(5)
+        overlay = node(iam.SUB, 300)+b"\1"+matrix(iam.IDENTITY)+bytes(5)+b"\1"
+        overlay += iam.tag("RenderItem")+matrix(iam.IDENTITY)+b"\1"+node("SimpleMesh", 2)+b"\1"
+        overlay += node("AdvancedMaterialEffectInstance", 301)+2*iam.tag("OGS.Devices.ASimpleTexture")
+        overlay += iam.tag("key_dds")+b"\1\1\2"+bytes(5)+iam.tag(iam.NESTED_END)
+        later = first.replace(node(iam.SUB, 104), node(iam.SUB, 401))
+        later = later.replace(node("SimpleMesh", 2), node("SimpleMesh", 402))
+        later = later.replace(node("VertexBuffer", 4), node("VertexBuffer", 404))
+        later = later.replace(node("AIndexBuffer", 5), node("AIndexBuffer", 405))
+        later = later.replace(node("VertexFormat", 3), node("VertexFormat", 403))
+        later = later.replace(ints(0, 128, 1), ints(152, 128, 1)).replace(ints(128, 24), ints(280, 24))
+        data = node("ARenderList", 1)+ints(5, 1)+nested+first+overlay+later+iam.tag(iam.EDGES)
+        reader = iam.Scene(data, buff[:152]*2, True, texture="key_dds", paired=True)
+        self.assertEqual(len(reader.group(iam.IDENTITY, "part", False)), 2)
+        self.assertEqual(reader.used, 304)
+        with self.assertRaises(ValueError):
+            iam.Scene(data, buff[:152]*2, True, texture="key_dds").group(iam.IDENTITY, "part", False)
+
     def test_indexed_surface_preserves_seams_but_rejects_bad_winding(self):
         _, _, _, buff, _ = scene()
         points = [struct.unpack_from("<6f", buff, 32*i) for i in range(4)]
@@ -610,6 +633,18 @@ class AssemblyTests(unittest.TestCase):
             flat.projections(native, report, contact=True)
         with self.assertRaises(ValueError):
             flat.projections(native, projected)
+
+    def test_two_seed_rotation_requires_orientation_and_ground_frame(self):
+        base = (1, 0, 0, 2, 0, 0, -1, 3, 0, 1, 0, 4, 0, 0, 0, 1)
+        seed = (*base[:3], 5, *base[4:])
+        c = math.sqrt(0.5)
+        member = (c, -c, 0, 4+c, 0, 0, -1, 3, c, c, 0, 4+c, 0, 0, 0, 1)
+        patterns.rotation(base, seed, member, (2, 0), math.pi/4)
+        for bad in (iam.IDENTITY, (*seed[:3], 4+c, *seed[4:11], 4+c, *seed[12:])):
+            with self.assertRaises(ValueError):
+                patterns.rotation(base, seed, bad, (2, 0), math.pi/4)
+        with self.assertRaises(ValueError):
+            patterns.rotation(iam.IDENTITY, seed, member, (2, 0), math.pi/4)
 
     def test_contact_render_order_does_not_reorder_the_saved_transforms(self):
         parts = {}
