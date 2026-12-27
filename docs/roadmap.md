@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `99a2e5d` (#159), the package passed 213 Rust and 181 Python
+At `30ff93b` (#160), the package passed 214 Rust and 181 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -77,8 +77,8 @@ returned 1,945 triangles. At #155 all 105 outcomes held and the added
 seal returned 24,576 triangles. At #156 all 106 outcomes held and the
 added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
-The rebuilt #158 loader retained all 108 outcomes. With #159 only the
-CATIA sleeve changed, from refusal to preview: 49 returned indexed meshes, nine
+The rebuilt #160 loader retained all 108 outcomes from #159, which
+added the CATIA sleeve preview: 49 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -332,6 +332,14 @@ Keep measurement pins temporary and tab-local by default.
   and CSV snapshots across 4,138 rows in STEP, FreeCAD, IAM, SOLIDWORKS
   and a deep synthetic tree. Verify button interaction and wrapping
   after desktop recovery.
+- **CAD-11 — saved SOLIDWORKS inventory search (#160):** retain separate
+  Structure and Parts results, including the status filter and the
+  matching occurrence within each part group. Keep folds independent.
+  Compared 6,750 search and reveal cases on 24 saved inventories with
+  122 groups and 350 part references, plus 6,000 synthetic transitions.
+  Two optimized 4,096-row runs changing the query every eighth call
+  reduced median CPU time preparing both lists from 341–379 to 47–49 µs.
+  Changing it every call was even to 3% slower. No live UI timing.
 - **CAD-11 — reuse 3D component rows (#158):** share the filtered
   list across redraws and retain the unfiltered order until a fold
   changes. Revealing a descendant reopens just its ancestors. Checked
@@ -1281,7 +1289,16 @@ passed 103 Rust, 20 Python and 23 native tests.
     angular span after the quadrant matches all 18 display positions
     after rounding; using the second parameter directly misses one.
     Numerical agreement does not establish that parameter rule or the
-    trim semantics. Active history and visibility still need checks.
+    trim semantics.
+  - The active feature and main tool both name MechanicalTool 9. Its
+    sole result is Solid 28. Each of 17 FeatureRSUR rows links through
+    a BrpRsur to a ShortBrpLocation referencing that solid, with labels
+    `2(E,*1)` through `2(E,*11)` in hexadecimal order. The selected
+    191→192→193→194 shell roster equals the ordered display face IDs.
+    Rejected 614 graph and locator payload changes. Visual selectors
+    here appear zero-based, unlike the sleeve: the 17 rows then pair
+    FeatureForColor with VPMesh. Confirm effective visibility and
+    face ownership before admitting the display.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
