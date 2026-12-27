@@ -95,6 +95,20 @@ Boolean references explain the edge-inventory and unresolved-control
 diagnostics; the unknown control is not interpreted or replayed.
 Trimmed tori and other orientations do not use this route.
 
+### Connecting rod with a trailing work plane
+
+One version-24 layout has five solid operations followed by a hidden
+work plane. The current position must follow that datum, while the
+last named delta still selects the solid. A retained circle/arc
+relation has two distinct center records. Their coordinates, reciprocal
+links and radii must agree with the sketch and the two current cylinders.
+Formatlas does not solve the sketch or replay the operations.
+
+The saved solid has 28 faces. All 60 analytic trims must meet both
+supports, including eight elliptical cuts. Each of four 45° cone
+sectors also has to match its measured area. The checked conversion
+provides a read-only 3D preview, not a source for dimensions.
+
 ### Rear cover with a concave round
 
 The version-24 cover ends on the fifth named feature at ordinal 9,

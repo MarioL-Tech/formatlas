@@ -105,6 +105,9 @@ INVENTOR_WRAPPER = INVENTOR_RSE | {
 INVENTOR_COUPLING = INVENTOR_WRAPPER | {
     ("inventor", "feature.edge-inventory-unavailable", "warning", "feature_history_retained"),
 }
+INVENTOR_ROD = INVENTOR_WRAPPER | {
+    ("inventor", "sketch.design-constraint-native", "warning", "feature_history_retained"),
+}
 INVENTOR_RING = INVENTOR_RSE | {
     ("inventor", name, "warning", "feature_history_retained")
     for name in ("feature.edge-inventory-unavailable", "feature.revolve-control-unresolved")
@@ -633,7 +636,7 @@ def wrapper_candidate(report):
 
 def wrapper_states(step):
     # Distinct candidate profiles, not a general rule for Inventor history.
-    if step.get("TOROIDAL_SURFACE") == 18:
+    if step.get("TOROIDAL_SURFACE") == 18 or step.get("CONICAL_SURFACE") == 4:
         return 5
     if step.get("CONICAL_SURFACE") == 1 and step.get("VERTEX_LOOP") == 1:
         return 5
@@ -853,7 +856,19 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             codes = [l["code"]["value"]["code"] for l in decode_losses]
             states = wrapper_states(step)
             decode_policy = INVENTOR_WRAPPER
-            if states == 5 and step.get("TOROIDAL_SURFACE") == 18:
+            if states == 5 and step.get("CONICAL_SURFACE") == 4:
+                if (any(step.get(k) != n for k, n in {
+                        "PLANE": 18, "CYLINDRICAL_SURFACE": 6, "CIRCLE": 20, "LINE": 32, "ELLIPSE": 8,
+                    }.items()) or step.get("TOROIDAL_SURFACE") or step.get("VERTEX_LOOP")
+                        or any(model.get(k) != n for k, n in {
+                            "faces": 28, "edges": 60, "vertices": 40, "loops": 38, "coedges": 120,
+                            "surfaces": 28, "curves": 60, "points": 40, "pcurves": 0,
+                            "procedural_curves": 0, "procedural_surfaces": 0,
+                            "native.inventor.feature_history_states": 5, "native.inventor.history_states": 5,
+                        }.items())):
+                    return False
+                decode_policy = INVENTOR_ROD
+            elif states == 5 and step.get("TOROIDAL_SURFACE") == 18:
                 notes = [l for l in export_losses if l["code"]["value"]["code"] == "geometry.analytic-surface-normalized"]
                 if (len(notes) != 1 or notes[0]["message"] !=
                         "1 signed or self-intersecting analytic surface(s) were normalized to positive STEP radii"
@@ -1007,7 +1022,8 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             and step["VERTEX_POINT"] == model["vertices"]))
         and allowed(decode_losses, decode_policy, match_kind=legacy or decode_policy is INVENTOR_RELATIONS
                     or decode_policy is INVENTOR_THREAD or decode_policy is INVENTOR_WRAPPER
-                    or decode_policy is INVENTOR_COUPLING or decode_policy is INVENTOR_RING)
+                    or decode_policy is INVENTOR_COUPLING or decode_policy is INVENTOR_RING
+                    or decode_policy is INVENTOR_ROD)
         and allowed(export_losses, export_policy)
     )
 
@@ -1139,12 +1155,13 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                 chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
             cover = states == 5 and normalized_inventor(result)
-            intake = states == 5 and not cover
+            rod = states == 5 and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 4
+            intake = states == 5 and not (cover or rod)
             rounded = cover or (states in (2, 4) and not pin)
             args.append(face_checks(entities, result, body["body"], {}, chamfer or rounded,
-                                    shared_planes=legacy or bool(relations) or intake,
+                                    shared_planes=legacy or (bool(relations) and not rod) or intake,
                                     shared_cylinders=extension == "ipt",
-                                    expected_cones=2 if pin else int(thread or states == 3 or intake)))
+                                    expected_cones=4 if rod else 2 if pin else int(thread or states == 3 or intake)))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends

@@ -795,6 +795,46 @@ class ConversionTests(unittest.TestCase):
         with patch.dict(apex, z=3.1), self.assertRaises(ValueError):
             blends["check_boundaries"](*args)
 
+    def test_rod_ellipse_checks_both_supports_beyond_short_trim(self):
+        plane = dict(kind="plane", origin=dict(x=0, y=0, z=0),
+                     normal=dict(x=-math.sqrt(.5), y=0, z=math.sqrt(.5)))
+        cylinder = dict(kind="cylinder", origin=plane["origin"], axis=dict(x=0, y=0, z=1), radius=1)
+        def point(t):
+            return (math.cos(t), math.sin(t), math.cos(t))
+        verify = blends["rod_incidence"]
+        verify("ellipse", point, [plane, cylinder])
+        for target, change in [(cylinder, dict(radius=2)), (plane["normal"], dict(x=math.sqrt(.5)))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify("ellipse", point, [plane, cylinder])
+        # A wrong minor radius agrees at t=0 and nearly agrees at t=1e-6.
+        with self.assertRaises(ValueError):
+            verify("ellipse", lambda t: (math.cos(t), 1.01*math.sin(t), math.cos(t)), [plane, cylinder])
+
+    def test_rod_requires_one_retained_relation_and_four_cones(self):
+        self.inventor()
+        self.step.update(PLANE=18, CYLINDRICAL_SURFACE=6, CONICAL_SURFACE=4, CIRCLE=20,
+                         LINE=32, ELLIPSE=8, ADVANCED_FACE=28, EDGE_LOOP=38, EDGE_CURVE=60,
+                         ORIENTED_EDGE=120, VERTEX_POINT=40)
+        self.model.update(faces=28, edges=60, vertices=40, loops=38, coedges=120,
+                          surfaces=28, curves=60, points=40, pcurves=0,
+                          procedural_curves=0, procedural_surfaces=0)
+        for key in ("feature_history_states", "history_states"):
+            self.model["native.inventor." + key] = 5
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_ROD"]:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.extend([item]*(5 if name == "feature.result-body-assumed" else 1))
+        self.source["losses"] = warnings
+        self.assertTrue(supported(self.report, "ipt"))
+        relation, = helper["native_relations"](self.report)
+        for target, change in [(self.source, dict(losses=warnings+[relation])),
+                               (self.source, dict(losses=[w for w in warnings if w != relation])),
+                               (self.step, dict(CONICAL_SURFACE=3)), (self.step, dict(ELLIPSE=7)),
+                               (self.model, dict(procedural_curves=1))]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
     def test_cover_round_uses_the_concave_quarter_not_a_full_torus(self):
         support = dict(center=dict(x=1, y=2, z=3), axis=dict(x=0, y=0, z=-1),
                        ref_direction=dict(x=-1, y=0, z=0), major_radius=5, minor_radius=-1)

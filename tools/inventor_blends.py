@@ -263,7 +263,7 @@ def verify_symmetry(doc, report, warnings):
             and {(w["code"]["value"]["code"], w["message"]) for w in warnings} == expected)
 
 
-def check_terminal_history(design, states, body, features, terminal, identifier=0):
+def check_terminal_history(design, states, body, features, terminal, identifier=0, *, trailing=None):
     # Some chains end one record after the final naming-bound feature.
     # The cover instead ends on the named delta. Never treat zero as a wildcard.
     last = states[-1]
@@ -271,11 +271,14 @@ def check_terminal_history(design, states, body, features, terminal, identifier=
     timeline, = design["containers"]
     members = timeline["value"]["members"]
     steps = [{"kind": "feature", "value": f["id"]} for f in features]
-    at = {"kind": "after", "value": steps[-1]}
+    tail = [steps[-1]]
+    if trailing is not None:
+        tail.append({"kind": "feature", "value": trailing})
+    at = {"kind": "after", "value": tail[-1]}
     require(last == {"id": f"inventor:history:state#{terminal}", "ordinal": terminal, "identifier": identifier}
             and timeline["kind"] == "ordered" and timeline["value"]["kind"] == "timeline"
             and scope["roots"] == [timeline["value"]["id"]]
-            and members[-1] == steps[-1] and [m for m in members if m in steps] == steps
+            and members[-len(tail):] == tail and [m for m in members if m in steps] == steps
             and (terminal != 4 or members[-2:] == steps)
             and scope["current"] == [{"at": at, "bodies": [body], "poses": [],
                                       "status": "current", "native_ref": last["id"]}])
@@ -336,14 +339,96 @@ def wrapper_link(native, count):
     return version, owner, key, active
 
 
+def rod_datum(native, datum, owner):
+    """The last timeline member is a hidden work plane, not a solid operation."""
+    plane = indexed(native["pm_dc_work_planes"])[datum["native_ref"]]
+    op = datum["definition"]["operation"]["value"]
+    require(datum["id"] == f"inventor:design:feature#{owner}-17"
+            and datum["native_ref"] == f"inventor:pmdc:work-plane#{owner}-17"
+            and datum["suppressed"] == {"kind": "literal", "value": False}
+            and plane["segment_token"] == owner and plane["record_ordinal"] == 17
+            and plane["save_version_major"] == 24 and not plane["header"]["flags"] & 0x4004
+            and plane["u_axis"] == [1, 0, 0] and plane["v_axis"] == [0, 1, 0]
+            and op["native_options"] == {"inventor:work_item_shown": {
+                "kind": "bool", "value": {"kind": "literal", "value": False}}}
+            and op["element"]["kind"] == "plane")
+    frame = op["element"]["value"]["resolved"]
+    require(frame["normal"] == dict(x=0, y=0, z=1) and frame["x_axis"] == dict(x=1, y=0, z=0)
+            and [10*x for x in plane["origin"]] == [frame["origin"][k] for k in "xyz"])
+
+
+def rod_alignment(doc, owner):
+    """Check both independent center records, not just the relation's name."""
+    native, design = doc["native"]["inventor"], doc["design"]
+    relation, = (c for c in design["sketch_constraints"] if c["relation"]["kind"] == "native")
+    raw = indexed(native["pm_dc_sketch_constraints"])[relation["native_ref"]]
+    sketch = indexed(design["sketches"])[relation["sketch"]]
+    options = {"native_flags": 16904, "native_state": 0xffffffff}
+    for i, field, index in ((0, "entity", 32), (1, "center", 50)):
+        options[f"operand.{i}.field"] = field
+        options[f"operand.{i}.index"] = index
+        options[f"operand.{i}.kind"] = "record_reference"
+    require(relation["id"] == f"inventor:design:sketch-constraint#{owner}-226"
+            and raw["id"] == f"inventor:pmdc:sketch-constraint#{owner}-226"
+            and raw["segment_token"] == owner and raw["record_ordinal"] == 226
+            and raw["save_version_major"] == 24 and raw["type_id"] == "008c10e1d11102e680006db1e13554c7"
+            and raw["header"]["content"]["flags"] == 16904 and raw["header"]["state"] == -1
+            and relation["native_options"] == {
+                "inventor:"+k: {"kind": "text" if isinstance(v, str) else "integer",
+                                "value": {"kind": "literal", "value": v}} for k, v in options.items()}
+            and raw["kind"] == dict(form="circle_center", entity=dict(index=32, qualified=True),
+                                    center=dict(index=50, qualified=True))
+            and sketch["id"] == f"inventor:design:sketch#{owner}-27" and sketch["solve"]["status"] == "current"
+            and sketch["plane"]["resolved"] == dict(origin=dict(x=0, y=0, z=0), x_axis=dict(x=1, y=0, z=0),
+                                                    y_axis=dict(x=0, y=1, z=0), z_axis=dict(x=0, y=0, z=1)))
+    records = indexed(native["pm_dc_sketch_entities"])
+    entities = indexed(design["sketch_entities"])
+    surfaces = [s["geometry"]["value"] for s in doc["geometry"]["surfaces"]]
+    operands, centers = [], []
+    for i, kind in ((31, "circle"), (49, "arc")):
+        entity = entities[f"inventor:design:sketch-entity#{owner}-{i}"]
+        operands.append({"kind": "entity", "value": entity["id"]})
+        circle = records[f"inventor:pmdc:sketch-entity#{owner}-{i}"]
+        record = records[f"inventor:pmdc:sketch-entity#{owner}-{i-1}"]
+        point = record["kind"]
+        shape = entity["definition"]["value"]
+        center = shape["value"]["center"]
+        radius = shape["value"]["radius"]
+        require(entity["native_ref"] == circle["id"] and entity["sketch"] == sketch["id"]
+                and circle["sketch"] == record["sketch"] == {"index": 28, "qualified": True}
+                and circle["record_ordinal"] == i and record["record_ordinal"] == i-1
+                and entity["definition"]["kind"] == "free" and shape["kind"] == kind
+                and circle["kind"]["form"] == "circle" and point["form"] == "point"
+                and circle["kind"]["center"] == {"index": i, "qualified": True}
+                and point["center_of"]["references"] == [{"index": i+1, "qualified": True}]
+                and math.dist([10*x for x in point["position"]], [center["u"], center["v"]]) < 1e-9
+                and abs(10*circle["kind"]["radius"]-radius) < 1e-9)
+        cylinder, = (s for s in surfaces if s["kind"] == "cylinder" and abs(s["radius"]-radius) < 1e-9)
+        require(cylinder["origin"] == dict(x=center["u"], y=center["v"], z=0)
+                and cylinder["axis"] == dict(x=0, y=0, z=1))
+        centers.append(center)
+    require(centers[0] == centers[1] and relation["relation"]["value"] ==
+            {"kind": "inventor:circle_center_alignment", "operands": operands, "values": []})
+    return ("sketch.design-constraint-native", f"Sketch constraint {relation['id']} "
+            "(inventor:circle_center_alignment): Native relation semantics and source details without a typed "
+            "home are not stated.")
+
+
 def verify_wrapper(doc, report, *, count=1):
     native = doc["native"]["inventor"]
     version, owner, key, active = wrapper_link(native, count)
     features = doc["design"]["features"]
     operations = [f["definition"]["operation"]["kind"] for f in features]
     cover = count == 5 and report["export"]["census"]["counts"].get("TOROIDAL_SURFACE") == 18
+    rod = count == 5 and report["export"]["census"]["counts"].get("CONICAL_SURFACE") == 4
     if count == 5:
-        if cover:
+        if rod:
+            require(operations == ["native"]*3 + ["sketch", "native", "native"] + ["datum"]*8 + ["sketch"]*2)
+            datum = features[6]
+            rod_datum(native, datum, owner)
+            features = [features[i] for i in (0, 1, 2, 4, 5)]
+            order = (19, 20, 21, 22, 23, 24, 25, 27, 12, 98, 13, 142, 14, 15, 16, 17)
+        elif cover:
             require(operations == ["native"]*5 + ["sketch", "datum", "datum", "sketch"] + ["datum"]*5 + ["sketch"])
             order = (18, 19, 20, 21, 22, 23, 24, 26, 12, 13, 169, 14, 198, 15, 16)
         else:
@@ -370,8 +455,12 @@ def verify_wrapper(doc, report, *, count=1):
         ("metadata.property-unmapped", "Retained 1 property value(s) without neutral metadata mapping."),
     ]
     pin = count == 2 and report["export"]["census"]["counts"].get("CONICAL_SURFACE") == 2
-    intake = count == 5 and not cover
-    if cover:
+    intake = count == 5 and not (cover or rod)
+    if rod:
+        expected.append(rod_alignment(doc, owner))
+        check_terminal_history(doc["design"], native["history_states"], key["body"],
+                               features, 8, active["delta_state"], trailing=datum["id"])
+    elif cover:
         check_terminal_history(doc["design"], native["history_states"], key["body"],
                                features[:count], 9, active["delta_state"])
     elif pin or intake:
@@ -385,7 +474,7 @@ def verify_wrapper(doc, report, *, count=1):
             native["history_states"], strict=True)):
         record = records[i]
         suffix = f"{owner}-{record}"
-        after = (1, 3, 4, 6, 7)[i] if intake else 2*i+1
+        after = (1, 3, 4, 6, 7)[i] if intake else (1, 3, 5, 6, 8)[i] if rod else 2*i+1
         if pin or count == 5:
             require(history["id"] == f"inventor:pmdc:feature-history-state#{suffix}")
         require(feature["suppressed"] == {"kind": "literal", "value": False}
@@ -761,17 +850,14 @@ def intake_trim(curve, interval, ends, cone):
         require(abs(residual) < 1e-9)
 
 
-def analytic_endpoints(curve, interval, ends):
+def analytic_curve(curve, interval):
     def xyz(p):
         return tuple(p[k] for k in "xyz")
 
     lo, hi = interval
     require(lo < hi)
     if curve["kind"] == "line":
-        for t, end in zip(interval, ends, strict=True):
-            p = [curve["origin"][k]+t*curve["direction"][k] for k in "xyz"]
-            require(math.dist(p, xyz(end)) < 1e-9)
-        return
+        return lambda t: [curve["origin"][k]+t*curve["direction"][k] for k in "xyz"]
     circle = curve["kind"] == "circle"
     u = xyz(curve["ref_direction" if circle else "major_direction"])
     axis = xyz(curve["axis"])
@@ -780,9 +866,7 @@ def analytic_endpoints(curve, interval, ends):
     b = a if circle else curve["minor_radius"]
     require(0 < b <= a and hi-lo <= math.tau+1e-12
             and all(abs(math.hypot(*d)-1) < 1e-12 for d in (axis, u, v)))
-    for t, end in zip(interval, ends, strict=True):
-        p = [x+a*math.cos(t)*y+b*math.sin(t)*z for x, y, z in zip(xyz(curve["center"]), u, v)]
-        require(math.dist(p, xyz(end)) < 1e-9)
+    return lambda t: [x+a*math.cos(t)*y+b*math.sin(t)*z for x, y, z in zip(xyz(curve["center"]), u, v)]
 
 
 def check_intake(geometry, faces, surfaces):
@@ -811,7 +895,7 @@ def check_intake(geometry, faces, surfaces):
     check_boundaries(geometry, faces, values, curves, special, cone)
 
 
-def check_boundaries(geometry, faces, values, curves, special, cone=None):
+def check_boundaries(geometry, faces, values, curves, special, cone=None, *, rod=False):
     vertices, points, loops, uses = (indexed(geometry[k]) for k in ("vertices", "points", "loops", "coedges"))
     edges = indexed(geometry["edges"])
     require(curves.keys() == {e["carrier"]["curve"] for e in edges.values()})
@@ -844,7 +928,12 @@ def check_boundaries(geometry, faces, values, curves, special, cone=None):
         curve = curves[key]["geometry"]["value"]
         kind = curve["kind"]
         if kind not in special:
-            analytic_endpoints(curve, edge["carrier"]["param_range"], ends)
+            interval = edge["carrier"]["param_range"]
+            point = analytic_curve(curve, interval)
+            for t, end in zip(interval, ends, strict=True):
+                require(math.dist(point(t), [end[k] for k in "xyz"]) < 1e-9)
+            if rod:
+                rod_incidence(kind, point, [support for _, support, _ in sides.values()])
             continue
         require(sum(e["carrier"]["curve"] == key for e in edges.values()) == 1)
         if kind == "degenerate":
@@ -859,6 +948,58 @@ def check_boundaries(geometry, faces, values, curves, special, cone=None):
             require(sides["reversed"][1] is cone and bottom["kind"] == "plane" and bottom["origin"]["z"] == 0
                     and bottom["normal"] == dict(x=0, y=0, z=1))
             intake_trim(curve, edge["carrier"]["param_range"], ends, cone)
+
+
+def rod_incidence(kind, point, supports):
+    # Substituting a line into a quadric gives a quadratic. A circle or
+    # ellipse gives harmonics through order two: check five full-period
+    # stations even for short arcs, not five almost coincident samples.
+    stations = (-1, 0, 1) if kind == "line" else [math.tau*i/5 for i in range(5)]
+    if kind == "ellipse":
+        require(sorted(s["kind"] for s in supports) == ["cylinder", "plane"])
+    for s in supports:
+        plane = s["kind"] == "plane"
+        axis = s["normal"] if plane else s["axis"]
+        require(abs(math.hypot(*(axis[k] for k in "xyz"))-1) < 1e-12)
+        for t in stations:
+            d = [x-s["origin"][k] for k, x in zip("xyz", point(t))]
+            h = sum(x*axis[k] for k, x in zip("xyz", d))
+            if plane:
+                require(abs(h) < 1e-9)
+            else:
+                radius = s["radius"] + (h if s["kind"] == "cone" else 0)
+                require(abs(sum(x*x for x in d)-h*h-radius*radius) < 1e-9)
+
+
+def check_rod(geometry, faces, surfaces, entities):
+    values = {k: s["geometry"]["value"] for k, s in surfaces.items()}
+    curves, edges, loops, uses = (indexed(geometry[k]) for k in ("curves", "edges", "loops", "coedges"))
+    require(len(faces) == len(values) == 28 and len(curves) == len(edges) == 60
+            and all(c["geometry"]["kind"] == "solved" for c in curves.values())
+            and not geometry["procedural_curves"] and not geometry["procedural_surfaces"])
+    kinds = [c["geometry"]["value"]["kind"] for c in curves.values()]
+    require(kinds.count("line") == 32 and kinds.count("circle") == 20 and kinds.count("ellipse") == 8)
+    check_boundaries(geometry, faces, values, curves, {}, rod=True)
+    measured = indexed(entities["faces"], "face")
+    cones = [f for f in faces.values() if values[f["surface"]]["kind"] == "cone"]
+    require(len(cones) == 4)
+    for face in cones:
+        s = values[face["surface"]]
+        require(face["sense"] == "reversed" and s["ratio"] == 1 and s["radius"] > 0
+                and abs(s["half_angle"]-math.pi/4) < 1e-12 and abs(s["axis"]["z"]) == 1
+                and s["ref_direction"]["z"] == 0
+                and abs(math.hypot(*s["ref_direction"].values())-1) < 1e-12)
+        loop, = face["loops"]["loops"]
+        chain = [edges[uses[u]["edge"]]["carrier"] for u in loops[loop]["boundary"]["coedges"]]
+        require([curves[e["curve"]]["geometry"]["value"]["kind"] for e in chain] == ["line", "circle"]*2)
+        arcs = [curves[e["curve"]]["geometry"]["value"] for e in chain[1::2]]
+        span, other = (hi-lo for lo, hi in (e["param_range"] for e in chain[1::2]))
+        a, b = arcs
+        height = abs(a["center"]["z"]-b["center"]["z"])
+        area = span*(a["radius"]+b["radius"])*height/math.sqrt(2)
+        require(abs(span-other) < 1e-12 and 0 < span < math.pi and height > 0
+                and abs(abs(a["radius"]-b["radius"])-height) < 1e-9
+                and math.isclose(area, measured[face["id"]]["measures"]["area"]["value"], rel_tol=1e-9))
 
 
 def cover_round(s, circles, area):
@@ -982,6 +1123,8 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
         check_pin(geometry, surfaces, body)
     elif cover:
         check_cover(geometry, faces, surfaces, entities)
+    elif states == 5 and step.get("CONICAL_SURFACE") == 4:
+        check_rod(geometry, faces, surfaces, entities)
     elif states == 5:
         require(step["CONICAL_SURFACE"] == step["VERTEX_LOOP"] == 1)
         check_intake(geometry, faces, surfaces)
