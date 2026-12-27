@@ -80,7 +80,8 @@ and the connecting rod returned 1,320 triangles with no measurement source.
 With the #165 helper the #164 loader changed only the 17-face CATPart
 from refusal to 778 triangles. At #168 all 110 previous outcomes held
 and the one-sided Pad opened. At #171 all 111 previous outcomes held
-and the twin-pin sensor opened. Of 112 jobs, 54 returned indexed meshes
+and the twin-pin sensor opened. At #172 all 112 previous outcomes held
+and the slide boot opened. Of 113 jobs, 55 returned indexed meshes
 including the paired-pattern IAM, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
@@ -1271,9 +1272,23 @@ passed 103 Rust, 20 Python and 23 native tests.
     broke the corresponding path. No display vertices were changed.
   - Summing in FastLoad face order instead missed by 194 ULPs on
     CTC-04 and 29 on the supported CTC-03 control. Retain the current
-    area check. The chord comparison explains only 89 of 95 outliers
-    on FTC-08; six remain in cylinder groups 188 and 200. FTC-11
-    also has shared off-surface points and incomplete reverse paths.
+    area check. The neighboring-chord comparison explains 89 of 95
+    outliers on FTC-08.
+  - **FTC-08, remaining six:** cylinders 188 and 200 divide a 45°
+    boundary into three chords each. Tori 217 and 222 use four in
+    reverse order. Projecting each interior torus station orthogonally
+    onto the corresponding **cylinder's own chord** matches the extra
+    cylinder point within 0.000012 mm. Each match is unique among
+    those stations; 18 coordinate perturbations of 0.001 mm failed.
+    The two polylines still differ. No welding or count exception.
+  - **FTC-11:** all 110 shared off-carrier points involve plane 5
+    and ten procedural edges with native tolerance 0.0105 mm. All
+    20 triple-owner points match native endpoints within 0.000002 mm.
+    Of the others, 60 at Z 0.425 fit the cylinder but miss the plane
+    by 0.005 mm; 30 at Z 0.430 fit the plane but miss the cylinder.
+    Neither these local tolerances nor the projection checks resolve
+    incomplete reverse paths, polygon counts or area. Both files
+    remain unsupported.
 - **CAD-12 — NX MTC plate and box:** all 30 triangles in the plate's
   second JT document exactly repeat three complete primary groups
   (161, 165, 166) with matching winding. Three corner normals differ
@@ -2073,7 +2088,8 @@ passed 103 Rust, 20 Python and 23 native tests.
   and 22 further datum and relation controls; 112 OCCT area-limit checks
   passed. Only the rod changed among 68 public IPTs (23 open). All 11
   NIST outcomes and the supplied part were unchanged. No GUI run.
-- **Slide boot research, not shipped.** In cadmpeg 0.7.11,
+- **[Inventor slide boot](inventor.md#slide-boot-with-circular-folds)
+  (#172).** In cadmpeg 0.7.11,
   `region/periodic.rs` tests apex membership using the face allowance
   divided by axial scale; `extent.rs` includes that apex. The 0.01 mm
   coincidence allowance predicts exactly the six of 22 cones whose
@@ -2096,9 +2112,19 @@ passed 103 Rust, 20 Python and 23 native tests.
     Crossing, touching and backtracking controls failed as intended.
     At 192 angular stations the diagnostic mesh has 172,800 triangles,
     paired edges, minimum normal cosine 0.99932 or better, and worst
-    packed corner error below 0.00000045 mm. No loader admission yet:
-    check the full native state, signed trims, limits and mesh protocol
-    together. No production exception or tolerance change.
+    packed corner error below 0.00000045 mm.
+  - The shipped preview checks both historical bindings and evaluation
+    bases, the terminal timeline, active wrapper and cut against the
+    stored sketch. All 36 analytic patch areas, total volume and keyed
+    graphics bounds must agree. Check the original reported apex
+    extensions separately. No converted seam geometry supplies display
+    positions. No measurements or feature replay.
+  - Rejected 2,973 decoded field edits, 3,816 pairwise substitutions
+    and 13 coordinated torus inversions. The final package returned
+    88,320 vertex slots and 518,400 paired directed edges. Worst station
+    error was below 0.00000047 mm. All 444 package tests and 113 loader
+    jobs passed. Only the boot changed among 68 public IPTs (25 open);
+    NIST and supplied outcomes were unchanged. GUI verification pending.
 - **CAD-12 — [Inventor rounded washers](inventor.md#two-state-rounded-washers)
   (#131).** The flywheel washer opens as a geometry-only conversion.
   Both history records agree with their feature bindings; the second
