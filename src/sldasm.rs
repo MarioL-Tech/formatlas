@@ -398,7 +398,7 @@ fn components(
     if let Some(i) = *selected {
         let row = &rows[i];
         ui.group(|ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .small_button("×")
                     .on_hover_text("Clear selection")
@@ -407,9 +407,33 @@ fn components(
                     *selected = None;
                 }
                 ui.strong(if row.assembly { "Subassembly" } else { "Part" });
-                ui.add(egui::Label::new(&row.name).truncate())
-                    .on_hover_text(&row.name);
+                if let Some(parent) = row.parent
+                    && ui
+                        .small_button("Parent")
+                        .on_hover_text(format!("Select {}", rows[parent].name))
+                        .clicked()
+                {
+                    *selected = Some(parent);
+                    browse.reveal(tree, parent);
+                    reveal = true;
+                }
             });
+            ui.add(egui::Label::new(&row.name).truncate())
+                .on_hover_text(tree.instance_path(i));
+            if row.assembly {
+                let counts = row.references;
+                ui.label(format!("Saved part references: {}", counts.total))
+                    .on_hover_text(
+                        "Entire branch, including folded and filtered copies. Not a BOM.",
+                    );
+                if counts.hidden > 0 || counts.suppressed > 0 {
+                    ui.weak(format!(
+                        "Hidden: {} · Suppressed: {}",
+                        counts.hidden, counts.suppressed
+                    ))
+                    .on_hover_text("Includes inherited flags. A part can have both.");
+                }
+            }
             ui.add(egui::Label::new(&row.file).truncate())
                 .on_hover_text(&row.file);
             ui.add(egui::Label::new(format!("Configuration: {}", row.configuration)).truncate());
