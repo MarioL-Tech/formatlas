@@ -583,7 +583,128 @@ def box_fixture(*, owner=3, profile=16, output=17, flags=0xc4, sketch_flags=0xcd
     return _R21_HEADER + word(len(_R21_HEADER)+4+len(body)) + body + catalog(names)
 
 
+def thin_fixture(*, current=44, material=60, output=45, solid_owner=44, sketch=16,
+                 body_token=None, show_at=None, sketch_flags=0xcd, offset=0.):
+    planes = (10, 12, 14)
+    sketch_members = (17, 18, *range(22, 36), 39, 43)
+    pad_members = (45, 53, 46, 49, 54, 52, 56, 57, 58, 59)
+    nodes = {
+        1: ('CATCatalogManager', None), 2: ('MechanicalPart', None), 3: ('GSMTool', 2),
+        4: ('MechanicalTool', 2), 5: ('DefaultValuesBag', None), 6: ('MechanicalPartProperties', 2),
+        7: ('VOLUME', 6), 8: ('AREA', 6), 9: ('MASS', 6), 16: ('PRTSketch', 3),
+        17: ('SolveManager', 16), 18: ('SketchSupport', 16), 19: ('2DAxis_Origin', 18),
+        20: ('2DAxis_HDirection', 18), 21: ('2DAxis_VDirection', 18),
+        38: ('LENGTH', 39), 39: ('ConstraintDYS', 16), 42: ('LENGTH', 43), 43: ('ConstraintDYS', 16),
+        44: ('Pad', 4), 45: ('Solid', solid_owner), 46: ('Limit', 44), 47: ('PrismLimitType', 46),
+        48: ('LENGTH', 46), 49: ('Limit', 44), 50: ('PrismLimitType', 49), 51: ('LENGTH', 49),
+        52: ('Profile', 44), 53: ('Axis1', 44), 54: ('RelationSymetric', 44), 55: ('Boolean', 54),
+        56: ('LENGTH', 44), 57: ('LENGTH', 44), 58: ('MFparameter', 44), 59: ('MFparameter', 44),
+        60: ('String', 4),
+    }
+    for i in planes:
+        nodes.update({i: ('GSMPlane', 2), i+1: ('GSMInternal', i)})
+    for start, end, kind in ((22, 26, '2DLine'), (26, 30, '2DPoint'), (30, 36, 'ConstraintDYS')):
+        nodes.update((i, (kind, 16)) for i in range(start, end))
+    fields = {
+        2: dict(MainTool=4, CurrentFeature=current, _FtrList=(*planes, 3, 4, 6),
+                _ReferencePlanes=planes, _PartProperties=6, _DefaultValuesObject=5),
+        3: dict(_FtrList=(16,)),
+        4: dict(_FtrList=(44, 60), MaterialLiteral=material, ResultOUT=[44, 'ResultOUT']),
+        6: dict(_FtrList=(7, 9, 8), ResultIN=[4, 'ResultOUT'], Volume=7, WetArea=8, Mass=9),
+        16: dict(_FtrList=sketch_members, SolveManager=17, AbsoluteAxis=18, CurrentAxis=18,
+                 bloc_children=(22, 21, 23, 20, 24, 25, 19), Geometries=[17, 'OutputGeoms']),
+        18: dict(_FtrList=(19, 20, 21), GenerElts=10),
+        44: dict(_FtrList=pad_members, ResultOUT=output, Direction=53, EndLimit=46, StartLimit=49,
+                 SymRel=54, Profile=52, ThickThin1=56, ThickThin2=57),
+        52: dict(ProfileList=(sketch,)),
+        **{i: dict(TypeObject=i+1) for i in planes},
+    }
+    styles = {4: [('VPMesh', '8eeb8401414141')], 16: [('VPGlobal', f'8eea84{sketch_flags:02x}ff00')]}
+    for i in planes:
+        styles[i] = [('VPGlobal', '8ee9840900'), ('FromArtToShape', '8382')]
+    for i in range(18, 22):
+        styles[i] = [('VPGlobal', '8eea84e6ff00' if i == 19 else '8eea84c4ff00'), ('FromArtToShape', '8382')]
+    for i in range(22, 30):
+        styles[i] = [('VPLine', '8eed8419ffffff0102') if i < 26 else ('VPPoint', '8eec84058c8c8c08'),
+                     ('VPGlobal', '8eea84e6ff00')]
+    for i in (39, 43):
+        styles[i] = [('vertical_callout_offset', '87e8'), ('center_offset', '87e6'+pack('<d', offset).hex()),
+                     ('vertical_offset', '87e6'+'00'*8)]
+    if show_at is not None:
+        styles.setdefault(show_at, []).append(('VPGlobal', '8ee9840900'))
+    names = tuple(dict.fromkeys((*NAMES, *(n for n, _ in nodes.values()), 'OutputGeoms',
+                                 *(k for f in fields.values() for k in f),
+                                 *(k for group in styles.values() for k, _ in group))))
+
+    def key(name):
+        return sel(name, names=names)
+
+    def ref(i):
+        return bytes((0x81+i,))
+
+    keys = {i: 0x123400+i for i in (3, 4, 6, *planes, 16, 44, 60)}
+
+    def value(role, v):
+        if isinstance(v, list):
+            return b'\xfd' + ref(v[0]) + key(v[1])
+        if isinstance(v, tuple):
+            encoded = ref(len(v)) + ref(0)
+            for i in v:
+                token = 0 if role == '_ReferencePlanes' else keys.get(i, 0)
+                if i == 4 and body_token is not None:
+                    token = body_token
+                encoded += ref(i) + (b'\x80' + word(token) if token else ref(0))
+            return encoded
+        return ref(v)
+
+    table, graph, visual = [], [], []
+    for i, (kind, owner) in sorted(nodes.items()):
+        suffix = b'\x03\x82'
+        if i in keys:
+            suffix = b'\0' * (6 + (i in (3, 4, 16, 44))) + b'\x80' + word(keys[i]) + suffix
+        if i == 4:
+            suffix = suffix[:-1] + b'\x82\x46\x82'
+        table.append(entity(i, kind, suffix, names=names))
+        if i == 1:
+            head = b'\x01\x34'
+        elif owner is None:
+            head = b'\x04\x01\x82'
+        elif i in (3, 4, *range(16, 36), 39, 43, 44, 46, 49, 52, 53, 58, 59):
+            head = b'\x54\x01\x82' + ref(owner) + ref(owner if 17 <= i <= 29 else 2)
+        else:
+            head = b'\x14\x01\x82' + ref(owner)
+        graph.append(frame(9, head + frame(10, b''.join(key(k)+value(k, v) for k, v in fields.get(i, {}).items())
+                                          + b'\xfe')))
+        props = styles.get(i, ())
+        visual.append(ref(len(props)) + b''.join(key(k)+bytes.fromhex(raw) for k, raw in props))
+    body = (frame(12, b'') + ref(60) + frame(4, b''.join(table) + b'\xde')
+            + frame(8, b''.join(graph)) + frame(11, b''.join(visual)) + b'\xfe')
+    return _R21_HEADER + word(len(_R21_HEADER)+4+len(body)) + body + catalog(names)
+
+
 class PlanarVisibility(unittest.TestCase):
+    def test_thin_pad_has_visible_result_and_material_under_its_tool(self):
+        def verify(**changes):
+            check_visibility(thin_fixture(**changes), [2, 4, 44], sibling=3, r21=True, thin=True)
+
+        verify()
+        for changes in (dict(current=45), dict(material=44), dict(output=46), dict(solid_owner=4),
+                        dict(sketch=17), dict(body_token=0x123403), dict(sketch_flags=0xc4),
+                        dict(show_at=2), dict(show_at=4), dict(show_at=44), dict(show_at=45),
+                        dict(offset=float('nan')), dict(offset=100.)):
+            with self.subTest(**changes), self.assertRaises(ValueError):
+                verify(**changes)
+
+    def test_thin_profile_is_not_a_fallback_or_combinable(self):
+        for options in (dict(r21=True), dict(r21=True, box=True), dict(thin=True),
+                        dict(r21=True, thin=True, box=True), dict(r21=True, thin=True, sleeve=True)):
+            with self.subTest(**options), self.assertRaises(ValueError):
+                check_visibility(thin_fixture(), [2, 4, 44], sibling=3, **options)
+        with self.assertRaises(ValueError):
+            check_visibility(thin_fixture(), [2, 4, 44], sibling=16, r21=True, thin=True)
+        with self.assertRaises(ValueError):
+            check_visibility(box_fixture(), [2, 4, 17], sibling=3, r21=True, thin=True)
+
     def test_box_uses_hidden_sketch_in_separate_group_and_visible_tool(self):
         def verify(**changes):
             check_visibility(box_fixture(**changes), [2, 4, 17], sibling=3, r21=True, box=True)

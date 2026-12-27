@@ -355,7 +355,7 @@ def _mixed_terminal_row(source, graph, options, catalog):
 
 
 def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=False, styled=False,
-                   sleeve_root=False):
+                   sleeve_root=False, thin_tool=False):
     """Bind a compact class's paired 7C09 payload to its separator head."""
     entity = _Reader(prt, source.at, source.end)
     _require(entity.byte() in (0, 2))
@@ -380,6 +380,11 @@ def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=Fa
                  and prt[tag+1:definition.end] == runtime)
         tag -= 2
         runtime = prefix + runtime
+    if thin_tool:
+        # The Thin Pad's MechanicalTool definition prefixes the runtime token.
+        _require(lead == 0x54 and prt[tag-2:tag+1] == b'\x03\x82\x46')
+        tag -= 2
+        runtime = b'\x82\x46' + runtime
     _require(tag >= info[2]+5 and prt[tag] in ((0, 3) if tool else (3,))
              and prt[tag+1:definition.end] == runtime, 'mismatched CATPrtCont runtime class')
     if dimension:
@@ -1097,6 +1102,113 @@ def _check_r21(prt, rows, sources, graph, visual, catalog, ancestors, sibling, h
     _require(visual.at == visual.end)
 
 
+def _thin_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high):
+    """R21 Thin Pad with a hidden sketch in the sibling and material in the body."""
+    _require(ancestors == [2, 4, 44] and high == 60 and len(rows) == 56)
+    entities = _unique_entities(rows)
+    roster = (
+        'CATCatalogManager MechanicalPart GSMTool MechanicalTool DefaultValuesBag '
+        'MechanicalPartProperties VOLUME AREA MASS GSMPlane GSMInternal GSMPlane GSMInternal '
+        'GSMPlane GSMInternal PRTSketch SolveManager SketchSupport 2DAxis_Origin '
+        '2DAxis_HDirection 2DAxis_VDirection'.split()
+        + ['2DLine']*4 + ['2DPoint']*4 + ['ConstraintDYS']*6
+        + 'LENGTH ConstraintDYS LENGTH ConstraintDYS Pad Solid Limit PrismLimitType LENGTH '
+          'Limit PrismLimitType LENGTH Profile Axis1 RelationSymetric Boolean LENGTH LENGTH '
+          'MFparameter MFparameter String'.split()
+    )
+    _require(tuple(entities) == (*range(1, 36), 38, 39, *range(42, 61))
+             and [_class_name(prt, info, catalog) for info in entities.values()] == roster)
+    objects = [graph.frame(9) for _ in rows]
+    _require(graph.at == graph.end)
+    _require(prt[objects[0].at:objects[0].end] == b'\x01\x34\x7c\x0a\x07\0\0\0\xfe')
+
+    # The root/tool rosters and the Profile repeat each child's definition key.
+    secondary = {}
+    for k in (3, 4, 6, 10, 12, 14, 16, 44, 60):
+        i, _, delimiter = entities[k]
+        at = delimiter + 11 + (k in (3, 4, 16, 44))
+        secondary[k] = _Reader(prt, at, sources[i].end).integer('feature')
+        _require(secondary[k] != 0)
+
+    owners = {
+        None: (2, 5), 2: (3, 4, 6, 10, 12, 14), 3: (16,), 4: (44, 60),
+        6: (7, 8, 9), 10: (11,), 12: (13,), 14: (15,),
+        16: (17, 18, *range(22, 36), 39, 43), 18: (19, 20, 21), 39: (38,), 43: (42,),
+        44: (45, 46, 49, 52, 53, 54, 56, 57, 58, 59), 46: (47, 48), 49: (50, 51), 54: (55,),
+    }
+    payloads = {}
+    for parent, children in owners.items():
+        for k in children:
+            info = entities[k]
+            i = info[0]
+            obj = objects[i]
+            payload = _owned_payload(prt, info, sources[i], obj, parent, thin_tool=k == 4)
+            _require(prt[payload.end-1] == 0xfe)
+            stored = 16 <= k <= 35 or k in (3, 4, 39, 43, 44, 46, 49, 52, 53, 58, 59)
+            _require(prt[obj.at] == (4 if parent is None else 0x54 if stored else 0x14))
+            if stored:
+                storage = parent if 17 <= k <= 29 else 2
+                _require(prt[payload.at-7] == 0x81 + storage)
+            payloads[k] = payload
+
+    def match(k, **expected):
+        payload = payloads[k]
+        schema = {name: type(value) for name, value in expected.items()}
+        _require(_graph_fields(objects[entities[k][0]], catalog, schema, payload=payload,
+                               exact=True, secondary=secondary) == expected)
+        _require(payload.at == payload.end)
+
+    planes = (10, 12, 14)
+    match(2, MainTool=4, CurrentFeature=44, _FtrList=(*planes, 3, 4, 6),
+          _DefaultValuesObject=5, _PartProperties=6, _ReferencePlanes=planes)
+    match(3, _FtrList=(16,))
+    match(4, _FtrList=(44, 60), MaterialLiteral=60, ResultOUT=_FieldOf(44, 'ResultOUT'))
+    match(6, _FtrList=(7, 9, 8), ResultIN=_FieldOf(4, 'ResultOUT'), Volume=7, WetArea=8, Mass=9)
+    for k in planes:
+        match(k, TypeObject=k+1)
+    match(16, _FtrList=owners[16], SolveManager=17, AbsoluteAxis=18, CurrentAxis=18,
+          bloc_children=(22, 21, 23, 20, 24, 25, 19), Geometries=_FieldOf(17, 'OutputGeoms'))
+    match(18, _FtrList=(19, 20, 21), GenerElts=10)
+    match(44, _FtrList=(45, 53, 46, 49, 54, 52, 56, 57, 58, 59), ResultOUT=45,
+          Direction=53, EndLimit=46, StartLimit=49, SymRel=54, Profile=52, ThickThin1=56, ThickThin2=57)
+    match(45)
+    match(52, ProfileList=(16,))
+    match(60)
+    _thin_visual(visual, catalog, entities)
+
+
+def _thin_visual(visual, catalog, entities):
+    hidden_plane = (('VPGlobal', '8ee9840900'), ('FromArtToShape', '8382'))
+    axis = ('VPGlobal', '8eea84c4ff00')
+    sketch_element = ('VPGlobal', '8eea84e6ff00')
+    styles = {4: (('VPMesh', '8eeb8401414141'),), 16: (('VPGlobal', '8eea84cdff00'),)}
+    styles.update((k, hidden_plane) for k in (10, 12, 14))
+    styles.update((k, (sketch_element if k == 19 else axis, ('FromArtToShape', '8382'))) for k in range(18, 22))
+    styles.update((k, (('VPLine', '8eed8419ffffff0102'), sketch_element)) for k in range(22, 26))
+    styles.update((k, (('VPPoint', '8eec84058c8c8c08'), sketch_element)) for k in range(26, 30))
+
+    def take(name, raw):
+        i = visual.selector(extended_visual=True)
+        _require(i < len(catalog) and catalog[i] == name and catalog.count(name) == 1)
+        packet = bytes.fromhex(raw)
+        at = visual.skip(len(packet))
+        _require(visual.data[at:visual.at] == packet)
+
+    for k in entities:
+        if k in (39, 43):
+            _require(visual.integer('visual') == 4)
+            take('vertical_callout_offset', '87e8')
+            for name in ('center_offset', 'vertical_offset'):
+                take(name, '87e6')
+                _require(abs(unpack_from('<d', visual.data, visual.skip(8))[0]) < 100)
+        else:
+            expected = styles.get(k, ())
+            _require(visual.integer('visual') == 1+len(expected))
+            for name, raw in expected:
+                take(name, raw)
+    _require(visual.at == visual.end)
+
+
 def _material_row(prt, row, catalog):
     # The final String has exactly two class selectors. A later EA can
     # be part of the serialized reference following the identity.
@@ -1476,20 +1588,25 @@ def _linked_brp(data, layout, owner_keys):
 
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
                      mixed=False, r21=False, socket=False, chamfer=False, compact=False, box=False,
-                     root_style=False, sleeve=False, linked=None) -> None:
+                     root_style=False, sleeve=False, linked=None, thin=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
     The caller must already have verified all BagRep vis bytes are 1 and
     that the allocation slot appears in CATSeeBodyCont. For mixed=True, the
-    caller must also verify the saved datum groups and axis triads. For
-    linked=(CATMFBRP bytes, Shell), the caller selects slot 191 and verifies
+    caller must also verify the saved datum groups and axis triads. Use
+    thin=True only for the R21 Thin Pad with the separate sketch sibling.
+    For linked=(CATMFBRP bytes, Shell), the caller selects slot 191 and verifies
     the scene and display geometry separately.
     """
     _require(isinstance(prt, bytes), 'expected CATPrtCont bytes')
     _require(isinstance(ancestors, list) and len(ancestors) == 3
              and all(type(i) is int and 0 < i < 1 << 32 for i in ancestors)
              and len(set(ancestors)) == 3, 'expected three distinct CATPrtCont ancestors')
+    if thin:
+        _require(r21 and not any((mixed, socket, chamfer, compact, box, root_style, sleeve))
+                 and linked is None and datums is None and type(sibling) is int and sibling == 3,
+                 'invalid thin CATIA profile')
     if linked is not None:
         _require(r21 and not any((mixed, socket, chamfer, compact, box, root_style, sleeve))
                  and sibling is None and datums is None and isinstance(linked, tuple) and len(linked) == 2
@@ -1537,6 +1654,8 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
     if r21:
+        if thin:
+            return _thin_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high)
         if linked is not None:
             return _linked_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high, linked)
         if sleeve:

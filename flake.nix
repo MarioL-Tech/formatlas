@@ -80,6 +80,7 @@
             ${p.python3}/bin/python3 -I tests/catia_visibility.py
             ${p.python3}/bin/python3 -I tests/catia_mesh.py
             ${p.python3}/bin/python3 -I tests/catia_trim.py
+            ${p.python3}/bin/python3 -I tests/catia_thin.py
             ${p.python3}/bin/python3 -I tests/catia_product.py
             ${p.python3}/bin/python3 -I tests/nx_display.py
             ${dxfPython p}/bin/python3 -I tests/dxf_sheets.py
