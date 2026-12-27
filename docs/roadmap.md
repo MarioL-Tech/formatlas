@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `a5c9258` (#158), the package passed 213 Rust and 179 Python
+At `99a2e5d` (#159), the package passed 213 Rust and 181 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -77,7 +77,8 @@ returned 1,945 triangles. At #155 all 105 outcomes held and the added
 seal returned 24,576 triangles. At #156 all 106 outcomes held and the
 added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
-The rebuilt #158 loader retained all 108 outcomes: 48 returned indexed meshes, nine
+The rebuilt #158 loader retained all 108 outcomes. With #159 only the
+CATIA sleeve changed, from refusal to preview: 49 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -85,11 +86,11 @@ space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 39 refusals comprise 23 invalid-file
-controls and 16 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+Source hashes were unchanged. The 38 refusals comprise 23 invalid-file
+controls and 15 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
 panel CATProduct, multi-component Fusion, stale SolidCraft, required
 3MF extensions, the CATIA spur gear, robot part 3
-and NX MTC plate and box, plus the panel, 17-face and sleeve
+and NX MTC plate and box, plus the panel and 17-face
 CATParts and both Creo 9 bars. A refusal checks
 the boundary, not format support.
 
@@ -1197,7 +1198,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   targeted alterations and eight truncations. Changes to secondary
   list tokens are not covered by the owner check. Rechecked 14 NIST,
   both supplied and 23 other public outcomes. No general Pad support.
-- **CAD-12 — PBL sleeve, still refused:** in `42/424/424_07.CATPart`
+- **CAD-12 — PBL sleeve, initial blocker (resolved in #159):** in `42/424/424_07.CATPart`
   the Shaft output feeds two successive Thread features. Allocation
   37640 selects six native faces. All 184 triangles pair, but radial
   normal error exceeds 0.0001 on 12 of 52 outer and 24 of 40 inner
@@ -1241,9 +1242,23 @@ passed 103 Rust, 20 Python and 23 native tests.
   Fifteen secondary list references match the corresponding child
   definitions, including the repeated sketch reference; six storage
   selectors are fixed. With these checks, rejected 471 scene and 528
-  graph/visual byte changes. Still need production integration,
-  complete display-boundary validation and loader regressions. The
-  sleeve remains refused; no new native measurement authority.
+  graph/visual byte changes.
+- **CAD-12 — saved sleeve (#159):** verified the three shell rosters,
+  active scene and feature links, trimmed supports, endpoint parameters,
+  packed normals and directed boundaries. All 552 directed segments
+  pair across 92 positions. Packed area and volume agree with the
+  26/20-sided polygon formulas within 0.000003 mm² and 0.000001 mm³.
+  Of 4,177 mutation trials, 3,750 were refused and 427 produced identical
+  mesh bytes. All 286 further history, parameter and secondary-key trials
+  were refused. Six truncations and closed cancellation pipe returned no
+  mesh. No inferred thread teeth, native dimensions or new GUI checks.
+- **CAD-12 — mixed 17-face PBL part, diagnostic only:** 778 triangles
+  with 2,334 paired directed segments. Four binary32 encoding passes
+  match all but four curved samples using rounded positions. On the
+  sphere, latitude ±9π/26 and longitude ±π/7 reproduce the four
+  positions and both minor words exactly. Still need an independent
+  station derivation across both patches, verified trims and active
+  scene; not admitted.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
