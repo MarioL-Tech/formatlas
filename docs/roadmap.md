@@ -1256,9 +1256,26 @@ passed 103 Rust, 20 Python and 23 native tests.
   with 2,334 paired directed segments. Four binary32 encoding passes
   match all but four curved samples using rounded positions. On the
   sphere, latitude ±9π/26 and longitude ±π/7 reproduce the four
-  positions and both minor words exactly. Still need an independent
-  station derivation across both patches, verified trims and active
-  scene; not admitted.
+  positions and both minor words exactly.
+  - Both type-42 carriers give the center, basis, radius and angular
+    intervals. Each has 15 points on the cylinder join (14 intervals)
+    and 12 interior latitudes at each of seven further longitudes
+    (13 intervals between poles). Together these account for all
+    198 face uses of 184 distinct spherical handles, including the
+    shared seam. The predicted positions agree within 1e-12 mm after
+    binary32 rounding. All normal tags and minor words match. Flipping
+    each sign and minor word separately changed or invalidated the
+    decoded normal in 544 trials. All 338 spherical triangles face out.
+  - Rebuilding paths from opposing triangle segments gives 37 edges
+    and 24 corners. Face incidence alone permits **four** assignments.
+    Evaluating both native parameter lines on each of six cylinder
+    seams leaves one. All 37 stored polylines and 24 labeled positions
+    independently match it, including the split joins to the sphere.
+    No single reversed seam anchor or substitution of another endpoint
+    survived (12 and 1,702 trials respectively).
+  - Still refused. The seams do not establish all other trims, including
+    the uneven angular spacing on the radius-2 shoulder. Active history
+    and effective visibility also need independent checks.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
