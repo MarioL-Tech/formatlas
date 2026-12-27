@@ -1335,6 +1335,26 @@ passed 103 Rust, 20 Python and 23 native tests.
   targeted alterations and eight truncations. Changes to secondary
   list tokens are not covered by the owner check. Rechecked 14 NIST,
   both supplied and 23 other public outcomes. No general Pad support.
+- **CAD-12 — PBL thin Pad, offline only:** at the same revision,
+  `47/473/473_02.CATPart` has 49 named records and two anonymous
+  ranges (636 and 294 bytes), both starting at logical zero. Walking
+  the duplicated descriptors and child tables accounts for the complete
+  physical partition. All 40 single-byte extent changes failed.
+  - Tool 4 lists Pad 44 and material String 60. The current Pad owns
+    Solid 45; profile 52 names sketch 16 under group 3. The tool has a
+    mesh appearance without a global override. The scene and effective
+    visibility still need a combined check. A diagnostic graph and
+    visual pass rejected 167 graph and 194 visual changes but accepted
+    35 and 126 respectively; check their roles before admission.
+  - CGM bodies 718 and 840 reference solid 732. The bottom face
+    reuses plane 166 and four sketch curves; their parameter payloads
+    match the upper four on plane 775. Checked six loops against the
+    displayed edge incidence and all 24 curve owners. Eight corners,
+    12 outward triangles and 36 paired segments agree with a
+    20 × 15 × 0.1 mm box (607 mm², 30 mm³ before display rounding).
+    The diagnostic rejected 892 individual CGM changes. One side
+    origin differs by five binary64 steps; do not widen the centered
+    Pad limits. No production admission or native measurements.
 - **CAD-12 — PBL sleeve, initial blocker (resolved in #159):** in `42/424/424_07.CATPart`
   the Shaft output feeds two successive Thread features. Allocation
   37640 selects six native faces. All 184 triangles pair, but radial
