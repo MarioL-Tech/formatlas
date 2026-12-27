@@ -1971,8 +1971,12 @@ passed 103 Rust, 20 Python and 23 native tests.
   - The seven face areas and volume match a 3 mm radius, 30 mm long
     cylinder with two 0.25 mm radius, 5 mm extensions (637.743309 mm²,
     850.193512 mm³). An isolated transfer passed the per-face checks
-    and produced 752 triangles. Verify the displayed trims and closed
-    seams before considering admission; this was not a loader success.
+    and produced 752 triangles. Separating caps from walls by stored
+    normals (rim positions fit both) verified all seven patches, six
+    paired 63-edge boundary cycles and 2,256 reverse-paired directed
+    segments. The worst corner residual was below 0.00000017 mm and
+    the mesh volume matched the polygonal reference within 0.000004
+    mm³. This was not a loader success.
 - **CAD-12 — Inventor clutch shoes 3 and 4 (still refused):** join
   the seven states by ordinal, not array position. Text IDs sort
   1, 11, 13, 3, 5, 7, 9. Both saves bind their seven feature records
