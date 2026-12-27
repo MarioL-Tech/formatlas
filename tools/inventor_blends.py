@@ -3,6 +3,7 @@
 from bisect import bisect_right
 import json
 import math
+import struct
 from pathlib import Path
 import subprocess
 
@@ -291,9 +292,8 @@ def check_terminal_history(design, states, body, features, terminal):
             base = {"kind": "evaluation", "value": evaluation["id"]}
 
 
-def verify_wrapper(doc, report, *, count=1):
+def wrapper_link(native, count):
     """Bind the saved solid without inferring which operation produced it."""
-    native = doc["native"]["inventor"]
     root, = native["pm_dc_model_roots"]
     segment, = (s for s in native["segment_meta"] if s["kind"] == "pm_brep")
     active, = native["active_carrier"]
@@ -333,7 +333,12 @@ def verify_wrapper(doc, report, *, count=1):
             and link["body"] == {"index": ordinal+1, "qualified": True}
             and active["selected_key"] == 0x80000001+ordinal and link["entity_type"] == active["schema"]
             and link["entity_id"] == key["asm_body_key"] > 0 and key["body_ordinal"] == 0)
+    return version, owner, key, active
 
+
+def verify_wrapper(doc, report, *, count=1):
+    native = doc["native"]["inventor"]
+    version, owner, key, active = wrapper_link(native, count)
     features = doc["design"]["features"]
     operations = [f["definition"]["operation"]["kind"] for f in features]
     if count == 5:
@@ -473,18 +478,18 @@ def coupling_history(native, warning, *, elbow=False):
     require(len(refs) == 2*n and refs[n:] == [{"index": 0, "qualified": False}]*n
             and len({ref["index"] for ref in refs[:n]}) == n)
     for ref in refs[:n]:
-        coupling_flag(native, features[0]["segment_token"], ref, 23 if elbow else 24)
+        boolean_property(native, features[0]["segment_token"], ref, 23 if elbow else 24, False)
 
 
-def coupling_flag(native, token, ref, version):
+def boolean_property(native, token, ref, version, expected):
     require(ref["qualified"] is True and ref["index"] > 0)
     ordinal = ref["index"] - 1
     prop, = (p for p in native["pm_dc_feature_properties"]
              if p["segment_token"] == token and p["record_ordinal"] == ordinal)
     require(prop["id"] == f"inventor:pmdc:feature-property#{token}-{ordinal}"
             and prop["save_version_major"] == version and prop["type_id"] == "284d8790d011f8d10008cabc0663dc09"
-            and prop["kind"] == {"form": "boolean", "name": "", "name_value": 0, "value": False}
-            and prop["kind"]["value"] is False)
+            and prop["kind"] == {"form": "boolean", "name": "", "name_value": 0, "value": expected}
+            and prop["kind"]["value"] is expected)
 
 
 def check_coupling(surfaces, body):
@@ -844,7 +849,7 @@ def check_intake(geometry, faces, surfaces):
             intake_trim(curve, edge["carrier"]["param_range"], ends, cone)
 
 
-def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, states=0):
+def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, states=0, ring=False):
     """Match the selected ASM trims (mm) to their saved PmGraphics boxes (cm)."""
     body, = measured["bodies"]
     summary = measured["document"]
@@ -875,7 +880,10 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
     kinds = {"plane": 1161822208, "cylinder": 1178599424}
     step = report["export"]["census"]["counts"]
     pin = states == 2 and step.get("CONICAL_SURFACE") == 2
-    if pin or states == 5:
+    if ring:
+        require(version == 24 and not states)
+        kinds = {"torus": 1279262720}
+    elif pin or states == 5:
         require(version == 24)
         kinds["cone"] = 1212153856
     elif states in (2, 4):
@@ -899,6 +907,9 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
     # Two distinct trimmed faces can occupy the same cylinder. Count the
     # source carriers, then let OCCT verify each of the trims individually.
     require(surfaces.keys() == {f["surface"] for f in faces.values()})
+    if ring:
+        require(len(faces) == len(surfaces) == step["TOROIDAL_SURFACE"] == 1)
+        return
     if pin:
         check_pin(geometry, surfaces, body)
     elif states == 5:
@@ -925,6 +936,133 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
             check_washer(surfaces, body)
     for kind, entity in (("plane", "PLANE"), ("cylinder", "CYLINDRICAL_SURFACE")):
         require(sum(s["geometry"]["value"]["kind"] == kind for s in surfaces.values()) == step[entity])
+
+
+def ring_history(doc, report, surface):
+    native, design = doc["native"]["inventor"], doc["design"]
+    version, owner, key, active = wrapper_link(native, 1)
+    feature, = native["pm_dc_features"]
+    binding, = native["feature_history_states"]
+    face_key, = native["face_native_keys"]
+    source = f"inventor:pmdc:feature#{owner}-12"
+    require(version == 24 and active["schema"] == 43 and active["delta_state"] > 0
+            and key["record_index"] == 1 and key["id"] == "inventor:asm:body-native-key#1"
+            and key["body"] == "inventor:brep:entity#1"
+            and face_key["record_index"] == 4 and face_key["id"] == "inventor:asm:face-native-key#4"
+            and face_key["face"] == "inventor:brep:entity#4" and face_key["asm_face_key"] > 0
+            and binding["id"] == f"inventor:pmdc:feature-history-state#{owner}-12"
+            and feature["id"] == source and feature["segment_token"] == owner
+            and feature["save_version_major"] == 24 and feature["record_ordinal"] == 12
+            and feature["type_id"] == "914d8790d011f8d10008cabc0663dc09" and feature["state"] == 27
+            and binding["feature"] == source and binding["status"] == "bound" and binding["kind"] == "revolve"
+            and binding["source_index"] == feature["header"]["source_index"] > 0
+            and binding["state_before"] == 0 and binding["state_after"] == {
+                "ordinal": 1, "state_id": active["delta_state"]}
+            and binding["body_key"] == binding["result_key"] == key["asm_body_key"])
+    # Slot 12 triggered the edge inventory warning, but both references
+    # are Booleans. Never infer the meaning of the true revolve control.
+    refs = feature["properties"]["references"]
+    require(len(refs) == 20)
+    boolean_property(native, owner, refs[12], version, False)
+    boolean_property(native, owner, refs[16], version, True)
+    warnings = {l["code"]["value"]["code"]: l["message"] for l in report["decode_report"]["losses"]}
+    require(warnings["feature.edge-inventory-unavailable"] ==
+            "The edge-naming and stored-edge joins have no archive records: selectors."
+            and warnings["feature.revolve-control-unresolved"] ==
+            "Projected Inventor revolve with its true slot-16 control retained natively with unresolved meaning.")
+    features = indexed(design["features"])
+    timeline, = design["containers"]
+    order = [14, 15, 16, 17, 18, 19, 20, 22, 12]
+    ids = [f"inventor:design:feature#{owner}-{i}" for i in order]
+    require(features.keys() == set(ids) and timeline["value"]["members"] ==
+            [{"kind": "feature", "value": name} for name in ids]
+            and [features[name]["definition"]["operation"]["kind"] for name in ids] ==
+            ["datum"]*7 + ["sketch", "revolve"])
+    last = features[ids[-1]]
+    missing, = (l for l in report["export"]["losses"] if l["code"]["value"]["code"] == "evaluation.missing")
+    require(missing["message"] == "the STEP write does not state all operands of these features (1): " + last["id"])
+    check_terminal_history(design, native["history_states"], key["body"], [last], 2)
+    require(last["native_ref"] == source and last["suppressed"] == {"kind": "literal", "value": False})
+    # Corroboration only: a full turn of one circle about the Y axis.
+    op = last["definition"]["operation"]["value"]
+    require(op["span"] == {"kind": "between", "start": {"kind": "at_origin"},
+                           "end": {"kind": "amount", "value": {"kind": "literal", "value": math.tau}}}
+            and op["output"] == {"body": {"kind": "solid"}, "boolean": {"kind": "new_body"}}
+            and op["axis"]["resolved"]["direction"] == dict(x=0, y=1, z=0)
+            and op["axis"]["resolved"]["origin"]["x"] == op["axis"]["resolved"]["origin"]["z"] == 0)
+    sketch, = design["sketches"]
+    circle = indexed(design["sketch_entities"])[f"inventor:design:sketch-entity#{owner}-31"]
+    pick = {"sketch": sketch["id"], "region": {"outer": [{"entity": circle["id"]}], "holes": []}}
+    require(sketch["owner"] == ids[-2] and sketch["id"] == circle["sketch"] == f"inventor:design:sketch#{owner}-22"
+            and sketch["solve"]["status"] == "current" and sketch["plane"]["kind"] == "placed"
+            and sketch["plane"]["resolved"] == dict(origin=dict(x=0, y=0, z=0), x_axis=dict(x=1, y=0, z=0),
+                                                    y_axis=dict(x=0, y=1, z=0), z_axis=dict(x=0, y=0, z=1))
+            and op["profile"] == {"at": {"kind": "input"}, "picks": {"kind": "named", "value": [
+                {"target": {"kind": "sketch_region", "value": pick}}]}}
+            and circle["definition"] == {"kind": "free", "value": {"kind": "circle", "value": {
+                "center": {"u": surface["major_radius"], "v": surface["center"]["y"]},
+                "radius": surface["minor_radius"]}}})
+
+
+def ring_mesh(R, r):
+    """Periodic in both directions. Share both joins, including the corner."""
+    require(0.001 <= r and 2*r <= R <= min(100*r, 10000))
+    scale = math.hypot(R+r, r, R+r)
+    n, m = 192, 64
+    data = bytearray(f"formatlas-mesh-v4\n{2*n*m} {n*m} detail mm {scale}\n".encode())
+    for i in range(n):
+        x, z = math.sin(math.tau*i/n), -math.cos(math.tau*i/n)
+        for j in range(m):
+            c, y = math.cos(math.tau*j/m), -math.sin(math.tau*j/m)
+            d = (R+r*c)/scale
+            data.extend(struct.pack("<6f", x*d, r*y/scale, z*d, x*c, y, z*c))
+    for i in range(n):
+        a, b = i*m, ((i+1) % n)*m
+        for j in range(m):
+            k = (j+1) % m
+            data.extend(struct.pack("<6I", a+j, b+j, b+k, a+j, b+k, a+k))
+    return data
+
+
+def ring_preview(doc, report, measured, entities, tight_bounds):
+    verify_scale(doc, report, measured, entities, tight_bounds, ring=True)
+    geometry = doc["geometry"]
+    face, = geometry["faces"]
+    surface, = geometry["surfaces"]
+    s = surface["geometry"]["value"]
+    body, = measured["bodies"]
+    row, = entities["faces"]
+    region, = geometry["regions"]
+    shell, = geometry["shells"]
+    require(region["body"] == body["body"] and region["shells"] == [shell["id"]]
+            and shell["region"] == region["id"] and shell["id"] == face["shell"] and shell["members"] == [])
+    # No loops exist to supply a loop normal. Require the forward,
+    # complete ring face and positive analytic mass instead.
+    require(not any(geometry[k] for k in ("edges", "loops", "vertices", "coedges", "points", "curves",
+                                         "pcurves", "procedural_curves", "procedural_surfaces", "subds"))
+            and face["sense"] == "forward" and face["loops"] == {"kind": "unspecified", "loops": []}
+            and row["body"] == body["body"] and row["status"] == "measured" and row["caveats"] == []
+            and row["orientation"] == dict(declared_normal="surface", loop_normal="not_determinable",
+                                           witness=None, consistent=None, classification="unspecified")
+            and s["axis"] == dict(x=0, y=-1, z=0) and s["ref_direction"] == dict(x=0, y=0, z=-1)
+            and s["center"]["x"] == s["center"]["z"] == 0)
+    ring_history(doc, report, s)
+    R, r = s["major_radius"], s["minor_radius"]
+    params = row["carrier"]["parameters"]
+    require(row["carrier"]["analytic"] is True and params["form"] == "ring"
+            and all(params[k]["status"] == "measured" and params[k]["unit"] == "mm"
+                    for k in ("major_radius", "minor_radius", "center"))
+            and all(params[k]["value"] == s[k] for k in ("major_radius", "minor_radius", "center"))
+            and params["axis_direction"]["value"] == s["axis"])
+    y = s["center"]["y"]
+    bounds = [-R-r, y-r, -R-r, R+r, y+r, R+r]
+    for record in (body, row["measures"]):
+        area = record["area"]
+        require(area["status"] == "measured" and area["unit"] == "mm2"
+                and math.isclose(area["value"], math.tau**2*R*r, rel_tol=1e-10)
+                and all(abs(x-z) < 1e-9 for x, z in zip(tight_bounds(record["bbox"]), bounds)))
+    require(math.isclose(body["volume"]["value"], math.tau*R*math.pi*r*r, rel_tol=1e-10))
+    return ring_mesh(R, r)
 
 
 def verify(doc, report, body, entities, tight_bounds):
