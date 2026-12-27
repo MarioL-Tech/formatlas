@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `9427ca7` (#155), the package passed 212 Rust and 174 Python
+At `dbcdcb4` (#156), the package passed 212 Rust and 177 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -74,7 +74,8 @@ outcomes and added two numbered Creo 9 bars. At #153 only the Inventor
 pivot pin changed, from refusal to 500 triangles without measurement
 authority. At #154 all 104 outcomes held and the added intake plate
 returned 1,945 triangles. At #155 all 105 outcomes held and the added
-seal returned 24,576 triangles. Of 106 inputs, 46 returned indexed meshes, nine
+seal returned 24,576 triangles. At #156 all 106 outcomes held and the
+added rear cover returned 17,624 triangles. Of 107 inputs, 47 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -1590,14 +1591,27 @@ passed 103 Rust, 20 Python and 23 native tests.
   39 mass, topology and seam-count changes. Only the seal changed in
   68 public IPTs (21 open); 11 NIST results and the supplied part
   were unchanged. No native measurements or GUI verification.
-- **Further IPT research, not shipped.** The connecting rod and rear
-  cover have 120 and 192 closed edge uses. All triangle corners fit a
-  common surface and face bounds per triangle within 0.00000074 mm.
-  The cover's signed minor radius is already reflected in the decoded
+- **CAD-12 — [Inventor rear cover](inventor.md#rear-cover-with-a-concave-round)
+  (#156).** The fifth feature names the active delta at ordinal 9.
+  Verified 192 paired edge uses and a unique assignment of 44 mesh
+  islands to 44 surfaces and face bounds within 0.00000074 mm.
+  The signed minor radius is already reflected in the decoded
   face sense. The concave quarter round area matches 32.908630 mm²;
-  1,776 interior samples have inward tube normals. Check the distinct
-  five-feature histories, including the rod's trailing datum and
-  circle/arc alignment, before admitting either. On the slide boot,
+  1,776 interior samples have inward tube normals. Rejected 3,087
+  changed decoded fields and 68 further sign, history and count edits.
+  Only the cover changed among 68 public IPTs (22 open); 11 NIST
+  outcomes and the supplied part were unchanged. The first file-job
+  run caught a lost cone axis reference in the intake plate. Fixed it,
+  added a point-edge regression, and rechecked 1,103 intake mutations.
+  No GUI verification during recovery.
+- **Further IPT research, not shipped.** The connecting rod has 120
+  closed edge uses and 28 distinct display islands. The four cone
+  sector areas each match 0.628996 mm². The final history position
+  follows a hidden work plane, not the last body-changing feature.
+  The circle and arc in a retained native relation reference two
+  distinct point records with equal coordinates matching two current
+  cylinder axes. Still need dedicated history and geometry admission.
+  On the slide boot,
   six near-flat cone bounds include the apex outside the two circular
   trims, up to 0.007549 mm past the saved graphics. Independent circle
   limits matched those graphics and passed an isolated OCCT comparison,
