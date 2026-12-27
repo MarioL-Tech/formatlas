@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import runpy
+import struct
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -603,6 +604,49 @@ class ConversionTests(unittest.TestCase):
                                (ends[0], dict(x=1)), (curve, dict(knots=[0]*3+[1]*3))]:
             with patch.dict(target, change), self.assertRaises(ValueError):
                 verify()
+
+    def test_untrimmed_ring_distinguishes_generated_seams_from_source_edges(self):
+        self.inventor()
+        self.model.update(faces=1, surfaces=1, loops=0, edges=0, coedges=0, points=0, vertices=0,
+                          curves=0, pcurves=0, procedural_curves=0, procedural_surfaces=0, subds=0)
+        self.step.pop("ORIENTED_EDGE")
+        self.step.update(ADVANCED_FACE=1, TOROIDAL_SURFACE=1, VERTEX_POINT=1, EDGE_CURVE=2, EDGE_LOOP=1,
+                         FACE_OUTER_BOUND=1, CIRCLE=2, SEAM_CURVE=2, SEAM_EDGE=4, PCURVE=4)
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_RING"]:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.append(item)
+        self.source["losses"] = warnings
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(self.source, dict(losses=warnings[:-1])), (self.model, dict(edges=2)),
+                               (self.model, dict(coedges=4)), (self.model, dict(pcurves=1)),
+                               (self.step, dict(SEAM_EDGE=3)), (self.step, dict(ORIENTED_EDGE=4)),
+                               (self.step, dict(VERTEX_LOOP=1)), (self.step, dict(TOROIDAL_SURFACE=0))]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
+    def test_ring_closes_both_periods_with_shared_vertices(self):
+        mesh = blends["ring_mesh"]
+        _, header, data = mesh(4, 1).split(b"\n", 2)
+        triangles, count, _, unit, scale = header.split()
+        self.assertEqual(unit, b"mm")
+        self.assertEqual(int(triangles), 2*int(count))
+        end = 24*int(count)
+        for x, y, z, nx, ny, nz in struct.iter_unpack("<6f", data[:end]):
+            radial = math.hypot(x, z)
+            self.assertAlmostEqual(math.hypot(radial*float(scale)-4, y*float(scale)), 1, places=6)
+            self.assertAlmostEqual(nx*x/radial+nz*z/radial, radial*float(scale)-4, places=6)
+            self.assertAlmostEqual(ny, y*float(scale), places=6)
+        edges = set()
+        for a, b, c in struct.iter_unpack("<3I", data[end:]):
+            self.assertLess(max(a, b, c), int(count))
+            edges.update(((a, b), (b, c), (c, a)))
+        self.assertEqual(len(edges), 3*int(triangles))
+        self.assertTrue(all(a != b and (b, a) in edges for a, b in edges))
+        for radii in [(1, 1), (2, 0), (101, 1), (math.inf, 1)]:
+            with self.assertRaises(ValueError):
+                mesh(*radii)
 
     def test_incomplete_inventor_sector_stops_before_conversion(self):
         with patch.object(Path, "stat", return_value=Mock(st_size=4095)), patch("subprocess.run") as run:

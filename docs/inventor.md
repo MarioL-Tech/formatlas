@@ -12,7 +12,7 @@ one active kernel carrier and one solid, no assembly placements or external
 references, and at most one model state. Unsupported diagnostics and
 topology mismatches block display. An Inventor cone tip may be encoded
 in STEP as a vertex loop rather than a loop with one degenerate edge.
-Open Cascade checks validity, face count, volume (within 0.001%) and
+For STEP-based previews, Open Cascade checks validity, face count, volume (within 0.001%) and
 tight bounds (within 0.001 mm) against the decoded body. The body must
 be visible, consistently oriented and have one closed outer shell.
 Selected sheet-metal parts show the saved form only. The reader does
@@ -78,6 +78,22 @@ Check the two end planes, equal 45° chamfers, shaft, four full circles,
 paired trims and seam vertices against the analytic profile. Compare
 area and volume and check all five faces against the graphics bounds
 and transferred solid. This is a read-only preview without dimensions.
+
+### Untrimmed circular seals
+
+The version-24 seal has one complete torus face and no source edges.
+The STEP writer adds two seams. Altering those circles can distort
+display vertices even when the transferred body's volume, area and
+bounds pass. Formatlas checks the conversion report but builds this
+display directly from the original analytic surface, sharing vertices
+around both closed directions. It does not import the STEP seams.
+
+Require the current body key, forward face on the closed outer shell,
+matching graphics bounds, area and volume, and the same two radii
+from the saved circular section and full revolution. Two native
+Boolean references explain the edge-inventory and unresolved-control
+diagnostics; the unknown control is not interpreted or replayed.
+Trimmed tori and other orientations do not use this route.
 
 ### Intake plate with an inclined bore
 

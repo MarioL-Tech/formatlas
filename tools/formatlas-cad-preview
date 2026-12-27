@@ -105,6 +105,10 @@ INVENTOR_WRAPPER = INVENTOR_RSE | {
 INVENTOR_COUPLING = INVENTOR_WRAPPER | {
     ("inventor", "feature.edge-inventory-unavailable", "warning", "feature_history_retained"),
 }
+INVENTOR_RING = INVENTOR_RSE | {
+    ("inventor", name, "warning", "feature_history_retained")
+    for name in ("feature.edge-inventory-unavailable", "feature.revolve-control-unresolved")
+}
 INVENTOR_EXPORT = EXPORT | {
     ("step", "pmi.annotation-not-written", "warning"),
     ("step", "asset.document-omitted", "info"),
@@ -763,6 +767,23 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
     return checks
 
 
+def ring_candidate(model):
+    return model["faces"] == 1 and model["edges"] == model["loops"] == model["vertices"] == 0
+
+
+def ring_report(model, step, losses):
+    # No source edges. STEP introduces two periodic seams; the display
+    # is built from the original analytic face, never these STEP curves.
+    return (model["surfaces"] == 1 and all(model[k] == 0 for k in (
+                "coedges", "points", "curves", "pcurves", "procedural_curves", "procedural_surfaces", "subds"))
+            and all(step.get(k) == v for k, v in {
+                "TOROIDAL_SURFACE": 1, "FACE_OUTER_BOUND": 1, "EDGE_LOOP": 1, "EDGE_CURVE": 2,
+                "CIRCLE": 2, "SEAM_EDGE": 4, "SEAM_CURVE": 2, "PCURVE": 4, "VERTEX_POINT": 1,
+            }.items()) and not any(step.get(k) for k in ("ORIENTED_EDGE", "VERTEX_LOOP", "FACE_BOUND"))
+            and len(losses) == len(INVENTOR_RING)
+            and {l["code"]["value"]["code"] for l in losses} == {x[1] for x in INVENTOR_RING})
+
+
 def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=False, chamfer=False):
     source = report["decode_report"]
     primary = source["identity"]["dialects"]["primary"]
@@ -820,7 +841,11 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         bodies = 1
         decode_policy, export_policy = INVENTOR_DECODE, INVENTOR_EXPORT
         blends = inventor_blend_count(report)
-        if wrapper_candidate(report):
+        if ring_candidate(model):
+            if not ring_report(model, step, decode_losses):
+                return False
+            decode_policy = INVENTOR_RING
+        elif wrapper_candidate(report):
             # Provisional only: never use the inferred feature output.
             # Require an independent, current body link before tessellation.
             codes = [l["code"]["value"]["code"] for l in decode_losses]
@@ -958,13 +983,14 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         and step["MANIFOLD_SOLID_BREP"] == step["CLOSED_SHELL"] == bodies
         and step.get("NEXT_ASSEMBLY_USAGE_OCCURRENCE", 0) == step.get("OPEN_SHELL", 0) == 0
         and step["ADVANCED_FACE"] == model["faces"] > 0
-        and step["EDGE_LOOP"] + poles == model["loops"]
-        and step["EDGE_CURVE"] + poles == model["edges"]
-        and step["ORIENTED_EDGE"] + poles == model["coedges"]
-        and step["VERTEX_POINT"] == model["vertices"]
+        and (decode_policy is INVENTOR_RING or (
+            step["EDGE_LOOP"] + poles == model["loops"]
+            and step["EDGE_CURVE"] + poles == model["edges"]
+            and step["ORIENTED_EDGE"] + poles == model["coedges"]
+            and step["VERTEX_POINT"] == model["vertices"]))
         and allowed(decode_losses, decode_policy, match_kind=legacy or decode_policy is INVENTOR_RELATIONS
                     or decode_policy is INVENTOR_THREAD or decode_policy is INVENTOR_WRAPPER
-                    or decode_policy is INVENTOR_COUPLING)
+                    or decode_policy is INVENTOR_COUPLING or decode_policy is INVENTOR_RING)
         and allowed(export_losses, export_policy)
     )
 
@@ -1041,7 +1067,8 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
         wrapper = extension == "ipt" and wrapper_candidate(result)
         states = wrapper_states(result["export"]["census"]["counts"]) if wrapper else 0
         pin = wrapper and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 2
-        if legacy or relations or thread or wrapper or (extension == "ipt" and parameter_units(result)):
+        ring = extension == "ipt" and ring_candidate(model)
+        if legacy or relations or thread or wrapper or ring or (extension == "ipt" and parameter_units(result)):
             body, = measured["measure"]["bodies"]
             entities = measure(report, extension, "--faces")
             faces = entities["measure"]
@@ -1056,7 +1083,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                 sys.path.insert(0, "/reader")
                 import inventor_blends
                 losses = entities["decode_report"]["losses"]
-                if wrapper:
+                if wrapper or ring:
                     if losses != [l for l in result["decode_report"]["losses"]
                                   if l["code"]["value"]["kind"] != "feature_history_retained"]:
                         sys.exit(UNSUPPORTED)
@@ -1070,6 +1097,12 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                     sys.exit(UNSUPPORTED)
                 doc = inventor_blends.read_geometry(result)
                 version = 24
+                if ring:
+                    if not repeated_moment(measured["measure"]["document"], body):
+                        sys.exit(UNSUPPORTED)
+                    data = inventor_blends.ring_preview(doc, result, measured["measure"], faces, tight_bounds)
+                    sys.stdout.buffer.write(data)
+                    return
                 if wrapper:
                     version = inventor_blends.verify_wrapper(doc, result, count=states)
                     if measured["measure"]["document"]["unavailable"] and not repeated_moment(
