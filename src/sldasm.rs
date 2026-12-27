@@ -8,7 +8,7 @@ mod tree;
 pub(crate) use graphics::part::open as open_part;
 pub(crate) use inventory::Inventory;
 
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 use eframe::egui::{self, RichText};
 
@@ -69,6 +69,35 @@ pub struct Assembly {
     mesh: Option<SavedMesh>,
 }
 
+struct Matches<T> {
+    query: String,
+    filter: tree::Filter,
+    rows: T,
+}
+
+impl<T> Matches<T> {
+    fn cached<'a>(
+        slot: &'a mut Option<Self>,
+        query: &str,
+        filter: tree::Filter,
+        search: impl FnOnce() -> T,
+    ) -> &'a T {
+        if slot
+            .as_ref()
+            .is_some_and(|m| m.query != query || m.filter != filter)
+        {
+            *slot = None;
+        }
+        &slot
+            .get_or_insert_with(|| Self {
+                query: query.to_owned(),
+                filter,
+                rows: search(),
+            })
+            .rows
+    }
+}
+
 #[derive(Default)]
 struct Browse {
     parts: bool,
@@ -76,14 +105,28 @@ struct Browse {
     query: String,
     filter: tree::Filter,
     collapsed: HashSet<usize>,
+    // Each browser belongs to one immutable saved inventory.
+    folded: Option<Arc<[usize]>>,
+    filtered: Option<Matches<Arc<[usize]>>>,
+    part_hits: Option<Matches<Vec<(usize, usize)>>>,
 }
 
 impl Browse {
+    fn matching_parts(&mut self, tree: &tree::Tree) -> &[(usize, usize)] {
+        Matches::cached(
+            &mut self.part_hits,
+            &self.part_query,
+            tree::Filter::All,
+            || tree.matching_parts(&self.part_query),
+        )
+        .as_slice()
+    }
+
     fn select_parts(&mut self, tree: &tree::Tree, selected: Option<usize>) -> Option<usize> {
         let i = selected.filter(|&i| !tree.rows[i].assembly)?;
         if !self.part_query.is_empty()
-            && !tree
-                .matching_parts(&self.part_query)
+            && !self
+                .matching_parts(tree)
                 .iter()
                 .any(|&(group, _)| tree.parts[group].copies.binary_search(&i).is_ok())
         {
@@ -96,13 +139,21 @@ impl Browse {
         self.filter != tree::Filter::All || !self.query.trim().is_empty()
     }
 
-    fn indices(&self, tree: &tree::Tree) -> Vec<usize> {
+    fn indices(&mut self, tree: &tree::Tree) -> Arc<[usize]> {
         // Search temporarily opens the matching paths without changing
         // the branch choices for the unfiltered tree.
         if self.filtering() {
-            tree.matching_rows(&self.query, self.filter)
+            Matches::cached(&mut self.filtered, &self.query, self.filter, || {
+                tree.matching_rows(&self.query, self.filter).into()
+            })
+            .clone()
         } else {
-            component_tree::visible_rows(tree.rows.iter().map(|r| r.depth), &self.collapsed)
+            self.folded
+                .get_or_insert_with(|| {
+                    component_tree::visible_rows(tree.rows.iter().map(|r| r.depth), &self.collapsed)
+                        .into()
+                })
+                .clone()
         }
     }
 
@@ -113,7 +164,11 @@ impl Browse {
             self.filter = tree::Filter::All;
         }
         if !self.filtering() {
+            let before = self.collapsed.len();
             component_tree::reveal(i, |j| tree.rows[j].depth, &mut self.collapsed);
+            if self.collapsed.len() != before {
+                self.folded = None;
+            }
         }
     }
 }
@@ -303,7 +358,7 @@ fn components(
         );
     }
     if browse.parts {
-        if let Some(i) = parts::show(ui, tree, selected, &mut browse.part_query, reveal) {
+        if let Some(i) = parts::show(ui, tree, selected, browse, reveal) {
             browse.reveal(tree, i);
             return true;
         }
@@ -413,7 +468,9 @@ fn components(
                     ui.add_space(row.depth as f32 * 14.0);
                     if folding {
                         if rows.get(i + 1).is_some_and(|next| next.depth > row.depth) {
-                            component_tree::toggle(ui, i, &mut browse.collapsed);
+                            if component_tree::toggle(ui, i, &mut browse.collapsed) {
+                                browse.folded = None;
+                            }
                         } else {
                             ui.add_space(22.0 + ui.spacing().item_spacing.x);
                         }

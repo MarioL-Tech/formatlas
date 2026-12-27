@@ -846,7 +846,7 @@ mod tests {
         browse.reveal(&tree, tree.parts[0].copies[1]);
         assert!(!browse.parts);
         assert_eq!(browse.part_query, "Pin");
-        assert_eq!(browse.indices(&tree), [0, 2, 3, 4]);
+        assert_eq!(browse.indices(&tree).as_ref(), [0, 2, 3, 4]);
     }
 
     #[test]
@@ -883,17 +883,42 @@ mod tests {
         let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
         let mut browse = crate::sldasm::Browse::default();
         browse.collapsed.extend([0, 2]);
-        assert_eq!(browse.indices(&tree), [0, 2, 4]);
+        let folded = browse.indices(&tree);
+        assert_eq!(folded.as_ref(), [0, 2, 4]);
         browse.filter = Filter::Suppressed;
         browse.query = "Pin".into();
-        assert_eq!(browse.indices(&tree), [0, 1]);
+        let hits = browse.indices(&tree);
+        assert_eq!(hits.as_ref(), [0, 1]);
         browse.reveal(&tree, 1);
+        assert!(std::sync::Arc::ptr_eq(&hits, &browse.indices(&tree)));
         assert!(browse.filtering());
         assert_eq!(browse.collapsed.len(), 2);
         browse.reveal(&tree, 3);
         assert!(!browse.filtering());
-        assert_eq!(browse.indices(&tree), [0, 2, 3, 4]);
+        assert_eq!(browse.indices(&tree).as_ref(), [0, 2, 3, 4]);
+        assert_eq!(folded.as_ref(), [0, 2, 4]);
         assert!(tree.rows[1].suppressed && !tree.rows[3].suppressed);
+    }
+
+    #[test]
+    fn saved_search_keys_include_filter_and_preserve_matching_copy() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        let mut browse = crate::sldasm::Browse::default();
+        let all = browse.indices(&tree);
+        for query in ["Pin", "no matches", "Pin-5", ""] {
+            browse.query = query.into();
+            browse.part_query = query.into();
+            for filter in [Filter::All, Filter::Hidden, Filter::Suppressed] {
+                browse.filter = filter;
+                let expected = tree.matching_rows(query, filter);
+                let rows = browse.indices(&tree);
+                assert_eq!(rows.as_ref(), expected);
+                assert!(std::sync::Arc::ptr_eq(&rows, &browse.indices(&tree)));
+                assert_eq!(browse.matching_parts(&tree), tree.matching_parts(query));
+            }
+        }
+        browse.filter = Filter::All;
+        assert!(std::sync::Arc::ptr_eq(&all, &browse.indices(&tree)));
     }
 
     #[test]
