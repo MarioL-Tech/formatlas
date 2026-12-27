@@ -74,26 +74,38 @@ MeshSize mesh_size(const TopoDS_Shape& shape) {
     return size;
 }
 
-void write_u32(std::uint32_t value) {
-    const unsigned char bytes[] = {
-        static_cast<unsigned char>(value), static_cast<unsigned char>(value >> 8),
-        static_cast<unsigned char>(value >> 16), static_cast<unsigned char>(value >> 24),
-    };
-    std::cout.write(reinterpret_cast<const char*>(bytes), sizeof bytes);
-}
+class MeshWriter {
+    unsigned char bytes[32768];
+    std::size_t used = 0;
 
-void write_xyz(const gp_XYZ& xyz) {
-    static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-    for (const double coordinate : {xyz.X(), xyz.Y(), xyz.Z()}) {
-        const auto value = static_cast<float>(coordinate);
-        std::uint32_t bits;
-        std::memcpy(&bits, &value, sizeof bits);
-        write_u32(bits);
+public:
+    void flush() {
+        std::cout.write(reinterpret_cast<const char*>(bytes), used);
+        used = 0;
     }
-}
+
+    void word(std::uint32_t value) {
+        if (used == sizeof bytes) flush();
+        bytes[used++] = static_cast<unsigned char>(value);
+        bytes[used++] = static_cast<unsigned char>(value >> 8);
+        bytes[used++] = static_cast<unsigned char>(value >> 16);
+        bytes[used++] = static_cast<unsigned char>(value >> 24);
+    }
+
+    void xyz(const gp_XYZ& xyz) {
+        static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+        for (const double coordinate : {xyz.X(), xyz.Y(), xyz.Z()}) {
+            const auto value = static_cast<float>(coordinate);
+            std::uint32_t bits;
+            std::memcpy(&bits, &value, sizeof bits);
+            word(bits);
+        }
+    }
+};
 
 void write_binary_mesh(const TopoDS_Shape& shape, MeshSize size, bool preview,
                        const gp_Pnt& center, double units_per_normalized, std::string_view unit) {
+    MeshWriter writer;
     const double scale = 1.0 / units_per_normalized;
     // Keep vertices shared within each CAD face, but not across sharp edges.
     std::cout << "formatlas-mesh-v4\n" << size.triangles << ' ' << size.vertices
@@ -111,8 +123,8 @@ void write_binary_mesh(const TopoDS_Shape& shape, MeshSize size, bool preview,
             const auto point = mesh->Node(i).Transformed(transform);
             auto normal = mesh->Normal(i).Transformed(transform);
             if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
-            write_xyz((point.XYZ() - center.XYZ()) * scale);
-            write_xyz(normal.XYZ());
+            writer.xyz((point.XYZ() - center.XYZ()) * scale);
+            writer.xyz(normal.XYZ());
         }
     });
     std::uint32_t base = 0;
@@ -122,10 +134,11 @@ void write_binary_mesh(const TopoDS_Shape& shape, MeshSize size, bool preview,
             mesh->Triangle(i).Get(a, b, c);
             if (face.Orientation() == TopAbs_REVERSED) std::swap(b, c);
             if (transform.IsNegative()) std::swap(b, c);
-            for (const int node : {a, b, c}) write_u32(base + node - 1);
+            for (const int node : {a, b, c}) writer.word(base + node - 1);
         }
         base += mesh->NbNodes();
     });
+    writer.flush();
 }
 
 // Set the target length unit to millimeters after reading the file and before
