@@ -1163,6 +1163,29 @@ passed 103 Rust, 20 Python and 23 native tests.
   of CTC-03, CTC-04, FTC-08 and FTC-09. Still need proof that the
   additional carriers can be excluded and that the partition is
   the sole current product. Keep the production pin unchanged.
+- **CAD-12 — NX face rosters (offline, not a new reader):**
+  compared two separately stored UG_PART lists associated with
+  DisplayJT and FastLoad keys. Across ten NIST parts (all except
+  FTC-06), each of 11 candidate display lists matched exactly one
+  FastLoad face set after excluding value 1. The other sets were
+  disjoint. Checked 2,300 distinct entries within their respective
+  lists. Switching each of 2,338 decoded slots between a face and
+  the placeholder failed the independent count or set comparison.
+  - On eight single-document controls, positions containing 1
+    exactly matched unused group numbers, including all 20 gaps in
+    FTC-08, slots 25 and 126 in FTC-09 and trailing slot 42 in FTC-11.
+    FTC-10 has no gaps but still has a triangle count mismatch.
+  - On CTC-03 and FTC-08/09/11, matched groups independently by
+    native endpoints (and carrier distance for two ambiguous groups).
+    All 553 surface kinds agreed with the corresponding object record
+    codes 0x16–0x1a (plane, cylinder, cone, sphere, torus). This does
+    not resolve off-surface samples or validate the polygon count.
+  - CTC-04 has separate 405-face and single-plane sets. The latter
+    shares ID 1460911 with the FastLoad list for key 1460913. The
+    display lists occur two index slots later than a direct key
+    lookup predicts here. The offset convention, ownership and
+    effective visibility still need independent verification. Do
+    not discard the second display or load FastLoad as a substitute.
 - **CAD-12 — NX extra geometry accounting (0.7.17, offline):**
   all 1,752 STEP geometric-set members match the CADIR carriers unused
   by face and edge topology, in order (272, 2, 412, 1,066 respectively).
