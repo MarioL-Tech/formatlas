@@ -147,12 +147,14 @@ fn sorted_corners(
 pub(super) struct Edges {
     pub indices: Vec<u32>,
     parts: Vec<Part>,
+    // Build scratch only. Drained before the index buffer is published.
+    wire_only: Vec<u32>,
 }
 
 struct Part {
     first_triangle_index: usize,
-    lines: Range<usize>,
-    creases_end: usize,
+    creases: Range<usize>,
+    wire_only: Range<usize>,
 }
 
 impl Edges {
@@ -190,9 +192,33 @@ impl Edges {
                 edges.add(0..count, |i| i, point, &ids, true, cancelled)?;
             }
         }
-        checkpoint(0, cancelled)?;
+        edges.finish(cancelled)?;
         edges.indices.shrink_to_fit();
         Ok(edges)
+    }
+
+    // Keep both streams in leaf order. One visible run can then draw its
+    // creases together, even when every part also has smooth wire lines.
+    fn finish(&mut self, cancelled: impl Fn() -> bool + Copy) -> LoadResult<()> {
+        checkpoint(0, cancelled)?;
+        let offset = self.indices.len();
+        if offset == 0 {
+            self.indices = std::mem::take(&mut self.wire_only);
+        } else {
+            let extra = std::mem::take(&mut self.wire_only);
+            self.indices
+                .try_reserve_exact(extra.len())
+                .map_err(|_| MEMORY)?;
+            for chunk in extra.chunks(8192) {
+                checkpoint(0, cancelled)?;
+                self.indices.extend_from_slice(chunk);
+            }
+        }
+        for part in &mut self.parts {
+            part.wire_only.start += offset;
+            part.wire_only.end += offset;
+        }
+        Ok(())
     }
 
     fn add(
@@ -218,7 +244,7 @@ impl Edges {
         };
         let corners = sorted_corners(range.clone(), ids.len(), key, cancelled)?;
         let start = self.indices.len();
-        let mut creases_end = start;
+        let wire_start = self.wire_only.len();
         for (i, group) in corners.chunk_by(|&a, &b| key(a) == key(b)).enumerate() {
             checkpoint(i, cancelled)?;
             let [a, b] = endpoints(group[0]);
@@ -238,19 +264,18 @@ impl Edges {
                 }
                 _ => true,
             };
-            let end = self.indices.len();
-            self.indices.try_reserve(2).map_err(|_| MEMORY)?;
-            self.indices.extend([a, b]);
-            if crease {
-                self.indices.swap(creases_end, end);
-                self.indices.swap(creases_end + 1, end + 1);
-                creases_end += 2;
-            }
+            let dst = if crease {
+                &mut self.indices
+            } else {
+                &mut self.wire_only
+            };
+            dst.try_reserve(2).map_err(|_| MEMORY)?;
+            dst.extend([a, b]);
         }
         self.parts.push(Part {
             first_triangle_index: range.start,
-            lines: start..self.indices.len(),
-            creases_end,
+            creases: start..self.indices.len(),
+            wire_only: wire_start..self.wire_only.len(),
         });
         Ok(())
     }
@@ -268,18 +293,19 @@ impl Edges {
             .parts
             .partition_point(|p| p.first_triangle_index < triangles.end);
         let parts = &self.parts[first..last];
-        // All wire segments for a run of visible occurrences are contiguous.
-        parts
-            .iter()
-            .take(if wire { 1 } else { parts.len() })
-            .map(move |p| {
-                p.lines.start..if wire {
-                    parts[parts.len() - 1].lines.end
+        let mut creases = 0..0;
+        let mut extra = 0..0;
+        if let (Some(a), Some(b)) = (parts.first(), parts.last()) {
+            creases = a.creases.start..b.creases.end;
+            if wire {
+                if creases.end == a.wire_only.start {
+                    creases.end = b.wire_only.end;
                 } else {
-                    p.creases_end
+                    extra = a.wire_only.start..b.wire_only.end;
                 }
-            })
-            .filter(|r| !r.is_empty())
+            }
+        }
+        [creases, extra].into_iter().filter(|r| !r.is_empty())
     }
 }
 
@@ -440,11 +466,83 @@ mod tests {
                 )
                 .unwrap();
         }
-        assert_eq!(edges.ranges(0..12, true).next(), Some(0..18));
-        assert_eq!(
-            edges.ranges(0..12, false).collect::<Vec<_>>(),
-            [0..8, 8..16]
-        );
+        edges.finish(|| false).unwrap();
+        assert!(edges.ranges(0..12, true).eq(std::iter::once(0..18)));
+        assert!(edges.ranges(0..12, false).eq(std::iter::once(0..16)));
+        assert!(edges.ranges(0..6, true).eq(std::iter::once(0..8)));
+        assert!(edges.ranges(6..12, true).eq(std::iter::once(8..18)));
+    }
+
+    #[test]
+    fn closing_during_wire_packing_stops_before_the_next_chunk() {
+        let mut edges = Edges {
+            indices: vec![1, 2],
+            wire_only: vec![3; 8194],
+            ..Default::default()
+        };
+        let visits = std::cell::Cell::new(0);
+        let result = edges.finish(|| {
+            visits.set(visits.get() + 1);
+            visits.get() == 3
+        });
+        assert!(result.is_err());
+        assert_eq!(edges.indices.len(), 8194);
+    }
+
+    #[test]
+    fn smooth_only_parts_do_not_borrow_crease_indices() {
+        let mut edges = Edges {
+            wire_only: vec![0, 1, 2, 3],
+            parts: vec![
+                Part {
+                    first_triangle_index: 0,
+                    creases: 0..0,
+                    wire_only: 0..2,
+                },
+                Part {
+                    first_triangle_index: 6,
+                    creases: 0..0,
+                    wire_only: 2..4,
+                },
+            ],
+            ..Default::default()
+        };
+        edges.finish(|| false).unwrap();
+        assert_eq!(edges.indices, [0, 1, 2, 3]);
+        assert!(edges.ranges(0..12, false).next().is_none());
+        assert!(edges.ranges(6..12, true).eq(std::iter::once(2..4)));
+    }
+
+    #[test]
+    fn batched_creases_and_extra_wire_lines_keep_leaf_boundaries() {
+        let mut edges = Edges::default();
+        let ids = (0..16).collect::<Vec<_>>();
+        for i in 0..4 {
+            let points = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::new(1., 1., 0.1)];
+            edges
+                .add(
+                    6 * i..6 * i + 6,
+                    |k| (i * 4) as u32 + [0, 1, 2, 2, 1, 3][k as usize % 6],
+                    |k| points[k as usize % 4],
+                    &ids,
+                    false,
+                    || false,
+                )
+                .unwrap();
+        }
+        edges.finish(|| false).unwrap();
+        assert!(edges.ranges(0..24, false).eq(std::iter::once(0..32)));
+        assert!(edges.ranges(0..24, true).eq(std::iter::once(0..40)));
+        assert!(edges.ranges(6..18, false).eq(std::iter::once(8..24)));
+        assert!(edges.ranges(6..18, true).eq([8..24, 34..38]));
+        for i in 0..4 {
+            let lines = edges.ranges(6 * i..6 * i + 6, true);
+            assert!(
+                lines
+                    .flat_map(|r| &edges.indices[r])
+                    .all(|k| *k as usize / 4 == i)
+            );
+        }
     }
 
     #[test]
