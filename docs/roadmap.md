@@ -876,6 +876,18 @@ passed 103 Rust, 20 Python and 23 native tests.
   corresponding AmDc path/body records. Tibia has two AmDc paths
   outside the roster and seven missing top-level paths. Both also
   report unresolved parameter graphs. Neither layout was enabled.
+  - **Coxa fastener conflict:** all 44 OGS boxes match AmRx rounded
+    to binary32. The 16 pattern members also have matching occurrence
+    bounds via AmDc record type `3b2b07cb`, but these are not body
+    lists. In eight *other* placements (19, 20, 22–25, 28, 29),
+    UFRx, LWUFRx and AmRx identify reference 13. The AmDc path and
+    body instead carry reference 15's identifiers and the entire
+    104-byte body tail matches the shorter pattern fastener. Local
+    minimum Z is −6 mm versus −4 mm. The two references share a
+    display name and document ID, not a database ID. Do not merge
+    them or use an occurrence box to override the conflicting roster.
+    The four native parameters absent from the projected list are
+    `sa_0` through `sa_3`; their effect remains unverified.
 - **CAD-03 — HaptHexa Tibia (nested, blocked).** Both standalone sensor
   boards match all five LWUFRx records and four local placements under
   occurrence 31. Only the 56,840-byte board mesh appears byte-for-byte
