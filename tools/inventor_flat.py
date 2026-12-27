@@ -15,11 +15,11 @@ GROUND = {1: 9, 2: 8, 3: 10}
 PROJECTED = {72: 1, 79: 1, 86: 1, 114: 3, 121: 3, 128: 1, 135: 1}
 
 
-def projections(native, report, *, contact=False):
+def projections(native, report, *, contact=False, paired=False):
     """Only the profile's projected references, never a missing placement."""
     decode = report["decode_report"]
     token, = {x["segment_token"] for x in native["am_dc_constraints"]}
-    indices = [41] if contact else list(PROJECTED)
+    indices = [103] if paired else [41] if contact else list(PROJECTED)
     first = [f"inventor:assembly:constraint#{token}-{i} (kind 11 is a projected reference)"
              for i in indices[:3]]
     warning = {"severity": "warning", "code": {"kind": "namespaced", "value": {
@@ -166,24 +166,28 @@ def contact_constraints(native, parts):
     joints = unique(native["am_dc_constraints"], "record_ordinal")
     expected = [(1, 2, 2, 0), (1, 2, 1, 0), (2, 1, 1, 3), (4, 2, 5, 4),
                 (5, 2, 5, 5), (6, 2, 5, 6), (3, 1, 5, 6), (1, 2, 11, 0)]
+    verify_joints(native, parts, joints, expected, range(24, 31), 41, {27}, {k: k for k in parts})
+
+
+def verify_joints(native, parts, joints, expected, geometric, projection, opposed, slots):
     owners = unique(native["assembly_occurrences"], "occurrence_id")
     require(len(joints) == len(expected))
-    for i, (left, right, kind, mode) in zip((*range(24, 31), 41), expected):
+    for i, (left, right, kind, mode) in zip((*geometric, projection), expected, strict=True):
         joint = joints[i]
         require(joint["kind"] == kind and joint["flags"] == 512+(mode << 22)
                 and joint["suppressed"] is False and joint["status"] == joint["bits"] == 0)
         sides = []
         for key, side in zip((left, right), joint["sides"], strict=True):
-            require(side["path"] == [key] and side["occurrence_ordinal"] == 6+key
-                    and side["occurrence_reference"] == ORIGIN+6+key
+            require(side["path"] == [key] and side["occurrence_ordinal"] == 6+slots[key]
+                    and side["occurrence_reference"] == ORIGIN+6+slots[key]
                     and owners[key]["segment_token"] == joint["segment_token"])
             g = side["geometry"]
             if kind == 11:
                 require(g == {"kind": "unread"} and not joint["holders"]
-                        and side["copy_ordinal"] == (40 if key == 1 else 38)
+                        and side["copy_ordinal"] == projection-(1 if key == left else 3)
                         and side["copy_reference"] == ORIGIN+side["copy_ordinal"]
-                        and side["copy_payload_len"] == (82 if key == 1 else 86)
-                        and side["copy_type_id"] == ("5f35cf76d511881c10000697994909b5" if key == 1
+                        and side["copy_payload_len"] == (82 if key == left else 86)
+                        and side["copy_type_id"] == ("5f35cf76d511881c10000697994909b5" if key == left
                                                      else "0a9476f0d41115f210000097994909b5"))
                 continue
             if kind == 5:
@@ -203,7 +207,7 @@ def contact_constraints(native, parts):
             holder, = joint["holders"]
             x, y = sides
             delta = sub(x[:3], y[:3])
-            sign = -1 if kind == 1 or i == 27 else 1
+            sign = -1 if kind == 1 or i in opposed else 1
             require(holder["role"] == 3 and holder["value"] == holder["nominal"] == 0
                     and math.dist(x[3:], [sign*v for v in y[3:]]) < 1e-8)
             if kind == 5:
@@ -227,21 +231,27 @@ def contact_pose(key, matrix):
     return struct.pack(f"<I{len(values)}d", 0x70008000 | mask, *values)
 
 
-def contact_cache(native, parts, data, raw):
+def contact_cache(native, parts, data, raw, references=(1, 2, 3, 4, 4, 4)):
     refs = unique(native["external_references"], "reference_id")
-    require(refs.keys() == {1, 2, 3, 4})
+    require(refs.keys() == set(references))
     # Ten fields per cache record. Field 31 precedes field 17 in UFRx.
-    require(len(data) == 2165 and data[:14] == struct.pack("<HIII", 3, 5, 7, 0) and data[-1] == 0)
+    count = len(references)+1
+    require(data[:14] == struct.pack("<HIII", 3, 5, count, 0))
     cache = {}
-    for key in range(7):
-        pos = 14+308*key
+    pos = 14
+    for key in range(count):
+        if key:
+            label = tag(str(key))
+            require(data.startswith(label, pos))
+            pos += len(label)
         link = data[pos:pos+302]
+        pos += 302
         require(link[:5] == struct.pack("<IB", 10, 35) and link[219:237] == b"\x28"+bytes(16)+b"\x2a")
         if not key:
             require(link[22:38] != link[38:54] and link[270:286] != link[286:302])
             continue
-        require(data[pos-6:pos] == tag(str(key)) and link[5:21] == bytes(16))
-        ref = min(key, 4)
+        require(link[5:21] == bytes(16))
+        ref = references[key-1]
         require(cache.setdefault(ref, link) == link)
         value = raw[key]
         name = tag(parts[key][0])
@@ -251,7 +261,8 @@ def contact_cache(native, parts, data, raw):
         for (code, start), offset in zip(((31, 270), *FIELDS), (first-54, first, -197, -170, -143, -116, -89, -62)):
             require(link[start-1] == code and value[offset-6:offset] == struct.pack("<BIB", code, 1, code)
                     and value[offset:offset+16] == link[start:start+16] == link[start+16:start+32])
-    require(len({v[22:38] for v in cache.values()}) == 4 and all(v[22:38] != bytes(16) for v in cache.values()))
+    require(data[pos:] == b"\0" and len({v[22:38] for v in cache.values()}) == len(refs)
+            and all(v[22:38] != bytes(16) for v in cache.values()))
     return cache
 
 

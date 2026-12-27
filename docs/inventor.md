@@ -319,6 +319,17 @@ corroborate the saved poses. A separate projected reference is retained
 in the native file, not solved or used to position a part. This preview
 does not open linked files or establish their current revisions.
 
+The HaptHexa femur layout has 42 separate placements. Two circular
+patterns each repeat a pair of screws at eight stations. Formatlas
+checks the recorded frames against the 45° step in the grounded part's
+coordinates. It never generates a missing screw. The saved design view,
+pattern elements, body boxes, cache links, placement and draw records
+must agree. Two pairs of part references share document IDs, so these
+IDs alone cannot identify the prototypes. Seven separate cache identities
+and database IDs distinguish them. The viewer keeps the assembly's own
+fastener detail, not the finer meshes from standalone part files. It
+ignores a repeated texture draw but reads the surfaces following it.
+
 One flat mirrored layout also uses `既定`, with 13 occurrence-level
 appearance entries. Here the number of placements is **not** the number
 of bodies. Formatlas reads the body IDs and bounds for each occurrence

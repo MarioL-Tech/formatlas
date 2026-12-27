@@ -611,7 +611,7 @@ def check_rotation(matrices):
 
 
 def occurrences(doc, report, member_offset=None, keys=(), source_id=None, *,
-                planar=False, mirrored=False, nested=False, split=False, contact=False):
+                planar=False, mirrored=False, nested=False, split=False, contact=False, paired=False):
     """Match the UFRx roster to the AmDc and AmGraphics records."""
     factory = source_id is not None
     require(int(bool(keys)) == int(member_offset is not None)+int(factory))
@@ -627,6 +627,7 @@ def occurrences(doc, report, member_offset=None, keys=(), source_id=None, *,
     require(not planar or (not keys and n == transferred == 4))
     require(not mirrored or (not keys and n == transferred == 13))
     require(not contact or (not keys and n == transferred == 6 and default == "Default"))
+    require(not paired or (not keys and n == transferred == 42 and default == "Default"))
     require(1 <= n <= 256 and state["schema"] == 12 and state["occurrence_count"] == total
             and state["model_state_count"] == 0
             and state["embedded_reference_count"] == len(native["embedded_references"]) == int(mirrored)
@@ -638,12 +639,12 @@ def occurrences(doc, report, member_offset=None, keys=(), source_id=None, *,
             and coverage["ufrx_occurrences"] == total and coverage["assembly_placements"] == n
             and coverage["assembly_occurrences"] == coverage["assembly_occurrences_transferred"] == transferred
             and len(native["assembly_groundings"]) == n
-            and (keys or contact or all(x["flags"] in (512, 0x3000200 if planar else 0x1000200 if split else 0x2000200)
+            and (keys or contact or paired or all(x["flags"] in (512, 0x3000200 if planar else 0x1000200 if split else 0x2000200)
                              for x in native["assembly_groundings"])))
     definitions = unique(model["product_definitions"], "id")
     root = definitions.pop("inventor:document:product#root")
     order = root["occurrences"]
-    if mirrored:
+    if mirrored or paired:
         # The root is in numeric order, the transferred table sorted by ID.
         require(order == [f"inventor:assembly:instance#{k}" for k in range(1, n+1)])
         order = sorted(order)
@@ -744,20 +745,23 @@ def streams(data, names, limit, *, optional_texture=False):
     return values
 
 
-def metadata(aux, meta, parts, pattern=(), *, contact=False):
+def metadata(aux, meta, parts, pattern=(), *, contact=False, pairs=None):
     count, = struct.unpack_from("<I", meta)
     require(count == len(parts)+1 and aux == bytes(count))
     # Pattern members carry two extra words. The cache roster starts
     # with the seed; the render list starts with the grounded part.
-    stride, rem = divmod(len(meta)-4-8*len(pattern), count)
-    require(not rem and stride in ((180,) if contact else (164, 172)))
+    stride, rem = divmod(len(meta)-4-8*len(pairs or pattern), count)
+    require(not rem and stride in ((180,) if contact or pairs else (164, 172)))
     ids = []
     off = 4
     for i in range(count):
         level, parent, key, *matrix = struct.unpack_from("<3I16d", meta, off)
         end = off+stride
         suffix = bytes(16) + bytes([level+1]) + bytes(stride-157)
-        if key in pattern:
+        if pairs and key in pairs:
+            end += 8
+            suffix = struct.pack("<8I16x", 2, 0, *pairs[key], 0, 0, 4, 0)
+        elif key in pattern:
             end += 8
             suffix = struct.pack("<8I", 2, 0, 319, pattern.index(key)+1,
                                  0, 0, 4 if stride == 172 else 6, 0) + bytes(stride-164)
@@ -774,6 +778,11 @@ def metadata(aux, meta, parts, pattern=(), *, contact=False):
         base, = parts.keys()-set(pattern)
         require(ids == [pattern[0], base, *pattern[1:]])
         ids = [base, *pattern]
+    if pairs:
+        require(not pattern and ids == list(range(1, 43)))
+        # The render list has its own order. Read the actual occurrence
+        # keys at the node boundaries rather than sorting the occurrences.
+        return ids, True
     if contact:
         require(not pattern and ids == [1, 2, 3, 4, 5, 6])
         # Render order is independent of the Meta placement order.
@@ -784,7 +793,7 @@ def tag(name):
     return struct.pack("<I", len(name)) + name.encode("utf-16le")
 
 
-def compact_view(storage, native, *, planar=False, mirrored=False, nested=False, split=False, contact=False):
+def compact_view(storage, native, *, planar=False, mirrored=False, nested=False, split=False, contact=False, paired=False):
     """One Default view, camera, empty settings and optionally per-part appearances."""
     view, = native["design_view_representations"]
     state, = native["ufrx"]
@@ -805,7 +814,7 @@ def compact_view(storage, native, *, planar=False, mirrored=False, nested=False,
     selected = struct.pack("<IH", 0, first)+tag(default)
     selected += struct.pack(f"<4I{count}I", 0x30000002, count, 19 if mirrored else count, 0, *members)
     selected += bytes.fromhex("0015000011040200003000000000" if default == "既定" else "0035000009040200003000000000")
-    if nested or split or contact:
+    if nested or split or contact or paired:
         require(view["suffix_len"] == 14 and view["suffix_sha256"] == hashlib.sha256(selected[-14:]).hexdigest())
     require(payload(rows[0], len(root)) == root and payload(rows[1], len(selected)) == selected)
     camera = payload(rows[2], 119)
@@ -817,7 +826,10 @@ def compact_view(storage, native, *, planar=False, mirrored=False, nested=False,
         require(payload(rows[3], 50) == settings)
         appearance_paths(rows, payload, split=True)
         return
-    require(size in ((34,) if contact else (48,) if mirrored else (30,) if planar else (28,) if nested else (26, 28)))
+    if paired or contact:
+        require(size == (46 if paired else 34))
+    else:
+        require(size in ((48,) if mirrored else (30,) if planar else (28,) if nested else (26, 28)))
     count = (size-14)//2
     settings = struct.pack("<IHIIH", 0, first+2, 1, count, 0x8000+count-1)+bytes(size-16)
     require(payload(rows[3], size) == settings)
@@ -938,11 +950,19 @@ def planar_placements(native, parts):
     require(all(len(pair) == 2 and abs(dot(pair[1], pair[2])) < 1e-8 for pair in planes.values()))
 
 
-def flat_references(native, parts):
+def flat_references(native, parts, *, paired=False):
     refs = native["external_references"]
     counts = sorted(r["occurrence_count"] for r in refs)
+    if paired:
+        # Two pairs share document IDs. Database and cache IDs must
+        # still distinguish all seven prototypes (see inventor_patterns).
+        by_ref = unique(refs, "reference_id")
+        ids = [by_ref[i]["document_id"] for i in range(1, 8)]
+        require(len(refs) == 7 and len(set(ids)) == 5 and ids[0] == ids[1] and ids[4] == ids[6])
+    else:
+        require(len(unique(refs, "document_id")) == len(refs))
     require(sum(counts) == len(parts)
-            and len(unique(refs, "database_id")) == len(unique(refs, "document_id")) == len(refs)
+            and len(unique(refs, "database_id")) == len(refs)
             and all(r["flags"] == 1 and r["state"] == [0, 0] and not r["state_groups"]
                     for r in refs)
             and not any(native[k] for k in ("segment_meta_issues", "segment_bulk_issues",
@@ -1016,7 +1036,7 @@ def body_boxes(record, style=tag("既定")):
     return bodies
 
 
-def derived_records(storage, native, *, nested=False, split=False, contact=False):
+def derived_records(storage, native, *, nested=False, split=False, contact=False, slots=None):
     """Reconcile the raw view catalog and the counted UFRx occurrence records."""
     state, = native["ufrx"]
     source = storage.openstream("UFRxDoc").read(MIB+1)
@@ -1028,7 +1048,7 @@ def derived_records(storage, native, *, nested=False, split=False, contact=False
     default = tag("Default" if contact else "既定")
     embedded = int(not (nested or contact))
     catalog = tag(original)+bytes(6)+struct.pack("<I", 1)+default+tag("DesignView")
-    count, refs = (6, 4) if contact else (3, 3) if nested else (13, 6)
+    count, refs = (42, 7) if slots else (6, 4) if contact else (3, 3) if nested else (13, 6)
     catalog += struct.pack("<I", 2)+default+struct.pack("<IHIHHII", 2, 31 if contact else 29, count, 0, 1, refs, embedded)
     catalog += bytes.fromhex("e1810fe6d011b349077ec39300000006")*2+struct.pack("<II", 0, refs)
     require(source.startswith(catalog, start))
@@ -1052,7 +1072,7 @@ def derived_records(storage, native, *, nested=False, split=False, contact=False
         occ = occurrences[k]
         raw = source[pos:pos+occ["record_len"]]
         pos += len(raw)
-        key = (2, 1, 3)[k-1] if split else k
+        key = slots[k] if slots else (2, 1, 3)[k-1] if split else k
         require(occ["ordinal"] == k-1 and occ["occurrence_key"] == key
                 and hashlib.sha256(raw).hexdigest() == occ["record_sha256"]
                 and struct.unpack_from("<4I", raw) == (0, occ["reference_id"], k, key))
@@ -1132,7 +1152,8 @@ FORMATS = {
 
 
 class Scene:
-    def __init__(self, data, buffer, extended, patterned=False, texture=None):
+    def __init__(self, data, buffer, extended, patterned=False, texture=None, *, paired=False):
+        self.paired = paired
         self.data = data
         self.buffer = buffer
         self.extended = extended
@@ -1181,6 +1202,10 @@ class Scene:
         require(all(abs(x) < 1e6 for x in bounds))
         self.expect(b"\1")
         require(self.node("SMxCSNBIWrapper", True) == wrapper)
+        if self.paired:
+            size, = struct.unpack_from("<I", self.data, self.pos)
+            require(size in (1, 2))
+            key = int(self.data[self.pos+8:self.pos+8+2*size].decode("utf-16le"))
         name = str(key)
         self.expect(struct.pack("<II", len(name), len(name)) + name.encode("utf-16le")
                     + struct.pack("<III", body, 3, 0) + bytes(4 * self.extended))
@@ -1191,7 +1216,7 @@ class Scene:
         self.node("SMxCSNBIWrapper")
         require(self.read("<6d") == bounds)
         self.expect(tag("InvLODFacesStart"))
-        return bounds
+        return (key, bounds) if self.paired else bounds
 
     def geometry(self, lines):
         bounds = self.read("<6f")
@@ -1230,7 +1255,7 @@ class Scene:
             extra = set(vertices)-used
             require(len(extra) <= 3 and all(any(v[:3] == w[:3] and math.dist(v[3:], w[3:]) < 4e-5
                                                for w in used) for v in extra))
-        elif not self.texture or not self.extended or lines:
+        elif self.paired or not self.texture or not self.extended or lines:
             require(set(vertices) == {vertices[i] for i in indices})
         for axis in range(3):
             values = [v[axis] for v in vertices]
@@ -1285,6 +1310,9 @@ class Scene:
                 keys.pop()
                 self.expect(tag(NESTED_END))
                 nested = None
+                if self.paired:
+                    require(self.data.startswith(tag(SUB), self.pos))
+                    continue
                 break
             require(tail.endswith(b"\1" + bytes(self.effect_padding)))
         require(nested is None and len(set(keys)) == len(keys))
@@ -1436,29 +1464,33 @@ def placed(vertex, matrix):
 
 
 def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=False, roster=None,
-         group=None, split=False, contact=False):
+         group=None, split=False, contact=False, pairs=None):
     if group is None:
-        ids, extended = metadata(aux, meta, parts, pattern, contact=contact)
+        ids, extended = metadata(aux, meta, parts, pattern, contact=contact, pairs=pairs)
     else:
         # Nested metadata has already been checked and composed into world space.
         require(roster is not None)
         ids, extended = list(parts), False
-    if contact:
+    if pairs:
+        require(extended and texture and not (pattern or split or group or compact or contact)
+                and roster.keys() == parts.keys() and all(list(boxes) == [2] for boxes in roster.values()))
+    elif contact:
         require(extended and not (texture or pattern or split or group) and roster.keys() == parts.keys())
     elif roster is not None:
         require(not (extended or pattern or texture) and list(roster) == ids)
     require(not compact or (texture and not extended and 2 <= len(ids) <= 3))
-    require(not texture or (not pattern and (extended or compact) and ids == list(parts)))
-    scene = Scene(world, buffer, extended, bool(pattern), texture)
+    require(pairs or not texture or (not pattern and (extended or compact) and ids == list(parts)))
+    scene = Scene(world, buffer, extended, bool(pattern), texture, paired=bool(pairs))
     vertices, indices = [], []
     slivers = {}
     prototypes = {}
     table = ["formatlas-components-v1", "0\t0\tInventor · Saved scene"]
 
-    def append_body(key, body, box):
+    def append_body(key, body, box, bounds=None):
         _, part, matrix, rims = parts[key]
         prototype = part, body
-        bounds = scene.occurrence(key, body)
+        if bounds is None:
+            bounds = scene.occurrence(key, body)
         draw = matrix
         if roster is not None:
             require(bounds == box or (group is not None and math.dist(bounds, box) < 1e-12))
@@ -1469,10 +1501,14 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
                 if key == 1:
                     require(math.dist(matrix, IDENTITY) < 6e-15)
                     draw = IDENTITY
-            elif not contact and group is None and key <= 2:
+            elif not (contact or pairs) and group is None and key <= 2:
                 require(math.dist(matrix, IDENTITY) < 1e-15)
                 draw = IDENTITY
+        had_overlay = scene.overlay
         faces = scene.group(draw, prototype, False)
+        if pairs:
+            require((scene.overlay != had_overlay) == (key == 3)
+                    and len(faces) == {1: 3, 2: 3, 3: 4}.get(key, 1))
         lines = scene.group(draw, prototype, True)
         scene.expect(b"\0" + tag("InvRNSrlEM"))
         if compact or roster is not None:
@@ -1486,7 +1522,7 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
             cells.extend(len(local)+i for i in order)
             local.extend(points)
         require(all(bounds[i]-1e-5 <= v[i] <= bounds[i+3]+1e-5 for v in local for i in range(3)))
-        if texture:
+        if texture and not pairs:
             require(not rims)
             for i, normal in indexed_surface(local, cells).items():
                 slivers[len(indices)+i] = placed((0, 0, 0)+tuple(normal), matrix)[3:]
@@ -1498,12 +1534,18 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
     nodes = 0
     if group is not None:
         table.append(f"1\t0\t{group} · 1")
+    remaining = set(ids) if pairs else None
     for key in ids:
         start = len(indices)
+        bounds = None
+        if pairs:
+            key, bounds = scene.occurrence(None)
+            require(key in remaining)
+            remaining.remove(key)
         bodies = roster[key] if roster is not None else {2: None}
         require(bodies)
         for body, box in bodies.items():
-            append_body(key, body, box)
+            append_body(key, body, box, bounds)
         nodes += len(bodies)
         depth = 2 if group is not None and key.startswith("1:") else 1
         table.append(f"{depth}\t{(len(indices)-start)//3}\t{parts[key][0]} · {key}")
@@ -1536,6 +1578,9 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
 def preview():
     import olefile
     source = "/input.iam"
+    # As for IPT, a missing part of the last CFB3 sector can be
+    # invisible to both parsers when it only contains padding.
+    require(Path(source).stat().st_size % 512 == 0)
     # Private, fixed names inside the isolated helper's tmpfs.
     doc, report = Path("assembly.cadir.json"), Path("report.json")
     subprocess.run(["/cadmpeg", "convert", source, "--no-salvage", "--report", report, "-o", doc],
@@ -1559,12 +1604,14 @@ def preview():
         split = nested and any(x["kind"] == 11 for x in native["am_dc_constraints"])
         contact = (count == 6 and not localized and len(native["ufrx_occurrences"]) == 6
                    and any(x["kind"] == 11 for x in native["am_dc_constraints"]))
-        if split or contact:
+        paired = (count == 42 and not localized and len(native["ufrx_occurrences"]) == 42
+                  and any(x["kind"] == 11 for x in native["am_dc_constraints"]))
+        if split or contact or paired:
             import inventor_flat
-            result = inventor_flat.projections(native, result, contact=contact)
+            result = inventor_flat.projections(native, result, contact=contact, paired=paired)
             nested = False
         parts = occurrences(document, result, offset, keys, source_id,
-                            planar=planar, mirrored=mirrored, nested=nested, split=split, contact=contact)
+                            planar=planar, mirrored=mirrored, nested=nested, split=split, contact=contact, paired=paired)
         if not count:
             insert_states(storage, native)
 
@@ -1576,21 +1623,24 @@ def preview():
         names = ("stream_mesh_000", "world")
         texture = None
         compact = False
-        if not count and directional(native):
+        if paired or (not count and directional(native)):
             texture, buffer, world = streams(data, (None, *names), 24*MIB)
         elif 2 <= count <= 3 and not keys and not nested and not split:
             texture, buffer, world = streams(data, names, 24*MIB, optional_texture=True)
             compact = bool(texture)
         else:
             buffer, world = streams(data, names, 24*MIB)
-        roster = group = None
-        if compact or planar or mirrored or nested or split or contact:
+        roster = group = pairs = None
+        if compact or planar or mirrored or nested or split or contact or paired:
             require(result["decode_report"]["coverage"]["assembly_feature_items"] == 0)
             links, = streams(read("LWUFRx"), ("LWUFRx",), MIB)
             if nested:
                 import inventor_nested
                 group = parts[1][0]
                 parts, roster = inventor_nested.assembly(storage, native, parts, links, aux, meta)
+            elif paired:
+                import inventor_patterns
+                roster, pairs = inventor_patterns.assembly(storage, native, parts, links)
             elif contact:
                 roster = inventor_flat.contact_assembly(storage, native, parts, links)
             elif split:
@@ -1602,4 +1652,4 @@ def preview():
             if planar:
                 require(len(meta) == 4+164*(len(parts)+1))
     return mesh(parts, aux, meta, buffer, world, keys[1:], texture, compact=compact, roster=roster,
-                group=group, split=split, contact=contact)
+                group=group, split=split, contact=contact, pairs=pairs)
