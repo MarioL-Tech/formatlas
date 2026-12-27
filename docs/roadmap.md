@@ -1950,6 +1950,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   the two cylinder areas differ from the source by 7.05 and 8.70 ppm.
   This comparison explains neither trim exactly and cannot substitute
   for agreement between the actual stored and transferred solids.
+- **CAD-12 — Inventor sensor (offline, still refused):** the one
+  formula mismatch is d6, parameter 103. Its model and nominal values
+  are 0.4 cm; literal 191 stores 0.16000000000000003, numerically the
+  square of the model value. Constraint 104 links points 93 and 86,
+  the centers of circles 94 and 88. The sketch and the two small
+  cylinder axes independently give 4 mm spacing. All seven other
+  literals match directly. Detected 24 changes to parameter values
+  and formula references. This is not a general squared-value rule:
+  six comparison literals with the same type 65535 store the value
+  directly. Verify the parameter role, current feature results and
+  complete solid separately before admitting any preview.
 - **CAD-12 — Inventor clutch shoes 3 and 4 (still refused):** join
   the seven states by ordinal, not array position. Text IDs sort
   1, 11, 13, 3, 5, 7, 9. Both saves bind their seven feature records
