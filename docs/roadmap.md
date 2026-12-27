@@ -1396,10 +1396,16 @@ passed 103 Rust, 20 Python and 23 native tests.
     a BrpRsur to a ShortBrpLocation referencing that solid, with labels
     `2(E,*1)` through `2(E,*11)` in hexadecimal order. The selected
     191→192→193→194 shell roster equals the ordered display face IDs.
-    Rejected 614 graph and locator payload changes. Visual selectors
-    here appear zero-based, unlike the sleeve: the 17 rows then pair
-    FeatureForColor with VPMesh. Confirm effective visibility and
-    face ownership before admitting the display.
+    Rejected 614 graph and locator payload changes.
+  - The selector difference tracks encoding: the existing feature
+    selector rule (compact byte minus 0x34, extended 0x32 word minus
+    one) matches 47 compact visual keys here, 39 on the centered Pad
+    and 54 extended keys on the sleeve. The 17 face rows each pair
+    FeatureForColor with VPMesh. The existing NoShow test marks planes
+    3/5/7 and axis 27, not tool 9 or solid 28. A strict offline packet
+    check rejected all 2,536 single-bit changes in the 317-byte visual
+    stream. This does not independently bind the visible scene to the
+    feature result or establish each face locator's CGM ownership.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
