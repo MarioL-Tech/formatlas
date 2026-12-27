@@ -1376,6 +1376,21 @@ passed 103 Rust, 20 Python and 23 native tests.
     individual point/derivative perturbations, 111 neighbor swaps and
     1,376 endpoint/joint byte changes. This tests correspondence, not
     the original sampling algorithm or a general curve decoder.
+  - All 37 selected edges join to distinct type-37 records via both
+    endpoint parameters. All 74 parameters match their curve limits
+    and the exact lists at 24 corners. Six cylindrical seams have a
+    third parameter curve; the other 31 joints have two. Affine maps
+    include reversed sphere joins and a factor of 50 between the
+    cone and cylinder charts. Lifting the 72 line/arc charts at 65
+    stations per chart gave at most 1.008 × 10⁻⁹ mm disagreement
+    within a joint. This comparison excludes the eight type-32
+    charts checked separately above. Projecting 297 display path
+    points onto the incident line/arc charts gave 471 ordered matches
+    within 0.000000437 mm. The largest residual was on sphere seam
+    571, also checked independently against the rounded grid. Rejected
+    177 coordinate/direction changes and 3,307 single-bit changes in
+    parameter and corner records. The offline probe uses specific
+    plane frames; it does not validate arbitrary carrier orientations.
   - The active feature and main tool both name MechanicalTool 9. Its
     sole result is Solid 28. Each of 17 FeatureRSUR rows links through
     a BrpRsur to a ShortBrpLocation referencing that solid, with labels
