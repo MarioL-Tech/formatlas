@@ -309,6 +309,16 @@ The first placement rounds to identity in the saved draws. Unused
 normal variants there must repeat a drawn point with almost the same
 normal. Neither a common document ID nor a filename merges occurrences.
 
+A six-part HaptHexa layout uses the English `Default` view. Three
+placements share a prototype but remain independently selectable. The
+reader checks the complete view settings, six placement and body records,
+and the cache links to four saved part references. The draw order differs
+from the placement table: each draw must still match its own occurrence,
+transform and body bounds. One flush, two coincident axes and four inserts
+corroborate the saved poses. A separate projected reference is retained
+in the native file, not solved or used to position a part. This preview
+does not open linked files or establish their current revisions.
+
 One flat mirrored layout also uses `既定`, with 13 occurrence-level
 appearance entries. Here the number of placements is **not** the number
 of bodies. Formatlas reads the body IDs and bounds for each occurrence

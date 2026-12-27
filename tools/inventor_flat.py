@@ -1,12 +1,12 @@
-"""Three-part Inventor display with separate shells in a single occurrence."""
+"""Flat Inventor displays with retained projected constraint references."""
 
 import hashlib
 import math
 import struct
 from collections import Counter
 
-from inventor_assembly import (IDENTITY, body_boxes, cache_links, compact_view, cross,
-                               derived_records, dot, placed, record_payloads, require, sub, tag, unique)
+from inventor_assembly import (IDENTITY, body_boxes, cache_links, compact_view, cross, derived_records,
+                               dot, flat_references, placed, record_payloads, require, sub, tag, unique)
 from inventor_nested import BODY, FIELDS, LINK, PATH, POSE
 
 
@@ -15,16 +15,17 @@ GROUND = {1: 9, 2: 8, 3: 10}
 PROJECTED = {72: 1, 79: 1, 86: 1, 114: 3, 121: 3, 128: 1, 135: 1}
 
 
-def projections(native, report):
-    """Only the seven unprojected references, never a missing placement."""
+def projections(native, report, *, contact=False):
+    """Only the profile's projected references, never a missing placement."""
     decode = report["decode_report"]
     token, = {x["segment_token"] for x in native["am_dc_constraints"]}
+    indices = [41] if contact else list(PROJECTED)
     first = [f"inventor:assembly:constraint#{token}-{i} (kind 11 is a projected reference)"
-             for i in list(PROJECTED)[:3]]
+             for i in indices[:3]]
     warning = {"severity": "warning", "code": {"kind": "namespaced", "value": {
         "namespace": "inventor", "code": "assembly.constraint-projection-native",
         "kind": "feature_history_retained"}},
-        "message": "7 assembly constraint(s) keep their native records; first: " + "; ".join(first)}
+        "message": f"{len(indices)} assembly constraint(s) keep their native records; first: " + "; ".join(first)}
     losses = decode["losses"]
     require(losses.count(warning) == 1)
     return dict(report, decode_report=dict(decode, losses=[x for x in losses if x != warning]))
@@ -156,4 +157,165 @@ def assembly(storage, native, parts, data):
             else:
                 prefix += bytes(4)+style
             require(item["type_id"] == kind and value[6:] == prefix+tail)
+    return roster
+
+
+def contact_constraints(native, parts):
+    # One flush, two coincident axes and four inserts. Check the stored
+    # poses; the final projection supplies no placement or geometry.
+    joints = unique(native["am_dc_constraints"], "record_ordinal")
+    expected = [(1, 2, 2, 0), (1, 2, 1, 0), (2, 1, 1, 3), (4, 2, 5, 4),
+                (5, 2, 5, 5), (6, 2, 5, 6), (3, 1, 5, 6), (1, 2, 11, 0)]
+    owners = unique(native["assembly_occurrences"], "occurrence_id")
+    require(len(joints) == len(expected))
+    for i, (left, right, kind, mode) in zip((*range(24, 31), 41), expected):
+        joint = joints[i]
+        require(joint["kind"] == kind and joint["flags"] == 512+(mode << 22)
+                and joint["suppressed"] is False and joint["status"] == joint["bits"] == 0)
+        sides = []
+        for key, side in zip((left, right), joint["sides"], strict=True):
+            require(side["path"] == [key] and side["occurrence_ordinal"] == 6+key
+                    and side["occurrence_reference"] == ORIGIN+6+key
+                    and owners[key]["segment_token"] == joint["segment_token"])
+            g = side["geometry"]
+            if kind == 11:
+                require(g == {"kind": "unread"} and not joint["holders"]
+                        and side["copy_ordinal"] == (40 if key == 1 else 38)
+                        and side["copy_reference"] == ORIGIN+side["copy_ordinal"]
+                        and side["copy_payload_len"] == (82 if key == 1 else 86)
+                        and side["copy_type_id"] == ("5f35cf76d511881c10000697994909b5" if key == 1
+                                                     else "0a9476f0d41115f210000097994909b5"))
+                continue
+            if kind == 5:
+                require(g["kind"] == "circle" and 1e-4 < g["radius"] < 1e5)
+                point, axis = g["centre"], g["normal"]
+            elif kind == 1:
+                require(g["kind"] == "line")
+                point, axis = g["point"], g["direction"]
+            else:
+                require(g["kind"] == "plane" and len(g["u"]) == len(g["v"]) == 3
+                        and all(abs(math.hypot(*v)-1) < 1e-8 for v in (g["u"], g["v"]))
+                        and abs(dot(g["u"], g["v"])) < 1e-8)
+                point, axis = g["origin"], cross(g["u"], g["v"])
+            require(len(point) == len(axis) == 3 and abs(math.hypot(*axis)-1) < 1e-8)
+            sides.append(placed(point+list(axis), parts[key][2]))
+        if kind != 11:
+            holder, = joint["holders"]
+            x, y = sides
+            delta = sub(x[:3], y[:3])
+            sign = -1 if kind == 1 or i == 27 else 1
+            require(holder["role"] == 3 and holder["value"] == holder["nominal"] == 0
+                    and math.dist(x[3:], [sign*v for v in y[3:]]) < 1e-8)
+            if kind == 5:
+                require(math.hypot(*delta) < 1e-8)
+            elif kind == 1:
+                require(math.hypot(*cross(delta, y[3:])) < 1e-8)
+            else:
+                require(abs(dot(delta, y[3:])) < 1e-8)
+
+
+def contact_pose(key, matrix):
+    # The low twelve bits omit exact units. The corresponding high
+    # bits mark the negative units, not free parameters.
+    mask = (0, 0, 0x400, 0x20412, 0, 0x20002)[key-1]
+    values = []
+    for j, value in enumerate(matrix[:12]):
+        if mask & (1 << j):
+            require(value == (-1 if mask & (1 << (16+j)) else 1))
+        else:
+            values.append(value)
+    return struct.pack(f"<I{len(values)}d", 0x70008000 | mask, *values)
+
+
+def contact_cache(native, parts, data, raw):
+    refs = unique(native["external_references"], "reference_id")
+    require(refs.keys() == {1, 2, 3, 4})
+    # Ten fields per cache record. Field 31 precedes field 17 in UFRx.
+    require(len(data) == 2165 and data[:14] == struct.pack("<HIII", 3, 5, 7, 0) and data[-1] == 0)
+    cache = {}
+    for key in range(7):
+        pos = 14+308*key
+        link = data[pos:pos+302]
+        require(link[:5] == struct.pack("<IB", 10, 35) and link[219:237] == b"\x28"+bytes(16)+b"\x2a")
+        if not key:
+            require(link[22:38] != link[38:54] and link[270:286] != link[286:302])
+            continue
+        require(data[pos-6:pos] == tag(str(key)) and link[5:21] == bytes(16))
+        ref = min(key, 4)
+        require(cache.setdefault(ref, link) == link)
+        value = raw[key]
+        name = tag(parts[key][0])
+        first = -289-len(name)
+        require(struct.unpack_from("<I", value, 4) == (ref,) and value[first+81:-208] == name
+                and value[178:194] == bytes.fromhex(refs[ref]["document_id"]))
+        for (code, start), offset in zip(((31, 270), *FIELDS), (first-54, first, -197, -170, -143, -116, -89, -62)):
+            require(link[start-1] == code and value[offset-6:offset] == struct.pack("<BIB", code, 1, code)
+                    and value[offset:offset+16] == link[start:start+16] == link[start+16:start+32])
+    require(len({v[22:38] for v in cache.values()}) == 4 and all(v[22:38] != bytes(16) for v in cache.values()))
+    return cache
+
+
+def contact_assembly(storage, native, parts, data):
+    require(list(parts) == list(range(1, 7)) and flat_references(native, parts) == [1, 1, 1, 3])
+    compact_view(storage, native, contact=True)
+    contact_constraints(native, parts)
+    raw, _ = derived_records(storage, native, contact=True)
+    cache = contact_cache(native, parts, data, raw)
+    dc, read = record_payloads(storage, native, "am_dc")
+    rx, payload = record_payloads(storage, native, "am_rx")
+    graphics, draw = record_payloads(storage, native, "am_graphics")
+    for rows, kinds in ((rx, (POSE, LINK)), (dc, (PATH, BODY))):
+        counts = Counter(x["type_id"] for x in rows.values())
+        require(all(counts[kind] == 6 for kind in kinds))
+    owners = unique(native["assembly_occurrences"], "occurrence_id")
+    placements = unique(native["assembly_placements"], "occurrence_id")
+    grounds = unique(native["assembly_groundings"], "record_ordinal")
+    nodes = set()
+    roster = {}
+    for k, (_, _, matrix, _) in parts.items():
+        link = cache[min(k, 4)]
+        owner = owners[k]
+        ground = grounds[6+k]
+        row = dc[owner["record_ordinal"]]
+        require(row["type_id"] == "604d8790d011f8d10008cabc0663dc09"
+                and read(row, 84) == struct.pack("<IH6I", 0, owner["header_id"], 0, 512, ORIGIN+2,
+                    owner["node_index"], 0xffffffff, 0xffffffff)+struct.pack("<9IHI", 0x30000002, 0, 8+k, 0x30000002,
+                    1, 1, 0, ORIGIN+6+k, owner["child_reference"], 512, k)+tag("DCx")+b"\1\0")
+        require(owner["ordinal_key"] == 8+k and owner["related_references"] == [ORIGIN+6+k]
+                and ground["flags"] == {1: 0x2000200, 2: 0x1000200}.get(k, 512)
+                and dc[6+k]["type_id"] == "614d8790d011f8d10008cabc0663dc09")
+        # Ground and AmRx pose share a node ID distinct from the DCx owner.
+        state = read(dc[6+k], 38)
+        node, = struct.unpack_from("<I", state, 18)
+        require(0 < node < ORIGIN and node not in nodes and ground["segment_token"] == owner["segment_token"]
+                and state == struct.pack("<IH8I", 0, ground["header_id"], ORIGIN+125+k, ground["flags"], ORIGIN+2, node,
+                0xffffffff, 0xffffffff if k <= 2 else 2502, k+2, ORIGIN+owner["record_ordinal"]))
+        nodes.add(node)
+        encoded = contact_pose(k, matrix)
+        placement = placements[k]
+        graphic = graphics[9+2*k]
+        require(placement["record_ordinal"] == 9+2*k and placement["graphics_index"] == 8+k
+                and graphic["token"] == placement["segment_token"]
+                and graphic["type_id"] == "a26371cad011b2d30008bfbb21eddc09"
+                and draw(graphic, 93+len(encoded))[15:-78] == encoded)
+        pose, body = rx[1+k], rx[9+k]
+        extra = struct.pack("<I", 515) if k == 1 else b""
+        frame = payload(pose, 134+len(extra)+len(encoded))
+        require(pose["type_id"] == POSE and body["type_id"] == LINK
+                and frame[6:-124] == struct.pack("<I", ORIGIN+9+k)+extra+encoded
+                and frame[-52:] == b"\2"+bytes(39)+struct.pack("<III", k, 0, node)
+                and all(abs(x) < 1e6 for x in struct.unpack_from("<9d", frame, len(frame)-124)))
+        style = tag(("滑らか - 赤", "滑らか - 淡いオレンジ", "Glossy - Black", "Stainless - Brushed")[min(k, 4)-1])
+        record = payload(body, 174+len(style))
+        require(record[6:30] == struct.pack("<HI", 512, k)+tag("AmRx")+struct.pack("<HI", 1, ORIGIN+16+k)
+                and record[30:78] == link[22:38]+link[154:170]+link[88:104])
+        roster[k] = body_boxes(record, style)
+        require(list(roster[k]) == [2])
+        prefix = struct.pack("<5I", 0x30000002, 1, 1, 0, k)+encoded
+        tail = link[22:38]+link[88:104]
+        path, solid = dc[130+2*k], dc[131+2*k]
+        require(path["type_id"] == PATH and solid["type_id"] == BODY
+                and read(path, 62+len(encoded)+len(style))[6:] == prefix+bytes(4)+style+tail
+                and read(solid, 138+len(encoded))[6:] == prefix+struct.pack("<3xIB", 2, 0)
+                +tail+struct.pack("<II", 2, 2)+record[122:170]+link[154:170])
     return roster
