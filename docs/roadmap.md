@@ -1959,8 +1959,20 @@ passed 103 Rust, 20 Python and 23 native tests.
   literals match directly. Detected 24 changes to parameter values
   and formula references. This is not a general squared-value rule:
   six comparison literals with the same type 65535 store the value
-  directly. Verify the parameter role, current feature results and
-  complete solid separately before admitting any preview.
+  directly. The parameter's driving or reference role remains unverified.
+  - **Extrusion targets:** cadmpeg 0.7.11's Inventor format notes
+    (section 13) distinguish unread neutral picks for a single body
+    from the native slot-26 result collection. Both sensor extrusions
+    (new body and join) select wrapper 6 through collections 47 and
+    120. The kernel link and both bound results identify body key 13.
+    The final feature binds state 6/13, not the current 9/18. The
+    current timeline position, selected carrier, prior evaluation and
+    all seven keyed graphics boxes agree. Detected 28 altered joins.
+  - The seven face areas and volume match a 3 mm radius, 30 mm long
+    cylinder with two 0.25 mm radius, 5 mm extensions (637.743309 mm²,
+    850.193512 mm³). An isolated transfer passed the per-face checks
+    and produced 752 triangles. Verify the displayed trims and closed
+    seams before considering admission; this was not a loader success.
 - **CAD-12 — Inventor clutch shoes 3 and 4 (still refused):** join
   the seven states by ordinal, not array position. Text IDs sort
   1, 11, 13, 3, 5, 7, 9. Both saves bind their seven feature records
@@ -2054,7 +2066,11 @@ passed 103 Rust, 20 Python and 23 native tests.
   1,727.633075 mm². Using circular limits in an isolated OCCT comparison
   gives 58,662 triangles with paired edges and positive normal agreement,
   but four torus patches have vertex residuals above 0.000001 mm (worst
-  0.00000801 mm). The final through-cut retains unread target picks.
+  0.00000801 mm). The final through-cut's neutral picks are unread,
+  but native slot 26 selects collection 265, wrapper 8 and body key
+  1607, matching the bound cut result and active delta 53. Detected
+  19 target, state and ownership changes. This resolves the target
+  question, not the torus discrepancy.
   No production exception or tolerance change.
 - **CAD-12 — [Inventor rounded washers](inventor.md#two-state-rounded-washers)
   (#131).** The flywheel washer opens as a geometry-only conversion.
