@@ -894,6 +894,31 @@ class ConversionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(support, circles, 5*math.tau**2)
 
+    def test_meridian_needs_two_historical_results_and_six_signed_rounds(self):
+        self.inventor()
+        self.step.update(CYLINDRICAL_SURFACE=1, CONICAL_SURFACE=22, TOROIDAL_SURFACE=13, CIRCLE=36,
+                         EDGE_LOOP=72, EDGE_CURVE=36, ORIENTED_EDGE=72, ADVANCED_FACE=36, VERTEX_POINT=36)
+        self.model.update(faces=36, edges=36, vertices=36, loops=72, coedges=72, surfaces=36,
+                          curves=36, points=36, pcurves=0, procedural_curves=0, procedural_surfaces=0, subds=0)
+        self.model.update({"native.inventor.feature_history_states": 3, "native.inventor.history_states": 3,
+                           "design.features": 13, "design.parameters": 4,
+                           "design.evaluations": 2, "design.sketches": 2})
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_COUPLING"]:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.extend([item]*(2 if name == "feature.result-body-assumed" else 1))
+        self.source["losses"] = warnings
+        note = loss("step", "geometry.analytic-surface-normalized")
+        note["message"] = "6 signed or self-intersecting analytic surface(s) were normalized to positive STEP radii"
+        self.report["export"]["losses"] = [note]
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(note, dict(message="unknown")), (self.report["export"], dict(losses=[note]*2)),
+                               (self.source, dict(losses=warnings[:-1])), (self.step, dict(CIRCLE=35)),
+                               (self.model, dict(procedural_curves=1)), (self.model, {"design.evaluations": 1})]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
     def test_rear_cover_requires_exactly_one_normalized_surface(self):
         self.inventor()
         self.step.update(PLANE=4, CYLINDRICAL_SURFACE=22, TOROIDAL_SURFACE=18, CIRCLE=78,

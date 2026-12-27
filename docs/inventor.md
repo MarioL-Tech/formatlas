@@ -25,7 +25,7 @@ tight bounds against the original before display. Missing sketch records,
 uncertain body selection and unsupported operations still block opening.
 Face colors may be absent. The preview never reruns a sketch or feature.
 
-For a STEP warning about normalized analytic surfaces, Formatlas makes
+For STEP-based previews with a warning about normalized analytic surfaces, Formatlas makes
 an additional check. The warning can refer to a sign convention or to
 a self-intersecting surface. The analytic path accepts up to 512 faces:
 planes, cylinders, cones, spheres and ordinary ring tori. The saved and converted tori
@@ -35,6 +35,23 @@ trimmed area (within 0.001%) and tight bounds (within 0.001 mm). It also
 compares cone half-angles and sphere radii within 0.001%. Missing or
 ambiguous measurements block the preview. These checks are internal,
 not dimensions available in the viewer.
+
+### Slide boot with circular folds
+
+For one version-24 layout, Formatlas samples the saved surfaces directly
+instead of displaying a STEP conversion. The converter can include an
+off-trim cone tip in a reported bounding box, and some converted rounds
+did not match the saved surfaces closely enough.
+
+The reader checks the active body, the final through-cut and its two
+sketch circles. It follows the oriented circular boundaries of one
+cylinder, 22 cones and 13 torus patches around a single closed profile.
+The areas, volume, graphics bounds and any reported off-trim tips must
+all agree with independent calculations. It checks clearance between
+nonadjacent spans, samples the profile at 192 angular positions and
+checks the packed triangles before display. The first two operations
+are not reconstructed. As with other Inventor previews, measurements
+remain disabled.
 
 ### Single-state body references
 

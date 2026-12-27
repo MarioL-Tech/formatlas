@@ -290,7 +290,7 @@ def check_terminal_history(design, states, body, features, terminal, identifier=
                 and evaluation["status"] == "current"
                 and evaluation["of"] == {"kind": "state", "value": {"kind": "after", "value": step}}
                 and evaluation["content"]["base"] == base)
-        if terminal in (8, 9):
+        if terminal in (5, 8, 9):
             require(evaluation["id"] == f'inventor:design:evaluation#{state["ordinal"]}')
             base = {"kind": "evaluation", "value": evaluation["id"]}
 
@@ -1191,7 +1191,8 @@ def check_cover(geometry, faces, surfaces, entities):
     cover_round(tori[signed], circles, measured["measures"]["area"]["value"])
 
 
-def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, states=0, ring=False):
+def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, states=0, ring=False,
+                 meridian_bounds=None):
     """Match the selected ASM trims (mm) to their saved PmGraphics boxes (cm)."""
     body, = measured["bodies"]
     summary = measured["document"]
@@ -1223,7 +1224,11 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
     step = report["export"]["census"]["counts"]
     pin = states == 2 and step.get("CONICAL_SURFACE") == 2
     cover = states == 5 and step.get("TOROIDAL_SURFACE") == 18
-    if ring:
+    if meridian_bounds is not None:
+        require(version == 24 and not states and not ring and len(faces) == len(surfaces) == 36
+                and faces.keys() == meridian_bounds.keys())
+        kinds.update(torus=1279262720, cone=1212153856)
+    elif ring:
         require(version == 24 and not states)
         kinds = {"torus": 1279262720}
     elif cover:
@@ -1248,11 +1253,14 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
                 and g["segment_version_major"] == version and g["parent_reference_qualified"] is True
                 and g["parent_reference"] > 0 and g["surface_reference"] > 0
                 and g["state"] == g["visibility_state"] == 0 and g["flags"] == kinds[carrier["kind"]])
-        bounds = tight_bounds(face["measures"]["bbox"])
+        bounds = (tight_bounds(face["measures"]["bbox"]) if meridian_bounds is None
+                  else meridian_bounds[name])
         require(len(g["bounds"]) == 6 and all(abs(10*x-y) <= 1e-6 for x, y in zip(g["bounds"], bounds)))
     # Two distinct trimmed faces can occupy the same cylinder. Count the
     # source carriers, then let OCCT verify each of the trims individually.
     require(surfaces.keys() == {f["surface"] for f in faces.values()})
+    if meridian_bounds is not None:
+        return
     if ring:
         require(len(faces) == len(surfaces) == step["TOROIDAL_SURFACE"] == 1)
         return

@@ -797,6 +797,27 @@ def face_checks(result, report, body, blends, normalized, *, shared_planes=False
     return checks
 
 
+def boot_candidate(step):
+    return step.get("TOROIDAL_SURFACE") == 13 and step.get("CONICAL_SURFACE") == 22
+
+
+def boot_report(model, step, decode, export):
+    codes = [l["code"]["value"]["code"] for l in decode]
+    notes = [l for l in export if l["code"]["value"]["code"] == "geometry.analytic-surface-normalized"]
+    return (len(notes) == 1 and notes[0]["message"] ==
+            "6 signed or self-intersecting analytic surface(s) were normalized to positive STEP radii"
+            and len(codes) == len(INVENTOR_COUPLING)+1 and codes.count("feature.result-body-assumed") == 2
+            and set(codes) == {x[1] for x in INVENTOR_COUPLING}
+            and step.get("CIRCLE") == 36 and step.get("CYLINDRICAL_SURFACE") == 1 and not step.get("VERTEX_LOOP")
+            and all(model.get(k) == n for k, n in {
+                "faces": 36, "surfaces": 36, "edges": 36, "curves": 36, "vertices": 36, "points": 36,
+                "loops": 72, "coedges": 72, "pcurves": 0, "subds": 0,
+                "procedural_curves": 0, "procedural_surfaces": 0, "design.features": 13,
+                "design.sketches": 2, "design.evaluations": 2, "design.parameters": 4,
+                "native.inventor.feature_history_states": 3, "native.inventor.history_states": 3,
+            }.items()))
+
+
 def ring_candidate(model):
     return model["faces"] == 1 and model["edges"] == model["loops"] == model["vertices"] == 0
 
@@ -875,6 +896,11 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             if not ring_report(model, step, decode_losses):
                 return False
             decode_policy = INVENTOR_RING
+        elif boot_candidate(step):
+            if blends or not boot_report(model, step, decode_losses, export_losses):
+                return False
+            decode_policy = INVENTOR_COUPLING
+            export_policy = INVENTOR_EXPORT | {("step", "geometry.analytic-surface-normalized", "warning")}
         elif wrapper_candidate(report):
             # Provisional only: never use the inferred feature output.
             # Require an independent, current body link before tessellation.
@@ -1173,10 +1199,17 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                     sys.stdout.buffer.write(data)
                     return
                 if wrapper:
-                    version = inventor_blends.verify_wrapper(doc, result, count=states)
                     if measured["measure"]["document"]["unavailable"] and not repeated_moment(
                             measured["measure"]["document"], body):
                         sys.exit(UNSUPPORTED)
+                    if boot_candidate(result["export"]["census"]["counts"]):
+                        import inventor_meridian
+                        # Validate measured carriers but never use generated STEP seams or trims for display.
+                        face_checks(entities, result, body["body"], {}, True)
+                        data = inventor_meridian.preview(doc, result, measured["measure"], faces, tight_bounds)
+                        sys.stdout.buffer.write(data)
+                        return
+                    version = inventor_blends.verify_wrapper(doc, result, count=states)
                 elif relations:
                     inventor_blends.verify_symmetry(doc, result, relations)
                     version = 22
@@ -1266,7 +1299,8 @@ def sandbox(source, flags, check_display, legacy):
         elif not check_display and (not legacy or shutil.which("formatlas-step-mesh")):
             programs.append(("formatlas-step-mesh", "/mesh"))
             if extension == "ipt":
-                for module in ("inventor_blends.py", "inventor_pitch.py"):
+                for module in ("inventor_blends.py", "inventor_pitch.py", "inventor_boot.py",
+                               "inventor_meridian.py", "inventor_revolve.py"):
                     args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
     for name, dest in programs:
         program = shutil.which(name)
