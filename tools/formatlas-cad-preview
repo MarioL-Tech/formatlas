@@ -633,6 +633,8 @@ def wrapper_candidate(report):
 
 def wrapper_states(step):
     # Distinct candidate profiles, not a general rule for Inventor history.
+    if step.get("TOROIDAL_SURFACE") == 18:
+        return 5
     if step.get("CONICAL_SURFACE") == 1 and step.get("VERTEX_LOOP") == 1:
         return 5
     if step.get("CONICAL_SURFACE") == 2:
@@ -851,7 +853,22 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             codes = [l["code"]["value"]["code"] for l in decode_losses]
             states = wrapper_states(step)
             decode_policy = INVENTOR_WRAPPER
-            if states == 5:
+            if states == 5 and step.get("TOROIDAL_SURFACE") == 18:
+                notes = [l for l in export_losses if l["code"]["value"]["code"] == "geometry.analytic-surface-normalized"]
+                if (len(notes) != 1 or notes[0]["message"] !=
+                        "1 signed or self-intersecting analytic surface(s) were normalized to positive STEP radii"
+                        or any(step.get(k) != n for k, n in {
+                            "PLANE": 4, "CYLINDRICAL_SURFACE": 22, "CIRCLE": 78, "LINE": 16,
+                        }.items()) or step.get("CONICAL_SURFACE") or step.get("VERTEX_LOOP")
+                        or any(model.get(k) != n for k, n in {
+                            "faces": 44, "edges": 96, "vertices": 64, "loops": 62, "coedges": 192,
+                            "surfaces": 44, "curves": 94, "points": 64, "pcurves": 0,
+                            "procedural_curves": 0, "procedural_surfaces": 0,
+                            "native.inventor.feature_history_states": 5, "native.inventor.history_states": 5,
+                        }.items())):
+                    return False
+                export_policy = INVENTOR_EXPORT | {("step", "geometry.analytic-surface-normalized", "warning")}
+            elif states == 5:
                 if (any(step.get(k) != n for k, n in {
                         "PLANE": 10, "CYLINDRICAL_SURFACE": 10, "CIRCLE": 18, "ELLIPSE": 4,
                         "LINE": 25, "B_SPLINE_CURVE_WITH_KNOTS": 1,
@@ -1121,10 +1138,13 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
             if chamfer:
                 chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
-            args.append(face_checks(entities, result, body["body"], {}, chamfer or (states in (2, 4) and not pin),
-                                    shared_planes=legacy or bool(relations) or states == 5,
+            cover = states == 5 and normalized_inventor(result)
+            intake = states == 5 and not cover
+            rounded = cover or (states in (2, 4) and not pin)
+            args.append(face_checks(entities, result, body["body"], {}, chamfer or rounded,
+                                    shared_planes=legacy or bool(relations) or intake,
                                     shared_cylinders=extension == "ipt",
-                                    expected_cones=2 if pin else int(thread or states in (3, 5))))
+                                    expected_cones=2 if pin else int(thread or states == 3 or intake)))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends
