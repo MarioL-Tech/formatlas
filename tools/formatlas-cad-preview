@@ -1211,7 +1211,8 @@ def sandbox(source, flags, check_display, legacy):
         limit = 1 if extension == "catproduct" else 16
         if source.stat().st_size > limit * MIB:
             sys.exit(f"{extension.upper()} previews are limited to {limit} MiB.")
-        modules = ["catia_mesh.py", "catia_visibility.py", "catia_cgm.py", "catia_linked.py", "catia_trim.py"]
+        modules = ["catia_mesh.py", "catia_visibility.py", "catia_cgm.py", "catia_linked.py",
+                   "catia_trim.py", "catia_thin.py"]
         if extension == "catproduct":
             modules.append("catia_product.py")
         for module in modules:

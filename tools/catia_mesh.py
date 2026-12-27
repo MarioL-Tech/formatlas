@@ -11,6 +11,7 @@ from catia_cgm import (ChamferRing, CompactRing, RootRing, Shell, Sleeve, SmallR
                        check_normal, check_ring, references)
 from catia_visibility import check_visibility
 from catia_linked import LinkedSolid
+from catia_thin import check_solid
 
 
 def require(condition):
@@ -386,7 +387,7 @@ def axis_system(data, slot, *, placed=False):
     require(pos == len(data))
 
 
-def ring_directory(data, *, compact=False):
+def ring_directory(data, *, compact=False, thin=False):
     """Walk both copies of each named entry. Record 1 has no name or stream."""
     offset, size = struct.unpack_from(">II", data, 8)
     require(data.startswith(MAGIC) and data[16:56] == b"\xff"*8 + bytes(32)
@@ -395,10 +396,11 @@ def ring_directory(data, *, compact=False):
     require(d.startswith(b"CATIA_V5 CB0001\0N\x03\xe8\0\x40\0\x0c")
             and d.endswith(struct.pack(">I", size) + b"CB__END\0"))
     count, last = struct.unpack_from(">HH", d, 23)
+    anonymous = 2 if thin else int(not compact)
     require(1 <= count <= 1024 and last == count+1 and be(d, 31) == len(data)
-            and d[35:150] == bytes(31) + struct.pack(">HI74xI", 86 if compact else 106, 1, int(not compact)))
-    # Account for the unnamed range in the physical partition. It must
-    # never supply data to a named stream, including a fragmented one.
+            and d[35:150] == bytes(31) + struct.pack(">HI74xI", 86+20*anonymous, 1, anonymous))
+    # Unnamed ranges each start at logical zero. Account for them in
+    # the physical partition without supplying bytes to named streams.
     ranges = []
 
     def extent(at, logical):
@@ -408,9 +410,9 @@ def ring_directory(data, *, compact=False):
         ranges.append((begin, begin+length))
         return length
 
-    if not compact:
-        extent(150, 0)
-    pos = 158 if compact else 178
+    for i in range(anonymous):
+        extent(150+20*i, 0)
+    pos = 158+20*anonymous
     require(d[pos-8:pos] == bytes(8))
     entries = {}
     for ident in range(2, last+1):
@@ -546,10 +548,75 @@ def linked_scene(outer, display, main, surf):
     return main[187:-4], surf, layout, False
 
 
+def thin_frames(main, x, y, height):
+    """Only the tool has an appearance; the disabled sketch group has no children."""
+    blank = b"\xff\3\1\0\0\xff"
+    link = b"\0\x62\0\x30\4"
+    require(len(main) == 855 and main[6:9] == b"\0\0\5")
+    for pos, ident in ((9, 2), (103, 4), (299, 44), (351, 840)):
+        require(main.startswith(FRAME+b"\0", pos) and le(main, pos+28) == ident
+                and main[pos:pos+28] == main[9:37])
+    # A one-sided extrusion: the center is half the height above the sketch.
+    # Opposite projected sketch limits differ by a few binary64 steps.
+    radius = math.hypot(x+.1, y+.1, height/2+.1)
+    cx, cy = struct.unpack_from("<2f", main, 25)
+    require(main[17:25] == struct.pack("<f4x", radius)
+            and abs(cx) <= 2*math.ulp(x) and abs(cy) <= 3*math.ulp(y)
+            and main[33:37] == struct.pack("<f", height/2))
+    require(main[41:64] == blank + struct.pack("<I", 2) + link + FRAME[:-1] + bytes(2)
+            and all(math.isfinite(a) for a in struct.unpack_from("<5f", main, 64))
+            and main[84:103] == struct.pack("<I", 3) + blank + bytes(4) + link)
+    style = main[135:290]
+    require(style[:7] == b"\xff\3\1\1\1\0\1"
+            and all(0 <= a <= 1 for a in struct.unpack_from("<15f", style, 7))
+            and style[67:76] == b"\0\0\1\1\5\0\1\1\0"
+            and style[76:152] == struct.pack("<3f", 1, 1, 1) + struct.pack("<f12x", 1)*4
+            and style[152:] == b"\1\0\xff")
+    require(main[290:299] == struct.pack("<I", 1) + link
+            and main[331:351] == blank + struct.pack("<I", 1) + b"\0\x95\xff"
+            + struct.pack("<I", len(main)-348) + link[-3:]
+            and main[-4:] == struct.pack("<f", 1.))
+
+
+def thin_scene(outer, display, main, surf, seen):
+    # The only surface allocation is repeated in both trailing lists.
+    require(seen == struct.pack("<8I", 1, 840, 0, 0, 1, 840, 1, 840)
+            and len(surf) == 496)
+    g = r21_geometry(outer, display, 840)
+    require(len(g) == 7718)
+    records = {key: (flag, kind, g[pos:pos+n])
+               for key, flag, kind, pos, n in allocation_records(g, 71)}
+    bodies = [key for key, (_, kind, _) in records.items() if kind == 91]
+    require(len(records) == 295 and bodies == [2, 35, 68, 167, 200, 205, 216, 683, 718, 840]
+            and all(records[key][0] == 19 for key in bodies))
+    x, y, height = check_solid(records, surf)
+    thin_frames(main, x, y, height)
+    rep = main[383:-4]
+    points, start = positions(rep, planar=True)
+    # Labeled vertices follow native corner order, not the position table.
+    corners = [struct.pack("<3f", a, b, c)
+               for a, b in ((x, y), (-x, y), (-x, -y), (x, -y)) for c in (0., height)]
+    require(len(points) == len(set(corners)) == 8
+            and {struct.pack("<3f", *p) for p in points} == set(corners)
+            and rep.endswith(b"".join(b"\x05\x08\x01" + p for p in corners) + DELIMITER + b"\0"))
+    check_box_faces(rep, start)
+    check_visibility(declared(outer, b"CATPrtCont"), [2, 4, 44], sibling=3, r21=True, thin=True)
+    return rep, surf, PLANAR, False
+
+
+def check_box_faces(rep, start):
+    faces, _ = trim_faces(rep, start, 1, planar=True)
+    require(len(faces) == 6 and all(len(cells) == 2 for cells, _ in faces)
+            and [normal for _, normal in faces] ==
+            [(0, 1, 0), (-1, 0, 0), (0, -1, 0), (1, 0, 0), (0, 0, -1), (0, 0, 1)])
+
+
 def representation(data):
     require(len(data) >= 16)
-    special = data[be(data, 8)+66:be(data, 8)+72] == struct.pack(">HI", 106, 1)
-    outer = ring_directory(data) if special else streams(data)
+    descriptor = data[be(data, 8)+66:be(data, 8)+72]
+    special = descriptor == struct.pack(">HI", 106, 1)
+    thin = descriptor == struct.pack(">HI", 126, 1)
+    outer = ring_directory(data, thin=thin) if special or thin else streams(data)
     require(data.count(MAGIC) == 2)
     display = one(s for name, s in outer if name.startswith("Cont_") and s.startswith(MAGIC))
     inner = streams(display)
@@ -559,11 +626,13 @@ def representation(data):
             and surf[12:14] == b"\x53\0")
     # Each allocation must agree with the visible body roster.
     seen = declared(outer, b"CATSeeBodyCont")
+    require(main.startswith(b"\xa3\xff") and le(main, 2) == len(main) - 2)
+    if thin:
+        return thin_scene(outer, display, main, surf, seen)
     count = le(seen, 0)
     require(count in (1, 2, 4, 8) and len(seen) == 20 + 4*count and seen[-16:] == bytes(16))
     slots = struct.unpack_from(f"<{count}I", seen, 4)
     require(0 not in slots and len(set(slots)) == count)
-    require(main.startswith(b"\xa3\xff") and le(main, 2) == len(main) - 2)
     box_pad = special and count == 1 and main[6:9] == b"\0\0\4" and le(main, 47) == 2
     if special and not box_pad:
         require(count == 1)
@@ -688,10 +757,7 @@ def representation(data):
             if box_pad:
                 require(len(points) == len(set(points)) == 8
                         and all(len(set(c)) == 2 for c in zip(*points)))
-                faces, _ = trim_faces(rep, start, 1, planar=True)
-                require(len(faces) == 6 and all(len(cells) == 2 for cells, _ in faces)
-                        and [normal for _, normal in faces] ==
-                        [(0, 1, 0), (-1, 0, 0), (0, -1, 0), (1, 0, 0), (0, 0, -1), (0, 0, 1)])
+                check_box_faces(rep, start)
                 box_bounds = struct.pack("<6f", *(v for a, b in axes for v in (a-.1, b+.1)))
                 pad_roster(r21_geometry(outer, display, slots[0]), slots[0], surf, box_bounds, box=axes)
             else:

@@ -96,6 +96,13 @@ a self-contained STEP file from the original application.
   Match both CGM bodies to the same shell, its six planes, four edges
   per face and eight corner records. Keep the 12 saved triangles.
   This does not resolve other sketch groups or reconstruct a solid.
+- A one-sided rectangular V5R21 Pad can reuse the sketch plane and
+  four sketch curves for its lower face. Check both parameter curves
+  on each of the 12 edges and their endpoint references. The only
+  surface allocation must also appear in both trailing body lists.
+  The tool owns a material entry alongside the Pad, not a second part.
+  The two unnamed directory ranges never supply geometry. Display
+  the saved triangles without inferring color or measurement rights.
 - A separate V5R21 layout has one current Pad with two rounded ends.
   Verify the Pad's Solid output, profile and hidden sketch, and match the
   visible allocation to the final CGM body. All six face IDs, 12 edge

@@ -204,6 +204,29 @@ class SocketDisplay(unittest.TestCase):
 
 
 class SavedDisplay(unittest.TestCase):
+    def test_one_sided_pad_has_four_matching_frames_and_an_empty_sketch_group(self):
+        x, y, height = 8., 4., .25
+        radius = math.hypot(x+.1, y+.1, height/2+.1)
+        def frame(key):
+            return reader.FRAME + pack("<xf12xfI", radius, height/2, key)
+
+        link = b"\0\x62\0\x30\4"
+        blank = b"\xff\3\1\0\0\xff"
+        main = (pack("<2sI3B", b"\xa3\xff", 853, 0, 0, 5)
+                + frame(2) + blank + pack("<I", 2) + link
+                + reader.FRAME[:-1] + pack("<2xf16xI", 12., 3) + blank + bytes(4) + link
+                + frame(4) + b"\xff\3\1\1\1\0\1" + pack("<15f", *([.5]*15))
+                + b"\0\0\1\1\5\0\1\1\0" + pack("<3f", 1, 1, 1)
+                + pack("<f12x", 1)*4 + b"\1\0\xff" + pack("<I", 1) + link
+                + frame(44) + blank + pack("<I", 1) + b"\0\x95\xff"
+                + pack("<I", 507) + link[-3:] + frame(840) + bytes(468) + pack("<f", 1))
+        reader.thin_frames(main, x, y, height)
+        with self.assertRaises(ValueError):
+            reader.thin_frames(main, x, y, height*2)
+        for at in (15, 33, 62, 94, 109, 135, 290, 305, 327, 344, 357, 379):
+            with self.subTest(at=at), self.assertRaises(ValueError):
+                reader.thin_frames(main[:at] + bytes([main[at] ^ 1]) + main[at+1:], x, y, height)
+
     def test_compressed_frame_keeps_handedness_and_rejects_skew(self):
         data = pack("<24xB4d", 9, 1, 0, 0, -1)
         self.assertEqual(linked.basis(data), ((0, 1, 0), (0, 0, -1), (-1, 0, 0), 57))
@@ -278,6 +301,22 @@ class SavedDisplay(unittest.TestCase):
             altered[at] ^= 1
             with self.subTest(at=at), self.assertRaises(ValueError):
                 reader.ring_directory(bytes(altered))
+
+        # Split the six unused bytes into two independent unnamed ranges.
+        directory[66:170] = (pack(">HI74xI", 126, 1, 2)
+                             + pack(">5I", 64, 2, 2, 0, 0) + pack(">5I", 66, 4, 4, 0, 0))
+        struct.pack_into(">I", directory, 31, pack_size+len(directory))
+        struct.pack_into(">I", directory, len(directory)-12, len(directory))
+        struct.pack_into(">I", data, 12, len(directory))
+        data[pack_size:] = directory
+        self.assertEqual(reader.ring_directory(bytes(data), thin=True), entries)
+        with self.assertRaises(ValueError):
+            reader.ring_directory(bytes(data))
+        for field in (170, 182):
+            altered = data.copy()
+            struct.pack_into(">I", altered, pack_size+field, 65 if field == 170 else 2)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                reader.ring_directory(bytes(altered), thin=True)
 
     def test_ring_cone_orientation_requires_native_basis_and_full_half_turn(self):
         ring = object.__new__(cgm.ChamferRing)
