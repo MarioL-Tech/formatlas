@@ -1147,6 +1147,30 @@ passed 103 Rust, 20 Python and 23 native tests.
   of CTC-03, CTC-04, FTC-08 and FTC-09. Still need proof that the
   additional carriers can be excluded and that the partition is
   the sole current product. Keep the production pin unchanged.
+- **CAD-12 — NX extra geometry accounting (0.7.17, offline):**
+  all 1,752 STEP geometric-set members match the CADIR carriers unused
+  by face and edge topology, in order (272, 2, 412, 1,066 respectively).
+  61 required direction normalization. Each ID occurs only at its
+  definition and its native Parasolid stream link in CADIR. This is
+  **not** evidence that they are hidden: the STEP writer relates each
+  extra representation to the solid representation.
+  - 1,455 have plain stream bindings. FTC-08 stream 7 and FTC-09
+    stream 18 contribute another 102 and 139 without a segment stream
+    link or body binding. The remaining 56 come from partition 0 itself,
+    not plain streams. Thus a plain-cache-only exclusion rule fails.
+  - Of those 56, 46 circles exactly repeat an edge carrier. Eight
+    FTC-09 splines have unique current edge endpoint matches and agree
+    with four lines and four circular supports (maximum homogeneous
+    squared-radius coefficient residual below 2.1e-14 mm²; all 72
+    pole-coordinate changes of 0.001 mm failed). Two duplicate circles
+    instead continue a bore 0.762 mm past its actual cylinder trim,
+    where the cone opening has a 0.762 mm larger radius.
+  - In CTC-04 the extra plane and circle agree with the separate JT
+    disk below: 19 rim stations and one center within 0.00002 mm.
+    Only the extra circle matched among the axial circles; all eight
+    center or radius perturbations of ±0.001 mm failed. This suggests
+    a connection to saved graphics, not proof of effective visibility.
+    No reader or dependency change.
 - **CAD-12 — NX FTC-09 cross-check:** all 238 partition vertices
   have unique display matches within 0.00002 mm. Native loop endpoint
   sets select 125 distinct JT groups despite the gap at group 25.
