@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `30ff93b` (#160), the package passed 214 Rust and 181 Python
+At `89d409f` (#161), the package passed 215 Rust and 181 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -77,7 +77,7 @@ returned 1,945 triangles. At #155 all 105 outcomes held and the added
 seal returned 24,576 triangles. At #156 all 106 outcomes held and the
 added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
-The rebuilt #160 loader retained all 108 outcomes from #159, which
+The rebuilt #161 loader retained all 108 outcomes from #159, which
 added the CATIA sleeve preview: 49 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
@@ -949,6 +949,14 @@ passed 103 Rust, 20 Python and 23 native tests.
   pin names under different axles, copy selection in 3D, a hidden NIST
   fastener and a suppressed reference in a Structure-only file. These
   are saved counts, not a resolved BOM or a new 3D format.
+- **CAD-12 — SOLIDWORKS branch details (#161):** Structure → Tree
+  follows the selected occurrence's parent and reports full saved
+  part totals for a subassembly, including inherited hidden and
+  suppressed counts. Compared all 375 paths and 25 branches against
+  depth walks in 24 saved inventories, with 408 parent reveals and
+  unchanged CSV bytes. A forward stack independently checked 132,420
+  synthetic branches, including identical names and overlapping flags.
+  Button interaction and narrow layout still need graphical acceptance.
 - **CAD-12 — SOLIDWORKS Parts CSV (#117):** Files → Export writes the
   full saved list, even from a filtered view. Reopened 24 exports in
   the CSV parser and verified byte-identical serialization. Compared
@@ -1181,6 +1189,13 @@ passed 103 Rust, 20 Python and 23 native tests.
   expand to the declared length with standard Unix compress decoding.
   All 11 NX parts still report unresolved delta selection. Keep the
   existing converter pin and require separate evidence for any solids.
+- **CAD-12 — Creo visibility cross-check:** among 22 NIST and 14
+  additional parts only Creo 4 FTC-11 has a `sel_arr` under
+  `FullMData.sel_vis_info`. Its ID 301 also names the section leader,
+  section list entry and hatch in `Xsections`. Creo 10 FTC-11 retains
+  section leader 301 without that selection array. All 36 store
+  `active_opt` zero. Neither that value nor an absent selection array
+  establishes that the solid is visible. No new preview admission.
 - **CAD-12 — Creo primitive records:** unlike `DispDataTable`, all 22
   `SolidPrimdata` and `SolidPersistTable` sections passed their stored
   checksums and expanded to the declared lengths. Five parts had no
