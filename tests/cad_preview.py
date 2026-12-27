@@ -780,6 +780,62 @@ class ConversionTests(unittest.TestCase):
             with patch.dict(target, change), self.assertRaises(ValueError):
                 verify(surfaces, body)
 
+    def test_shared_boundary_check_keeps_the_intake_cone_apex(self):
+        apex = dict(x=1, y=2, z=3)
+        cone = dict(origin=dict(x=1, y=2.8, z=3.6), axis=dict(x=0, y=.8, z=.6),
+                    half_angle=math.pi/4, radius=1)
+        geometry = dict(points=[dict(id=1, position=apex)], vertices=[dict(id=2, point=1)],
+                        edges=[dict(id=3, carrier=dict(curve=4), ends=dict(start=2, end=2))],
+                        loops=[dict(id=5, face=6, boundary=dict(kind="ring", coedges=[7]))],
+                        coedges=[dict(id=7, owner_loop=5, edge=3, sense="reversed", radial_next=7, pcurves=[])])
+        faces = {6: dict(id=6, surface=8, loops=dict(loops=[5]))}
+        curves = {4: dict(geometry=dict(value=dict(kind="degenerate", point=apex.copy())))}
+        args = (geometry, faces, {8: cone}, curves, {"degenerate": 4}, cone)
+        blends["check_boundaries"](*args)
+        with patch.dict(apex, z=3.1), self.assertRaises(ValueError):
+            blends["check_boundaries"](*args)
+
+    def test_cover_round_uses_the_concave_quarter_not_a_full_torus(self):
+        support = dict(center=dict(x=1, y=2, z=3), axis=dict(x=0, y=0, z=-1),
+                       ref_direction=dict(x=-1, y=0, z=0), major_radius=5, minor_radius=-1)
+        circles = [dict(kind="circle", center=dict(x=1, y=2, z=z), radius=r, axis=dict(x=0, y=0, z=sign))
+                   for z, r, sign in ((3, 6, -1), (4, 5, 1))]
+        area = 5*math.pi**2 + math.tau
+        verify = blends["cover_round"]
+        verify(support, circles, area)
+        for target, change in [(support, dict(minor_radius=1)), (support["axis"], dict(z=1)),
+                               (circles[1], dict(radius=6)), (circles[0]["center"], dict(z=2))]:
+            with patch.dict(target, change), self.assertRaises(ValueError):
+                verify(support, circles, area)
+        with self.assertRaises(ValueError):
+            verify(support, circles, 5*math.tau**2)
+
+    def test_rear_cover_requires_exactly_one_normalized_surface(self):
+        self.inventor()
+        self.step.update(PLANE=4, CYLINDRICAL_SURFACE=22, TOROIDAL_SURFACE=18, CIRCLE=78,
+                         LINE=16, ADVANCED_FACE=44, EDGE_LOOP=62, EDGE_CURVE=96,
+                         ORIENTED_EDGE=192, VERTEX_POINT=64)
+        self.model.update(faces=44, edges=96, vertices=64, loops=62, coedges=192,
+                          surfaces=44, curves=94, points=64, pcurves=0,
+                          procedural_curves=0, procedural_surfaces=0)
+        for key in ("feature_history_states", "history_states"):
+            self.model["native.inventor." + key] = 5
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_WRAPPER"]:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.extend([item]*(5 if name == "feature.result-body-assumed" else 1))
+        self.source["losses"] = warnings
+        note = loss("step", "geometry.analytic-surface-normalized")
+        note["message"] = "1 signed or self-intersecting analytic surface(s) were normalized to positive STEP radii"
+        self.report["export"]["losses"] = [note]
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(note, dict(message="unknown")), (self.report["export"], dict(losses=[note]*2)),
+                               (self.step, dict(TOROIDAL_SURFACE=17)), (self.model, dict(procedural_curves=1)),
+                               (self.model, {"native.inventor.history_states": 4})]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
     def test_intake_plate_requires_one_pole_and_five_history_bindings(self):
         self.inventor()
         self.step.update(PLANE=10, CYLINDRICAL_SURFACE=10, CONICAL_SURFACE=1, CIRCLE=18, ELLIPSE=4,

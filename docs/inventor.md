@@ -95,6 +95,19 @@ Boolean references explain the edge-inventory and unresolved-control
 diagnostics; the unknown control is not interpreted or replayed.
 Trimmed tori and other orientations do not use this route.
 
+### Rear cover with a concave round
+
+The version-24 cover ends on the fifth named feature at ordinal 9,
+not on the separate terminal record used by the intake plate. Check
+the four earlier evaluations and the active body independently.
+
+Exactly one of 18 torus supports has a negative minor radius. The
+decoded face sense already accounts for the native sign. Require a
+reversed face there, two full circular boundaries and the area of
+the outer quarter round. The other 17 rounds have positive radii and
+forward faces. Check all 96 edges, 44 graphics boxes and 44 transferred
+faces before showing the read-only mesh.
+
 ### Intake plate with an inclined bore
 
 The version-24 plate has five naming-bound features at ordinals
