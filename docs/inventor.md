@@ -170,6 +170,22 @@ face loops. It does not reconstruct the slot from a sketch or use the
 inferred feature results. Only the saved solid is previewed, without
 native dimensions or assembly placement.
 
+### Twin-pin sensor
+
+One version-24 layout has a cylindrical body with two small cylindrical
+pins. A saved formula for the distance between the pins disagrees with
+its model value. Formatlas does not evaluate that formula, interpret it
+as a squared length, or decide which dimensions drive a rebuilt sketch.
+Instead, an independent offset and two symmetry constraints establish
+the spacing. The recorded centers, diameters, nominal and model values,
+and current solid must agree. Other formula discrepancies remain blocked.
+
+The two extrusion result lists must identify the same body through its
+wrapper and selected kernel record. The reader checks the saved planes,
+three cylinders, six full circular boundaries, seven face areas, volume
+and keyed graphics bounds before using the converted solid. This is a
+read-only preview, not a reconstruction or a source of dimensions.
+
 ### Parameter display units
 
 Some Inventor parts lack a known unit for displaying parameter text.
