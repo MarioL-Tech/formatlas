@@ -493,6 +493,36 @@ mod tests {
 
     #[test]
     #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn native_output_spans_blocks_and_ends_before_the_component_table() {
+        let (dir, _) = crate::freecad::saved_breps(Path::new("tests/fixtures/box.FCStd")).unwrap();
+        let path = dir.path();
+        // 101 identical boxes: 58,176 vertex bytes then 14,544 index bytes.
+        // The second 32 KiB boundary falls inside the indices.
+        for i in 1..101 {
+            fs::copy(path.join("0.brp"), path.join(format!("{i}.brp"))).unwrap();
+        }
+        fs::write(
+            path.join("placements"),
+            format!("101\n{}", "1 0 0 0 0 0 0 1\n".repeat(101)),
+        )
+        .unwrap();
+        let data = run("formatlas-step-mesh", &["--freecad"], path).unwrap();
+        let mesh = decode(&data).unwrap();
+        assert_eq!(mesh.components.len(), 102);
+        assert_eq!(mesh.vertices.len(), 101 * 24);
+        assert_eq!(mesh.indices.len(), 101 * 36);
+        for (i, row) in mesh.components[1..].iter().enumerate() {
+            assert_eq!(row.name, i.to_string());
+            assert_eq!(row.indices, i * 36..(i + 1) * 36);
+            assert_eq!(&mesh.vertices[i * 24..(i + 1) * 24], &mesh.vertices[..24]);
+            for (j, &index) in mesh.indices[row.indices.clone()].iter().enumerate() {
+                assert_eq!(index, mesh.indices[j] + (i * 24) as u32);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
     fn maps_nested_occurrences_to_placed_triangle_ranges_and_rejects_broken_links() {
         let path = Path::new("tests/fixtures/nested.step");
         let bytes = fs::read(path).unwrap();
