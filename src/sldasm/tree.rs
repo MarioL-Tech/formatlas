@@ -92,17 +92,11 @@ impl Tree {
     }
 
     pub fn instance_path(&self, index: usize) -> String {
-        let row = &self.rows[index];
-        let mut names = vec![row.name.as_str()];
-        let mut depth = row.depth;
-        for parent in self.rows[..index].iter().rev() {
-            if depth == 0 {
-                break;
-            }
-            if parent.depth < depth {
-                names.push(&parent.name);
-                depth = parent.depth;
-            }
+        let mut names = Vec::new();
+        let mut current = Some(index);
+        while let Some(i) = current {
+            names.push(self.rows[i].name.as_str());
+            current = self.rows[i].parent;
         }
         names.reverse();
         names.join(" / ")
@@ -125,9 +119,18 @@ impl Tree {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct References {
+    pub total: usize,
+    pub hidden: usize,
+    pub suppressed: usize,
+}
+
 #[derive(Debug)]
 pub(super) struct Row {
     model: Id,
+    pub parent: Option<usize>,
+    pub references: References,
     pub depth: usize,
     pub name: String,
     pub file: String,
@@ -383,7 +386,7 @@ pub(super) fn parse(bytes: &[u8]) -> LoadResult<Tree> {
         height(id, MAX_DEPTH + 1, &models, &mut heights)?;
     }
     let mut rows = Vec::new();
-    expand(active, 0, (false, false), &models, &files, &mut rows)?;
+    expand(active, None, &models, &files, &mut rows)?;
     let graphics =
         if !stale && configurations.len() == 1 && root.attribute("swVersion") == Some("9000") {
             super::graphics::layout(objects[&active], config_node, &objects, &rows)
@@ -467,12 +470,15 @@ fn height(
 
 fn expand(
     id: Id,
-    depth: usize,
-    (parent_hidden, parent_suppressed): (bool, bool),
+    parent: Option<usize>,
     models: &HashMap<Id, Model<'_>>,
     files: &HashMap<Id, File<'_>>,
     rows: &mut Vec<Row>,
 ) -> LoadResult<()> {
+    let (depth, parent_hidden, parent_suppressed) = parent.map_or((0, false, false), |i| {
+        let row = &rows[i];
+        (row.depth + 1, row.hidden, row.suppressed)
+    });
     // All model/file references and the maximum graph depth are already checked.
     for child in &models[&id].children {
         if rows.len() == MAX_ROWS {
@@ -482,8 +488,11 @@ fn expand(
         let file = files[&model.file];
         let hidden = parent_hidden || child.hidden;
         let suppressed = parent_suppressed || child.suppressed;
+        let index = rows.len();
         rows.push(Row {
             model: child.model,
+            parent,
+            references: References::default(),
             depth,
             name: format!("{}-{}", child.name, child.number),
             file: file.basename.into(),
@@ -497,14 +506,24 @@ fn expand(
             virtual_part: child.virtual_part,
             flexible: child.flexible,
         });
-        expand(
-            child.model,
-            depth + 1,
-            (hidden, suppressed),
-            models,
-            files,
-            rows,
-        )?;
+        expand(child.model, Some(index), models, files, rows)?;
+        // Count expanded part occurrences, never the subassembly itself.
+        // Inherited reference flags can overlap and are not display states.
+        if let Some(i) = parent {
+            let nested = if file.assembly {
+                rows[index].references
+            } else {
+                References {
+                    total: 1,
+                    hidden: usize::from(hidden),
+                    suppressed: usize::from(suppressed),
+                }
+            };
+            let counts = &mut rows[i].references;
+            counts.total += nested.total;
+            counts.hidden += nested.hidden;
+            counts.suppressed += nested.suppressed;
+        }
     }
     Ok(())
 }
@@ -1060,6 +1079,38 @@ mod tests {
     }
 
     #[test]
+    fn branch_totals_follow_expanded_copies_and_overlap_inherited_flags() {
+        let xml = graph(3, 2, 0)
+            .replace(r#"id="103" swFileRef="2""#, r#"id="103" swFileRef="3""#)
+            .replacen(r#"swHidden="NO""#, r#"swHidden="YES""#, 1)
+            .replacen(r#"swSuppressed="NO""#, r#"swSuppressed="YES""#, 1);
+        let tree = parse(xml.as_bytes()).unwrap();
+        let mut browse = crate::sldasm::Browse::default();
+        browse.collapsed.extend([0, 7]);
+        browse.filter = Filter::Suppressed;
+        browse.query = "Pin".into();
+        assert_eq!(browse.indices(&tree).as_ref(), [0, 1, 2, 3, 4, 5, 6]);
+        for (i, total, flagged) in [(0, 4, 4), (1, 2, 2), (7, 4, 0), (8, 2, 0)] {
+            assert_eq!(
+                tree.rows[i].references,
+                References {
+                    total,
+                    hidden: flagged,
+                    suppressed: flagged,
+                }
+            );
+        }
+        assert_eq!(tree.rows[0].parent, None);
+        assert_eq!(tree.rows[2].parent, Some(1));
+        assert_eq!(tree.rows[9].parent, Some(8));
+        browse.reveal(&tree, tree.rows[2].parent.unwrap());
+        assert!(browse.filter == Filter::Suppressed);
+        assert_eq!(browse.query, "Pin");
+        assert_eq!(browse.collapsed.len(), 2);
+        assert_eq!(tree.parts[0].copies.len(), 8);
+    }
+
+    #[test]
     fn bounds_occurrence_depth_and_expanded_rows() {
         let tree = parse(graph(MAX_DEPTH + 1, 1, 0).as_bytes()).unwrap();
         assert_eq!(tree.rows.last().unwrap().depth, MAX_DEPTH);
@@ -1069,6 +1120,7 @@ mod tests {
         );
         let tree = parse(graph(11, 2, 2).as_bytes()).unwrap();
         assert_eq!(tree.rows.len(), MAX_ROWS);
+        assert!(tree.rows.iter().all(|r| r.references.total == 0));
         assert_eq!(parse(graph(11, 2, 3).as_bytes()).unwrap_err(), LIMIT);
     }
 

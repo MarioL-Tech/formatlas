@@ -11,7 +11,12 @@ and can overlap. Filters work together with search and keep the parents of
 matches in view. Clearing both restores the previous folds.
 
 Select a row to see its instance name, referenced filename, configuration
-and saved flags. Hidden rows are dimmed and suppressed rows struck through.
+and saved flags. Hover over the selected name for its path. **Parent**
+selects the containing subassembly, not another copy with the same name.
+Each subassembly shows its saved part reference count across all levels,
+including folded and filtered rows. Nested assemblies don't count as parts.
+The branch's hidden and suppressed part counts can overlap.
+Hidden rows are dimmed and suppressed rows struck through.
 The details say **by parent** when a flag comes only from an ancestor.
 These flags describe the saved references, not display-state overrides
 or a bill of materials. Folding or filtering never changes 3D visibility.
