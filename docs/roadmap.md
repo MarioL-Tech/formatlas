@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `915c71d` (#162), the package passed 215 Rust and 183 Python
+At `0356a01` (#163), the package passed 215 Rust and 185 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -77,8 +77,8 @@ returned 1,945 triangles. At #155 all 105 outcomes held and the added
 seal returned 24,576 triangles. At #156 all 106 outcomes held and the
 added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
-With the #162 helper, the #161 loader retained all 108 previous outcomes
-and opened the additional IAM: 50 of 109 returned indexed meshes, nine
+With the #163 helper, the #161 loader retained all 109 previous outcomes
+and opened the additional IAM: 51 of 110 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -848,14 +848,34 @@ passed 103 Rust, 20 Python and 23 native tests.
   retained projection. Rejected 3,291 field, box and cache changes,
   140 view edits and 92 scene edits. 19 of 80 IAMs opened; only this
   outcome changed. No live desktop check.
-- **CAD-03 — HaptHexa femur (investigation only).** The 42 placements
+- **CAD-03 — HaptHexa femur (#163).** The 42 placements
   match the variable-length Meta records. Two patterns each hold eight
   pairs 42 mm apart. A single 45° step per pattern mapped each pair
   of frames to the next, including closure, within 2e−14 cm on origin
-  and unit probes. Continuing past a nonterminal texture overlay in
-  a diagnostic reader consumed all 310,220 buffer bytes and checked
-  14,744 triangles. Still need independent pattern ownership, view,
-  body and constraint checks before admitting this scene.
+  and unit probes. Checked the Default view, 42 body and placement
+  links, 16 two-member graphics groups, 17 geometric constraints and
+  one retained projection. The reader consumed all 310,220 buffer
+  bytes including the surfaces after a repeated texture draw. Verified
+  all 15,542 packed vertices, 14,744 triangles, 42 isolation/restore
+  cycles and 1,137 picks without a GUI. Four public part displays
+  matched 5,872 triangles exactly. The three fastener prototypes have
+  coarser assembly meshes: all 708 triangles fit the 55 original face
+  carriers and keyed boxes, using normals to distinguish end disks
+  from cone rims. The viewer does not read the standalone files.
+  Rejected all 861 pairwise slot swaps, 8,000 Meta byte changes,
+  1,820 pattern-related changes, 108 constraint changes, 728 cache,
+  prototype and flag changes, 152 view changes and 359 scene changes.
+  All 511 partial final sectors refused after a one-byte truncation
+  had returned an identical preview. Only this IAM changed; 20 of
+  80 opened.
+- **CAD-03 — 2021 HaptHexa coxa and tibia (blocked).** In each,
+  three render nodes labelled zero contain unindexed 20 mm lines
+  through the origin along Z, Y and X. Coxa has 44 matching AmRx
+  and render body IDs including nine on occurrence 12. Variable-length
+  names follow each body's bounds. Sixteen pattern members lack
+  corresponding AmDc path/body records. Tibia has two AmDc paths
+  outside the roster and seven missing top-level paths. Both also
+  report unresolved parameter graphs. Neither layout was enabled.
 - **CAD-03 — HaptHexa Tibia (nested, blocked).** Both standalone sensor
   boards match all five LWUFRx records and four local placements under
   occurrence 31. Only the 56,840-byte board mesh appears byte-for-byte
