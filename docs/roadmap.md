@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `89d409f` (#161), the package passed 215 Rust and 181 Python
+At `915c71d` (#162), the package passed 215 Rust and 183 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -51,7 +51,7 @@ source bytes. No window is created. The desktop gate is still open.
 
 | Deliverable | Evidence checked | Remaining gate |
 | --- | --- | --- |
-| Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: #123–125. The toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles. | BALL-E still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
+| Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: #123–125, #162. The toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles; the load-cell contact loaded six leaves and 6,292 triangles. | BALL-E still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
 | Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06 and the new #129 stepped support (348 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
 | Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`. Package checks covered measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume and nested CSV. | Check export dialog, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
 | Faster assembly loading and interaction | `src/step.rs` and `src/model/pick.rs`: #126–127 benchmarks below. Package tests covered clipped and displaced picks and exact stream length. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness and interleaved meshes. |
@@ -77,8 +77,8 @@ returned 1,945 triangles. At #155 all 105 outcomes held and the added
 seal returned 24,576 triangles. At #156 all 106 outcomes held and the
 added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
-The rebuilt #161 loader retained all 108 outcomes from #159, which
-added the CATIA sleeve preview: 49 returned indexed meshes, nine
+With the #162 helper, the #161 loader retained all 108 previous outcomes
+and opened the additional IAM: 50 of 109 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -838,6 +838,24 @@ passed 103 Rust, 20 Python and 23 native tests.
   first identity draw, unused normal variants and all seven shells.
   Verified all three isolation ranges and 399 picks without a GUI;
   18 of 80 IAMs now open, the other 79 results unchanged.
+- **CAD-03 — HaptHexa load-cell contact (#162).** Six independent
+  placements, including three copies of one screw. All 6,292 oriented
+  triangles matched the packed positions from four separate public
+  IPT graphics sets after placement. Cache field 31 differed for the
+  standalone sensor: the comparison does not establish revision identity.
+  The viewer uses only the saved IAM. Checked the Default view, six
+  body boxes, one flush, two coincident axes, four inserts and one
+  retained projection. Rejected 3,291 field, box and cache changes,
+  140 view edits and 92 scene edits. 19 of 80 IAMs opened; only this
+  outcome changed. No live desktop check.
+- **CAD-03 — HaptHexa femur (investigation only).** The 42 placements
+  match the variable-length Meta records. Two patterns each hold eight
+  pairs 42 mm apart. A single 45° step per pattern mapped each pair
+  of frames to the next, including closure, within 2e−14 cm on origin
+  and unit probes. Continuing past a nonterminal texture overlay in
+  a diagnostic reader consumed all 310,220 buffer bytes and checked
+  14,744 triangles. Still need independent pattern ownership, view,
+  body and constraint checks before admitting this scene.
 - **CAD-03 — HaptHexa Tibia (nested, blocked).** Both standalone sensor
   boards match all five LWUFRx records and four local placements under
   occurrence 31. Only the 56,840-byte board mesh appears byte-for-byte
