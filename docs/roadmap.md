@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `a163fac` (#157), the package passed 212 Rust and 179 Python
+At `a5c9258` (#158), the package passed 213 Rust and 179 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -77,7 +77,7 @@ returned 1,945 triangles. At #155 all 105 outcomes held and the added
 seal returned 24,576 triangles. At #156 all 106 outcomes held and the
 added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
-Of 108 inputs, 48 returned indexed meshes, nine
+The rebuilt #158 loader retained all 108 outcomes: 48 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -331,6 +331,15 @@ Keep measurement pins temporary and tab-local by default.
   and CSV snapshots across 4,138 rows in STEP, FreeCAD, IAM, SOLIDWORKS
   and a deep synthetic tree. Verify button interaction and wrapping
   after desktop recovery.
+- **CAD-11 — reuse 3D component rows (#158):** share the filtered
+  list across redraws and retain the unfiltered order until a fold
+  changes. Revealing a descendant reopens just its ancestors. Checked
+  10,000 simulated transitions and 147,246 search jumps on STEP,
+  FreeCAD, IAM, SOLIDWORKS and a synthetic hierarchy. In two optimized
+  4,096-row runs the median cost of preparing a partially folded list
+  fell from 23–38 µs to under 0.01 µs when unchanged. Changing a fold
+  on every call cost 3–5% more. These are CPU timings, not frame rates;
+  button interaction and scrolling still need graphical acceptance.
 - **CAD-11 — reuse selection properties (#152):** retain one path,
   parent, mask and set of counts per panel. Recompute on a different
   row and invalidate on visibility changes, including when a saved
@@ -1210,9 +1219,19 @@ passed 103 Rust, 20 Python and 23 native tests.
   rim has a shifted curve and matching marker pair. Checked 156 stations,
   312 triangles, 936 directed segments and polygonal volume to within
   0.000001 mm³. Rejected 1,300 alterations, 352 low-bit word changes
-  and eight truncations. The sleeve remains blocked: six encoding
-  passes match the minor radial word for 88/92 handles, not the four
-  near ±90°. No common pass count from one through sixteen matched all.
+  and eight truncations.
+- **CAD-12 — sleeve normal encoding, diagnostic only:** six passes
+  using division matched 88/92 handles. Multiplying the integer by the
+  binary32 reciprocal of 32767 before rounding to binary32 instead
+  reproduces all 415 bytes, including the four near ±90°. Of one through
+  ten passes, only six matched every handle. Derived station angles from the
+  two original cylinder intervals, matched 92 positions and detected
+  184 low-bit word changes. The same reciprocal rule with three passes
+  retained all 204 small-washer samples. Matched six face tags, eight
+  loops, 12 displayed edges, eight vertices and 24 endpoint parameter
+  uses. Four vertices share a parameter across arc halves. Still need
+  complete scene, feature ownership and effective visibility checks;
+  the sleeve remains refused.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
