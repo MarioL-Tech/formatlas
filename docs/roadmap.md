@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `fc620ee` (#153), the package passed 212 Rust and 170 Python
+At `e7d491b` (#154), the package passed 212 Rust and 172 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -72,7 +72,8 @@ returned 698 and 4,832 triangles. KUKA returned eight structure rows
 without geometry. At #151 the rebuilt test matrix retained all 102
 outcomes and added two numbered Creo 9 bars. At #153 only the Inventor
 pivot pin changed, from refusal to 500 triangles without measurement
-authority. Of 104 inputs, 44 returned indexed meshes, nine
+authority. At #154 all 104 outcomes held and the added intake plate
+returned 1,945 triangles. Of 105 inputs, 45 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -1556,16 +1557,31 @@ passed 103 Rust, 20 Python and 23 native tests.
   and 37 changed OCCT arguments. Only the pin changed across 68 public
   IPTs (19 open); 11 NIST results and the supplied part were unchanged.
   No GUI checks during recovery.
-- **Intake plate investigation, not shipped.** Five features bind
+- **CAD-12 — [Intake plate](inventor.md#intake-plate-with-an-inclined-bore)
+  (#154).** Five features bind
   ordinals 1, 3, 4, 6 and 7; four earlier evaluations lead to the
   current position at ordinal 8. The 22 face checks passed in isolation
   (1,945 triangles; 155 altered arguments refused). All 103 edge uses
   form continuous loops. The lone point edge matches the cone apex.
   The rational quadratic trim lies on the bottom plane and the cone:
   all five homogeneous residual coefficients are below 6e-13 mm².
-  STEP retained the poles, weights, knots and apex. Still need a
-  separate admission check for this history, shared plane, vertex
-  loop and trim, and actual file-job verification.
+  STEP retained the poles, weights, knots and apex. Rejected 1,103
+  altered decoded fields; all 22 face areas passed at ±8 ppm and
+  failed at ±12 ppm. The loader retained one collapsed apex triangle.
+  The other 1,944 had consistent normals and 5,832 directed segments
+  paired at six decimals in mm. Each triangle's corners fit a common
+  source surface and face bounds within 0.0000005 mm. Only the plate
+  changed across 68 public IPTs (20 open); 11 NIST results and the
+  supplied IPT were unchanged. No GUI checks during recovery.
+- **Untrimmed Inventor ring, not shipped.** The stored torus, sketch,
+  keyed graphics bounds and analytic mass agree. Its loop-free face
+  has no measured loop sense; the conversion introduces two seams.
+  The unmodified diagnostic mesh fits within 0.00000026 mm. Changing
+  only the two STEP seam circle radii in separate tests still passed
+  OCCT solid, volume, face area and bounds checks but produced errors
+  of 0.4 and 0.1 mm on displayed vertices. Do not waive topology or
+  orientation checks. Verify generated seams and actual displayed
+  geometry independently before considering this layout.
 - **CAD-12 — [Inventor rounded washers](inventor.md#two-state-rounded-washers)
   (#131).** The flywheel washer opens as a geometry-only conversion.
   Both history records agree with their feature bindings; the second
