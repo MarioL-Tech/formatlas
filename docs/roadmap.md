@@ -451,6 +451,24 @@ Keep measurement pins temporary and tab-local by default.
   isolation and after restoration with search active, using nested STEP
   and two Inventor trees. Package: 209 Rust and 170 Python tests. No
   export dialog test during desktop recovery.
+- **CAD-11 — STEP selection sums (#170):** Measure selection adds
+  surface area and volume for visible occurrences when each leaf
+  contains one valid closed solid. It counts overlaps and contact
+  surfaces per placement, not as a Boolean union. Keep bounds but
+  no partial sums on a rejected member. Ordinary Area / volume and
+  thickness still require one solid. No measurements from previews.
+  - Five synthetic assemblies, 118 mask checks: 80 sums agreed with
+    analytic boxes and 38 were refused. Included coincident placements
+    and mixed solid/shell selections. Verified switching back to the
+    measurement tool's previous mask and rejecting a wrong reply count.
+  - Within a request, reuse integrals of the same transferred topology
+    for forward rigid copies only. Six direct OCCT controls matched the
+    uncached implementation; removing the guard wrongly counted reversed,
+    scaled and reflected copies. Two paired 3,500-cylinder sum queries
+    took 2.5 ms each vs 8.4–8.6 s without reuse. This excludes transfer,
+    bounds and UI time, and does not predict speed on distinct shapes.
+  - 39 native tests, 427 package tests and 111 loader outcomes checked.
+    No visual verification during desktop recovery.
 - **CAD-11 — component properties (#116):** the 3D tree identifies the
   selected occurrence by row and path, counts visible descendants and
   shows display triangle totals. On STEP, **Measure selection** checks
@@ -1926,6 +1944,12 @@ passed 103 Rust, 20 Python and 23 native tests.
   only. The separate tee handle remains blocked: source
   volume 74,544.589 mm³ versus 74,545.337 mm³ in the transfer exceeds
   the 0.001% limit. No tolerance change or native dimensions.
+  An independent ideal intersection of the two perpendicular cylinders
+  with the original quarter-round ends gives 74,545.068 mm³. Stem
+  cross-section and polar integrations agreed within 0.000001 mm³;
+  the two cylinder areas differ from the source by 7.05 and 8.70 ppm.
+  This comparison explains neither trim exactly and cannot substitute
+  for agreement between the actual stored and transferred solids.
 - **CAD-12 — Inventor clutch shoes 3 and 4 (still refused):** join
   the seven states by ordinal, not array position. Text IDs sort
   1, 11, 13, 3, 5, 7, 9. Both saves bind their seven feature records
