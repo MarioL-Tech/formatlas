@@ -37,6 +37,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -102,7 +103,8 @@ std::optional<gp_Cylinder> cylindrical_surface(const BRepAdaptor_Surface& surfac
 
 class Dimensions {
 public:
-    Dimensions(const TopoDS_Shape& shape, const ModelFrame& frame) : shape_(shape), frame_(frame) {}
+    Dimensions(const TopoDS_Shape& shape, const ModelFrame& frame, bool masked = false)
+        : shape_(shape), frame_(frame), masked_(masked) {}
 
     void command(std::istream& in, std::ostream& out) {
         std::string command;
@@ -115,13 +117,16 @@ public:
         } else if (command == "properties" && !hover) {
             end_args(in);
             properties(out);
+        } else if (command == "component-sums" && masked_ && !hover) {
+            end_args(in);
+            component_sums(out);
         } else if (command == "area" && !hover) {
             const auto ray = read_ray(in);
             end_args(in);
             const auto hit = pick(ray);
             if (!BRepCheck_Analyzer(hit.face).IsValid())
                 throw std::runtime_error("Cannot measure an invalid face.");
-            surface_area(out, hit.face);
+            out << ' ' << surface_area(hit.face);
             write_xyz(out, normalize(hit.point));
         } else if (command == "thickness" && !hover) {
             const auto ray = read_ray(in);
@@ -165,6 +170,7 @@ public:
 private:
     TopoDS_Shape shape_;
     const ModelFrame& frame_;
+    bool masked_;
     IntCurvesFace_ShapeIntersector intersector_;
     bool loaded_ = false;
     std::optional<bool> closed_solid_;
@@ -232,26 +238,47 @@ private:
         if (!*closed_solid_) throw std::runtime_error("This measurement needs one valid closed solid.");
     }
 
-    static void write_property(std::ostream& out, double value, double error) {
+    static double checked_property(double value, double error) {
         if (!std::isfinite(value) || value <= 0 || !std::isfinite(error) || error < 0 || error > 1e-6)
             throw std::runtime_error("Could not verify the integral on this CAD geometry.");
-        out << ' ' << value;
+        return value;
     }
 
-    static void surface_area(std::ostream& out, const TopoDS_Shape& shape) {
+    static double surface_area(const TopoDS_Shape& shape) {
         GProp_GProps area;
         const double error = BRepGProp::SurfaceProperties(shape, area, 1e-8);
-        write_property(out, area.Mass(), error);
+        return checked_property(area.Mass(), error);
+    }
+
+    std::pair<double, double> integrals(GProp_GProps& volume) {
+        check_surfaces();
+        require_solid();
+        const double area = surface_area(shape_);
+        const double error = BRepGProp::VolumeProperties(shape_, volume, 1e-8);
+        return {area, checked_property(volume.Mass(), error)};
     }
 
     void properties(std::ostream& out) {
-        check_surfaces();
-        require_solid();
-        surface_area(out, shape_);
         GProp_GProps volume;
-        const double error = BRepGProp::VolumeProperties(shape_, volume, 1e-8);
-        write_property(out, volume.Mass(), error);
+        const auto [area, size] = integrals(volume);
+        out << ' ' << area << ' ' << size;
         write_xyz(out, normalize(volume.CentreOfMass()));
+    }
+
+    void component_sums(std::ostream& out) const {
+        // Only visible_shape creates this compound: one direct child per
+        // selected leaf, even when two placements use the same solid.
+        long double area = 0, volume = 0;
+        for (TopoDS_Iterator it(shape_); it.More(); it.Next()) {
+            GProp_GProps props;
+            const auto [a, v] = Dimensions(it.Value(), frame_).integrals(props);
+            area += a;
+            volume += v;
+        }
+        const auto limit = std::numeric_limits<double>::max();
+        if (area > limit || volume > limit)
+            throw std::runtime_error("Component sums exceed the measurement range.");
+        out << " sums " << shape_.NbChildren() << ' ' << area << ' ' << volume;
     }
 
     void thickness(std::ostream& out, const Ray& ray) {
@@ -547,7 +574,8 @@ void measure_shape(const TopoDS_Shape& shape, const ModelFrame& frame,
                 const auto mask = line.substr(8);
                 // Discard cached intersections and solid checks, but retain
                 // the original model frame so rays and annotations stay put.
-                dimensions.emplace(mask == "all" ? shape : visible_shape(components, mask), frame);
+                dimensions.emplace(mask == "all" ? shape : visible_shape(components, mask),
+                                   frame, mask != "all");
             } else {
                 dimensions->command(input, result);
             }
