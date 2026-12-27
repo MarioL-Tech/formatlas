@@ -1368,8 +1368,15 @@ passed 103 Rust, 20 Python and 23 native tests.
     20 × 15 × 0.1 mm box (607 mm², 30 mm³ before display rounding).
     The diagnostic rejected 892 individual CGM changes. One side
     origin differs by five binary64 steps; do not widen the centered
-    Pad limits. Still verify the individual side parameter curves
-    and their endpoints. No production admission or native measurements.
+    Pad limits.
+  - All 12 edges join two linear parameter curves. Checked four
+    identity maps and eight affine maps against both parameter ranges
+    and lifted endpoint pairs (largest discrepancy 4.45e-15 mm,
+    rounded up). The eight native vertices each join three endpoint
+    records. The diagnostic rejected 234 scalar changes of 0.001 and
+    124 changes to edge and corner records. Integrating these checks
+    with the reader and its regression suite remains outstanding.
+    No production admission or native measurements.
 - **CAD-12 — PBL sleeve, initial blocker (resolved in #159):** in `42/424/424_07.CATPart`
   the Shaft output feeds two successive Thread features. Allocation
   37640 selects six native faces. All 184 triangles pair, but radial
