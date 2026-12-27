@@ -37,6 +37,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -269,11 +270,28 @@ private:
         // Only visible_shape creates this compound: one direct child per
         // selected leaf, even when two placements use the same solid.
         long double area = 0, volume = 0;
+        // A rigid placement leaves both integrals unchanged. Share only
+        // forward occurrences of the very same transferred topology.
+        std::unordered_map<const TopoDS_TShape*, std::pair<double, double>> checked;
         for (TopoDS_Iterator it(shape_); it.More(); it.Next()) {
+            const auto& leaf = it.Value();
+            const auto& placement = leaf.Location().Transformation();
+            const bool rigid = leaf.Orientation() == TopAbs_FORWARD &&
+                               placement.ScaleFactor() == 1.0 && !placement.IsNegative();
+            const auto key = leaf.TShape().get();
+            if (rigid) {
+                const auto hit = checked.find(key);
+                if (hit != checked.end()) {
+                    area += hit->second.first;
+                    volume += hit->second.second;
+                    continue;
+                }
+            }
             GProp_GProps props;
-            const auto [a, v] = Dimensions(it.Value(), frame_).integrals(props);
-            area += a;
-            volume += v;
+            const auto value = Dimensions(leaf, frame_).integrals(props);
+            if (rigid) checked.emplace(key, value);
+            area += value.first;
+            volume += value.second;
         }
         const auto limit = std::numeric_limits<double>::max();
         if (area > limit || volume > limit)
