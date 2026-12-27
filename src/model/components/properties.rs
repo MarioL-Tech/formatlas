@@ -170,8 +170,7 @@ impl Properties {
         } else if self.pending.is_some() {
             ui.spinner();
         } else if let Some(source) = &model.measure_source {
-            let help =
-                "Assembly XYZ bounds for visible components. Area and volume for one closed solid.";
+            let help = "Assembly XYZ bounds for visible components. Area and volume are summed if each is one closed solid. Overlaps count per solid.";
             if ui.button("Measure selection").on_hover_text(help).clicked() {
                 self.pending = Some(dimensions.component_properties(
                     ui.ctx(),

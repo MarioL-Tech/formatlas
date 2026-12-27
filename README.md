@@ -123,8 +123,10 @@ Use it again to move up another level. On STEP assemblies,
 **Measure selection** checks the original CAD geometry without isolating
 the selection or changing your current measurement. It reports the size
 along the assembly axes for visible members only, plus area and volume
-for one visible component containing one valid closed solid. These
-measurements pause during sectioning and explosion. Saved mesh previews
+when each visible component contains one valid closed solid. For multiple
+components these are **sums, not a union**: each placement counts, including
+overlaps and contact surfaces. If any member fails validation, no partial
+sum is shown. Measurements pause during sectioning and explosion. Saved mesh previews
 show the tree details only.
 
 Use **Explode** next to **Components** to spread parts apart. **Radial**

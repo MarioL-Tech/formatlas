@@ -471,17 +471,50 @@ struct SharedSession {
     visible: Arc<str>,
 }
 
+fn component_sums(line: &str, count: usize, unit: LengthUnit) -> LoadResult<String> {
+    let mut fields = Fields(
+        line.strip_prefix("ok sums ")
+            .ok_or(INVALID)?
+            .split_ascii_whitespace(),
+    );
+    if fields.0.next().and_then(|s| s.parse().ok()) != Some(count) {
+        return Err(INVALID.into());
+    }
+    let area = fields.length()?;
+    let volume = fields.length()?;
+    if area == 0.0 || volume == 0.0 || fields.0.next().is_some() {
+        return Err(INVALID.into());
+    }
+    let label = unit.label();
+    Ok(format!(
+        "Sum of {count} solids (overlaps counted per solid)\nArea: {} {label}² · Volume: {} {label}³",
+        number(area),
+        number(volume)
+    ))
+}
+
 impl SharedSession {
     fn component_properties(&self, source: &MeasureSource, unit: LengthUnit) -> LoadResult<String> {
         let bounds = parse(Tool::Bounds, &self.request(source, "bounds")?, unit)?.text;
-        if self.visible.bytes().filter(|&b| b == b'1').count() != 1 {
+        let count = self.visible.bytes().filter(|&b| b == b'1').count();
+        if count == 0 {
             return Ok(bounds);
         }
-        let other = match self.request(source, "properties") {
+        let command = if count == 1 {
+            "properties"
+        } else {
+            "component-sums"
+        };
+        let other = match self.request(source, command) {
+            Ok(reply) if count > 1 => component_sums(&reply, count, unit)?,
             Ok(reply) => parse(Tool::Properties, &reply, unit)?.text,
             Err(message) => {
                 source.verify()?;
-                message
+                if count > 1 {
+                    format!("No sum. {message}")
+                } else {
+                    message
+                }
             }
         };
         Ok(format!("{bounds}\n{other}"))
@@ -957,6 +990,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn component_sums_require_the_full_count_and_positive_integrals() {
+        for line in [
+            "ok sums 1 92 48",
+            "ok sums 2 0 96",
+            "ok sums 2 184 -1",
+            "ok sums 2 NaN 96",
+            "ok sums 2 184 inf",
+            "ok sums 2 184",
+            "ok sums 2 184 96 0",
+            "ok 2 184 96",
+        ] {
+            assert!(component_sums(line, 2, LengthUnit::Source).is_err());
+        }
+    }
+
+    #[test]
     fn properties_require_positive_values_and_keep_source_units() {
         let unit = LengthUnit::Source;
         let props = parse(Tool::Properties, "ok 760 1200 0 0 0", unit).unwrap();
@@ -1205,7 +1254,9 @@ mod tests {
             ..Default::default()
         };
         let read = |s: &SharedSession| s.component_properties(&source, model.length_unit).unwrap();
-        assert_eq!(read(&active), "X 14 × Y 8 × Z 6 mm");
+        let pair = "X 14 × Y 8 × Z 6 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³";
+        assert_eq!(read(&active), pair);
+        assert!(active.request(&source, "properties").is_err());
         let mut part = active.clone();
         part.visible = "1000".into();
         assert_eq!(
@@ -1217,7 +1268,52 @@ mod tests {
             read(&part),
             "X 3 × Y 8 × Z 2 mm\nArea: 92 mm² · Volume: 48 mm³"
         );
-        assert_eq!(read(&active), "X 14 × Y 8 × Z 6 mm");
+        part.visible = "1111".into();
+        assert_eq!(
+            read(&part),
+            "X 30 × Y 20 × Z 16 mm\nSum of 4 solids (overlaps counted per solid)\nArea: 368 mm² · Volume: 192 mm³"
+        );
+        part.visible = "".into();
+        assert!(part.request(&source, "component-sums").is_err());
+        assert_eq!(read(&active), pair);
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn coincident_leaves_count_twice_but_shells_only_get_bounds() {
+        let fixture = std::fs::read_to_string("tests/fixtures/nested.step").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let read = |name: &str, data: String| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, data).unwrap();
+            let model = crate::step::open(&path, crate::step::Format::Step).unwrap();
+            SharedSession {
+                visible: "1100".into(),
+                ..Default::default()
+            }
+            .component_properties(&model.measure_source.unwrap(), model.length_unit)
+            .unwrap()
+        };
+        let coincident = fixture
+            .replace("(14.,0.,4.)", "(0.,0.,0.)")
+            .replace("(1.110223024625E-16,1.,0.)", "(1.,0.,0.)");
+        assert_eq!(
+            read("coincident.step", coincident),
+            "X 8 × Y 3 × Z 2 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
+        );
+        let shells = fixture
+            .replace(
+                "ADVANCED_BREP_SHAPE_REPRESENTATION",
+                "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
+            )
+            .replace(
+                "MANIFOLD_SOLID_BREP('',#65)",
+                "SHELL_BASED_SURFACE_MODEL('',(#65))",
+            );
+        assert_eq!(
+            read("shells.step", shells),
+            "X 14 × Y 8 × Z 6 mm\nNo sum. This measurement needs one valid closed solid."
+        );
     }
 
     #[test]
