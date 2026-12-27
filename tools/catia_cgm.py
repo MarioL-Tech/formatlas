@@ -92,8 +92,9 @@ class Shell:
             self.records[address] = flag, kind, data[pos:pos+size]
         (region,), trailer = references(slot, self.record(slot, 0x5b, 0x13))
         chamfer = isinstance(self, ChamferRing)
+        sleeve = isinstance(self, Sleeve)
         require(len(trailer) == 31 and trailer[:5] == b"\1\0\0\0\1"
-                and trailer[-2:] == (bytes(2) if chamfer else b"\xea\x0f"))
+                and trailer[-2:] == (bytes(2) if chamfer else b"\xff\xff" if sleeve else b"\xea\x0f"))
         box = struct.unpack_from("<6f", trailer, 5)
         require(all(math.isfinite(x) and abs(x) <= 1e6 for x in box))
         self.bounds = tuple(zip(box[::2], box[1::2]))
@@ -131,11 +132,15 @@ class Shell:
                     require(n == 4 and len(tail) == 79 and tail.startswith(b"\x84\xc1\xbf\4\3\0"))
                     require(face not in self.trims)
                     self.trims[face] = tail[6:]
+                elif sleeve and n == 4:
+                    require(tail == bytes((132, 193 if self.senses[face] < 0 else 65, 250, 5, 0, 0)))
                 else:
                     require(len(tail) == 4+(3*n+7)//8 and tail[0] == 128+n
                             and tail[1] == (0x50 if index else 0x41) and tail[-2:] == bytes(2))
                 self.loops.append(links[1::2])
                 for curve, edge in zip(links[:-1:2], links[1::2]):
+                    if sleeve:
+                        self.trims[edge].append(curve)
                     require(self.records[curve][1] in (0x18, 0x19, 0x20)
                             and face not in self.incidence[edge])
                     self.incidence[edge][face] = self.records[curve][1]
@@ -169,6 +174,8 @@ class Shell:
                     and {vertices[start], vertices[end]} == {a, b})
             self.record(u, 6)
             self.record(v, 6)
+            if isinstance(self, Sleeve):
+                self.parameters(tag, u, v, vertices[start], vertices[end], support)
             endpoints[start].append(u)
             endpoints[end].append(v)
             corners[tag] = {start, end}
@@ -184,8 +191,151 @@ class Shell:
             require(tail == b"\0")
             params, tail = references(point, self.record(point, 5))
             degree = len(incident) in (3, 4) if isinstance(self, ChamferRing) else len(incident) == 3
+            if isinstance(self, Sleeve):
+                require(len(params) in (2, 3))
             require(not tail and degree and len(set(params)) == len(params)
                     and set(params) == set(incident))
+
+
+def _float(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def sleeve_word(value):
+    # Six encodings. Dividing by 32767 instead of multiplying by its
+    # binary32 reciprocal changes four words near the Y axis.
+    word = math.trunc(_float(value)*32767)
+    inverse = _float(1/32767)
+    for _ in range(5):
+        word = math.trunc(_float(word*inverse)*32767)
+    return word
+
+
+class Sleeve(Shell):
+    """Saved smooth Shaft after two thread annotations, not helical geometry."""
+    faces, loop_count, edges, vertex_count = 6, 8, 12, 8
+    max_loops, bottom_exception = 2, False
+    outer, bore, height = 1.26, .7835, 4.5
+
+    def __init__(self, data, allocations, slot):
+        self.trims = defaultdict(list)
+        super().__init__(data, allocations, slot)
+        self.check_history(slot)
+        require(self.bounds == tuple(struct.iter_unpack("<ff", struct.pack(
+            "<6f", -1.36, 1.36, -1.36, 1.36, -.1, 4.6))))
+        self.order = sorted(self.carriers)
+        bottom, top, outer, other, bore, inner = (self.carriers[i] for i in self.order)
+        require(len(set(self.carriers.values())) == 4 and outer == other and bore == inner
+                and [self.senses[i] for i in self.order] == [1, -1, 1, 1, -1, -1])
+        for key, y, z, span in ((bottom, self.outer, 0, 1.7365), (top, self.bore, self.height, self.outer)):
+            x, a, b, code, *values = struct.unpack("<3dB6d", self.record(key, 39))
+            require(code == 110 and math.dist((x, a, b), (0, y, z)) < 1e-12
+                    and math.dist(values, (1, -1, -span, span, -span, span)) < 1e-12)
+        self.stations = {}
+        self.halves = {}
+        self.bases = {}
+        for key, radius, count, sign in ((outer, self.outer, 26, 1), (bore, self.bore, 20, -1)):
+            x, y, z, code, u, v, r, start, end, lo, hi, flag = struct.unpack("<3dB7dB", self.record(key, 40))
+            require((x, y, code, u, v, r, flag) == (0, 0, 46, 1, -1, radius, 7)
+                    and math.dist((z, lo, hi), (2.25, -2.25, 2.25)) < 1e-12
+                    and abs(start/r-1.5*math.pi-.5) < 1e-12 and abs(end-start-r*math.tau) < 1e-12)
+            self.bases[key] = _float(z+lo if sign < 0 else z-hi)
+            for j in range(count):
+                angle = -start/r-math.tau*j/count
+                a, b = math.cos(angle), math.sin(angle)
+                xy = (_float(r*a), _float(r*b))
+                self.stations[xy] = (sign*a, sign*b)
+                self.halves[xy] = (key, j, count)
+        require(len(self.stations) == 46)
+
+    def check_history(self, slot):
+        # The two annotations replace first the outside and then the
+        # bore face IDs without changing any carrier, loop or sense.
+        regions = sorted(k for k, (_, kind, _) in self.records.items() if kind == 101)
+        require(len(regions) == 3 and references(slot, self.record(slot, 91, 19))[0] == [regions[-1]])
+        stages = []
+        for region in regions:
+            (shell,), tail = references(region, self.record(region, 101))
+            require(tail == b"\1\0\0\0\3\0")
+            (roster,), tail = references(shell, self.record(shell, 96))
+            require(not tail)
+            faces, bits = references(roster, self.record(roster, 97))
+            require(len(set(faces)) == len(faces) == 6 and bits == b"1\2\xff\xff")
+            stages.append(faces)
+        for old, new, changed in zip(stages[:-1], stages[1:], ([2, 3], [0, 1]), strict=True):
+            require([j for j in range(6) if old[j] != new[j]] == changed)
+            for j in changed:
+                a, b = old[j], new[j]
+                require(references(a, self.record(a, 95)) == references(b, self.record(b, 95)))
+
+    def normal(self, point, tag, decoded):
+        a, b = self.stations[point[:2]]
+        dominant = int(abs(b) > abs(a))
+        require(tag == 2*dominant + ((a, b)[dominant] < 0) and decoded[2] == 0
+                and decoded[1-dominant] == sleeve_word((a, b)[1-dominant])/32767)
+
+    def face(self, tag, frame, wall, samples, sense):
+        i = self.order.index(tag)
+        require(sense == self.senses[tag])
+        if i < 2:
+            require(wall is None and frame == (0, 0, -sense) and len(samples) == 46
+                    and {p[:2] for p in samples} == self.stations.keys())
+            for x, y, z in samples:
+                # The bottom bore rim retains the rounded axial limit.
+                base = self.bases[self.halves[x, y][0]]
+                require(z == (self.height if i else base))
+            return
+        require(frame is None and wall.origin == (0, 0, 2.25) and wall.axis == (0, 0, -1)
+                and wall.radius == _float(self.outer if i < 4 else self.bore))
+        expected = {(xy, z) for xy, (key, j, n) in self.halves.items() if key == self.carriers[tag]
+                    and (j >= n//2 or j == 0 if i % 2 else j <= n//2) for z in (0, self.height)}
+        actual = {(p[:2], 0 if abs(p[2]) < 1e-12 else p[2]) for p in samples}
+        require(len(samples) == len(expected) and actual == expected)
+
+    @staticmethod
+    def edge_tail(a, b, group, support):
+        require((group, support) == ((1, 18) if a[2] == b[2] else (2, 2)))
+        return b"!"
+
+    def parameters(self, edge, first, last, a, b, support):
+        curves = self.trims[edge]
+        for curve, face in zip(curves, self.incidence[edge], strict=True):
+            (owner,), _ = references(curve, self.record(curve, self.incidence[edge][face]), 1)
+            require(owner == self.carriers[face])
+        for param, point in ((first, a), (last, b)):
+            (joint, curve), tail = references(param, self.record(param, 6))
+            pair, _ = references(joint, self.record(joint, 36))
+            t, one, copy, two = struct.unpack("<dIdI", tail)
+            require(one == two == 1 and abs(t-copy) < 1e-12 and curve in pair and set(pair) == set(curves))
+            key, j, n = self.halves[point[:2]]
+            radius, start, end = struct.unpack_from("<3d", self.record(key, 40), 41)
+            mid = (start+end)/2
+            require(j in (0, n//2))
+            if support == 18:
+                expected = mid if j else start if param == first else end
+                require(abs(t-expected) < 1e-12)
+            else:
+                require(abs(point[2]-2.25-t*(1 if radius == self.outer else -1)) < 1e-12)
+        # Both arcs use the same pair of curves. A generator at the
+        # periodic seam has two chart values, the other only one.
+        require(self.halves[a[:2]][0] == self.halves[b[:2]][0])
+        if support == 18:
+            require(a[2] == b[2] and self.halves[a[:2]][1] != self.halves[b[:2]][1])
+            line, = (c for c in curves if self.records[c][1] == 24)
+            arc, = (c for c in curves if self.records[c][1] == 25)
+            code, height, low, high = struct.unpack("<H3d", references(line, self.record(line, 24), 1)[1])
+            require(code == 2 and math.dist((height, low, high), (2.25-a[2], start, mid)) < 1e-12)
+            values = struct.unpack("<5dBd", references(arc, self.record(arc, 25), 1)[1])
+            require(math.dist(values, (0, self.bore if a[2] > 2 else self.outer,
+                                       radius, start, end, 1, start)) < 1e-12)
+        else:
+            require(a[:2] == b[:2])
+            for c, value in zip(curves, (start, end) if j == 0 else (mid, mid)):
+                raw = references(c, self.record(c, 24), 1)[1]
+                if radius == self.outer:
+                    require(math.dist(struct.unpack("<H6d", raw), (0, value, 0, 0, -1, -2.25, 2.25)) < 1e-12)
+                else:
+                    require(math.dist(struct.unpack("<H3d", raw), (1, value, -2.25, 2.25)) < 1e-12)
 
 
 class ChamferRing(Shell):

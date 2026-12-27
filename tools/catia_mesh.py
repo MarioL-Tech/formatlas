@@ -7,7 +7,7 @@ import math
 import re
 import struct
 
-from catia_cgm import (ChamferRing, CompactRing, RootRing, Shell, SmallRootRing, Socket, Support,
+from catia_cgm import (ChamferRing, CompactRing, RootRing, Shell, Sleeve, SmallRootRing, Socket, Support,
                        check_normal, check_ring, references)
 from catia_visibility import check_visibility
 
@@ -463,11 +463,13 @@ def ring_directory(data, *, compact=False):
 
 def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
     compact = profile is CompactRing
-    root_style = profile in (RootRing, SmallRootRing)
+    sleeve = profile is Sleeve
+    root_style = profile in (RootRing, SmallRootRing, Sleeve)
     data = one(s for name, s in outer if name == "Data")
     part, geom, seen, graphics = [one(declarations(data, key)) for key in
                                   (b"CATPrtCont", b"CGMGeom", b"CATSeeBodyCont", b"CATCGRCont")]
-    require(part < geom < seen < graphics and [le(data, i-28) for i in (part, geom, seen, graphics)] == [2, 4, 6, 8]
+    ids = [2, 3, 5, 8] if sleeve else [2, 4, 6, 8]
+    require(part < geom < seen < graphics and [le(data, i-28) for i in (part, geom, seen, graphics)] == ids
             and content(outer, data, graphics, storage_only=True) == display)
     g = content(outer, data, geom, storage_only=True)
     require(g[0] == 1 and le(g, 1) == len(g)-5 and g[5:49] == (b"\x12\0\0\0" + b"2011Spring@3ds.com")*2
@@ -478,12 +480,18 @@ def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
         # This scene stores the sphere of the binary32 padded extents.
         r, = struct.unpack("<f", struct.pack("<f", r))
     sphere = FRAME + struct.pack("<x5f", math.hypot(mid+.1, r, r), 0., mid, 0., 0.)
+    if sleeve:
+        sphere = FRAME + struct.pack("<x5f", math.hypot(mid+.1, r, r), 0., 0., 0., mid)
     h = 103 if compact else 252
     tool = 205 if root_style else 56
+    if sleeve:
+        tool, h = 252, 299
+        sibling = FRAME[:-1] + struct.pack("<xxf16xI", 1., 3)
+        require(main[196:243] == b"\5\0\0\0\0\x62\0\0\4" + sibling + b"\xff\3\1\0\0\xff")
     ancestors = [le(main, p+28) for p in (9, tool, h)]
     require(main[6:9] == (b"\0\0\5" if profile is RootRing else b"\0\0\4")
             and all(main.startswith(sphere, p) for p in (9, tool, h, h+52))
-            and main[tool-9:tool] == b"\3\0\0\0\0\x62\0\x30\4"
+            and main[tool-9:tool] == bytes([0 if sleeve else 3]) + b"\0\0\0\0\x62\0\x30\4"
             and main[h-9:h] == b"\1\0\0\0\0\x62\0\x30\4"
             and main[h+32:h+45] == b"\xff\3\1\0\0\xff\1\0\0\0\0\x95\xff"
             and main[h+49:h+52] == b"\0\x30\4" and le(main, h+80) == slot)
@@ -502,9 +510,10 @@ def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
     end = h+45 + le(main, h+45)
     empty = b"\x62\0\0\x14" + FRAME[:-1] + struct.pack("<xxf20x", 1.) + b"\xff\xff\1\0\0\xff" + bytes(4)
     first = 0 if compact else 1
-    require(main[end:] == bytes((1, first)) + empty + bytes((1, first+1)) + empty + struct.pack("<f", 1.))
-    check_visibility(content(outer, data, part, companion=True), ancestors, r21=True,
-                     chamfer=True, compact=compact, root_style=root_style)
+    require(main[end:] == b"".join(bytes((1, i)) + empty for i in range(first, first+2+sleeve))
+            + struct.pack("<f", 1.))
+    check_visibility(content(outer, data, part, companion=not sleeve), ancestors, r21=True,
+                     chamfer=not sleeve, compact=compact, root_style=root_style, sleeve=sleeve)
     return main[h+84:end], surf, layout, False
 
 
@@ -529,6 +538,8 @@ def representation(data):
     box_pad = special and count == 1 and main[6:9] == b"\0\0\4" and le(main, 47) == 2
     if special and not box_pad:
         require(count == 1)
+        if main[196:205] == b"\5\0\0\0\0\x62\0\0\4":
+            return ring_scene(outer, display, main, surf, slots[0], profile=Sleeve)
         if main[41:48] == b"\xff\3\1\1\1\0\1":
             return ring_scene(outer, display, main, surf, slots[0], profile=SmallRootRing)
         return ring_scene(outer, display, main, surf, slots[0])
@@ -1554,19 +1565,21 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     stepped = isinstance(layout, Support)
     chamfer = isinstance(layout, ChamferRing)
     small_root = isinstance(layout, SmallRootRing)
-    shell = socket or stepped or chamfer
+    sleeve = isinstance(layout, Sleeve)
+    shell = socket or stepped or chamfer or sleeve
     require((shell or layout in (NO_DATUM, RING, DRILLED, PLACED, TOOL, PLANAR, PAD)) and (not mixed or layout)
             and (layout not in (DRILLED, PLACED, TOOL) or mixed))
     planar = layout == PLANAR
     pad = layout == PAD
     require(not ((planar or pad or shell) and mixed))
-    points, start = positions(rep, mixed, planar=planar, pad=pad or isinstance(layout, CompactRing), support=stepped)
+    points, start = positions(rep, mixed, planar=planar, pad=pad or sleeve or isinstance(layout, CompactRing),
+                              support=stepped)
     tags = [] if shell else None
-    normals = packed_normals(rep, start, short=pad, tags=tags, support=stepped or chamfer) if layout and not planar else []
+    normals = packed_normals(rep, start, short=pad or sleeve, tags=tags, support=stepped or chamfer) if layout and not planar else []
     curved = set()
     # A short index does not imply a freeform face. Pads have analytic
     # cylinders, one-byte handles and a separate packed normal table.
-    compact = rep[5] != 255 and not pad and not stepped and not chamfer
+    compact = rep[5] != 255 and not (pad or stepped or chamfer or sleeve)
     width = 1 if rep[5] != 255 else 2
     if compact and not planar:
         require(rep[start] == 255 and le(rep, start+1) == 2*len(points))
@@ -1576,6 +1589,9 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
         require(not compact and len(faces) == layout.faces and len(points) <= 4096)
         for axis, (a, b) in zip(zip(*points), layout.bounds):
             require(a <= min(axis) < max(axis) <= b)
+    if sleeve:
+        require(width == 1 and len(set(points)) == len(points) == 92
+                and [len(cells) for cells, _ in faces] == [46, 46, 26, 26, 20, 20])
     if pad:
         require(len(faces) == 6 and len(set(points)) == len(points))
     if layout == PLACED:
@@ -1619,7 +1635,9 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
                     require(normal)
                     if socket or small_root:
                         check_normal(normal, tags[i], normals[i], ring=ring or small_root)
-                    if not (ring or small_root):
+                    if sleeve:
+                        layout.normal(points[i], tags[i], normals[i])
+                    elif not (ring or small_root):
                         require(math.dist(normal, normals[i]) < 1e-4)
                 curved.add(i)
         support = next_face

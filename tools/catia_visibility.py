@@ -231,7 +231,7 @@ class _FieldOf(NamedTuple):
     field: str
 
 
-def _graph_fields(record, catalog, expected, *, payload=None, exact=False):
+def _graph_fields(record, catalog, expected, *, payload=None, exact=False, secondary=None):
     """Read requested scalar/list/field-of values without leaving unparsed segments."""
     data = record.data
     payload = _graph_payload(record) if payload is None else payload
@@ -259,7 +259,9 @@ def _graph_fields(record, catalog, expected, *, payload=None, exact=False):
                 refs = []
                 for _ in range(value):
                     ref = payload.integer('feature')
-                    payload.integer('feature')
+                    token = payload.integer('feature')
+                    if secondary is not None:
+                        _require(token == (0 if key == '_ReferencePlanes' else secondary.get(ref, 0)))
                     if expected.get(key) is tuple:
                         refs.append(ref)
                 value = tuple(refs)
@@ -346,7 +348,8 @@ def _mixed_terminal_row(source, graph, options, catalog):
     return (identity, delimiter), owner
 
 
-def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=False, styled=False):
+def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=False, styled=False,
+                   sleeve_root=False):
     """Bind a compact class's paired 7C09 payload to its separator head."""
     entity = _Reader(prt, source.at, source.end)
     _require(entity.byte() in (0, 2))
@@ -366,7 +369,8 @@ def _owned_payload(prt, info, source, graph, parent, *, tool=False, dimension=Fa
     tag = definition.end - len(runtime) - 1
     if styled:
         prefix = b'\x82\x3a' if parent is None else b'\x82\x56'
-        _require(prt[tag-2:tag+1] == b'\0' + prefix and lead == (4 if parent is None else 0x14)
+        _require(prt[tag-2:tag+1] == (b'\3' if sleeve_root else b'\0') + prefix
+                 and lead == (4 if parent is None else 0x14)
                  and prt[tag+1:definition.end] == runtime)
         tag -= 2
         runtime = prefix + runtime
@@ -1187,9 +1191,115 @@ def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, h
     _require(visual.at == visual.end)
 
 
+def _sleeve_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high):
+    """R21 Shaft and two linked Thread outputs, with an empty GSM sibling."""
+    _require(ancestors == [2, 4, 164] and high == 205 and len(rows) == 120)
+    entities = _unique_entities(rows)
+    objects = [graph.frame(9) for _ in rows]
+    kinds = {k: _class_name(prt, info, catalog) for k, info in entities.items()}
+    active = ('MechanicalPart', 'GSMTool', 'MechanicalTool', 'PRTSketch', 'Shaft', 'Thread', 'Solid')
+    _require(graph.at == graph.end and [(k, kind) for k, kind in kinds.items() if kind in active] ==
+             [(2, 'MechanicalPart'), (3, 'GSMTool'), (4, 'MechanicalTool'), (16, 'PRTSketch'),
+              (66, 'Shaft'), (67, 'Solid'), (89, 'Thread'), (90, 'Solid'), (164, 'Thread'), (165, 'Solid')])
+    _require(kinds[1] == 'CATCatalogManager' and kinds[5] == 'DefaultValuesBag'
+             and kinds[6] == 'MechanicalPartProperties' and kinds[68] == 'Profile'
+             and kinds[183] == 'DesignTable' and kinds[187] == 'String')
+    allowed = {
+        'MechanicalPart': ('GSMTool', 'MechanicalTool', 'String', 'GSMPlane', 'MechanicalPartProperties',
+                           'RelationSet', 'ParameterSet'),
+        'MechanicalTool': ('PRTSketch', 'Thread', 'Shaft'),
+        'MechanicalPartProperties': ('VOLUME', 'AREA', 'MASS'),
+        'DefaultValuesBag': ('DesignTable',), 'DesignTable': ('Integer', 'Boolean', 'DTTextSheet'),
+        'GSMPlane': ('GSMInternal',), 'ParameterSet': ('LENGTH',), 'ConstraintDYS': ('LENGTH',),
+        'RelationSet': ('RelationExpFct',), 'RelationExpFct': ('Boolean', 'Formula'),
+        'PRTSketch': ('ConstraintDYS', 'SolveManager', '2DLine', 'SketchSupport', '2DPoint'),
+        'SketchSupport': ('2DAxis_HDirection', '2DAxis_VDirection', '2DAxis_Origin'),
+        'Shaft': ('MFparameter', 'Solid', 'LENGTH', 'ANGLE', 'Profile'),
+        'Thread': ('MFparameter', 'String', 'Boolean', 'Solid', 'LENGTH', 'FeatureRSUR'),
+        'FeatureRSUR': ('BrpRsur',), 'BrpRsur': ('ShortBrpLocation',),
+    }
+    children = {k: set() for k in entities}
+    for k, (i, _, _) in entities.items():
+        if k == 1:
+            continue
+        obj = objects[i]
+        head = _Reader(prt, obj.at+3, obj.end)
+        parent = None if k in (2, 5) else head.integer('feature')
+        if parent is not None:
+            _require(kinds[k] in allowed.get(kinds[parent], ()))
+            children[parent].add(k)
+        _owned_payload(prt, entities[k], sources[i], obj, parent,
+                       styled=k == 2, sleeve_root=k == 2)
+        if k in (3, 4, 66, 68, 89, 164):
+            _require(prt[obj.at+4] == 0x83)
+
+    # The root/tool rosters and the Profile repeat a key from each
+    # child definition. Reference-plane and operation lists use zero.
+    secondary = {}
+    for child in (*children[2], *children[4]):
+        i, _, delimiter = entities[child]
+        offset = 18 if child == 187 else 6 + (child in (3, 4, 44, 49, 16, 66, 89, 164))
+        pos = delimiter + 5 + offset
+        _require(pos+5 <= sources[i].end and prt[pos] == 0x80)
+        secondary[child] = unpack_from('<I', prt, pos+1)[0]
+
+    def match(k, **expected):
+        obj = objects[entities[k][0]]
+        schema = {name: type(value) for name, value in expected.items()}
+        _require(_graph_fields(obj, catalog, schema, exact=True, secondary=secondary) == expected)
+        if '_FtrList' in expected:
+            _require(children[k] == set(expected['_FtrList']))
+
+    match(2, MainTool=4, CurrentFeature=164, MaterialLiteral=187, _PartProperties=6,
+          _FtrList=(10, 12, 14, 3, 4, 6, 44, 49, 187, 193), _DefaultValuesObject=5, _ReferencePlanes=(10, 12, 14))
+    match(3)
+    _require(not children[3])
+    match(4, _FtrList=(16, 66, 89, 164), ResultOUT=_FieldOf(164, 'ResultOUT'))
+    match(6, _FtrList=(7, 9, 8), Volume=7, WetArea=8, Mass=9, ResultIN=_FieldOf(4, 'ResultOUT'))
+    match(66, StartAngle=70, ThickThin1=71, EndAngle=69, Profile=68, _FtrList=(67, 69, 70, 68, 71, 72, 73, 74),
+          ResultOUT=67, ThickThin2=72)
+    match(68, ProfileList=(16,))
+    for k, previous in ((89, 66), (164, 89)):
+        names = ('ResultOUT', 'Diameter', 'Depth', 'Pitch', 'SupportDiameter', 'SupportDepth',
+                 'ThreadDescription', 'StandardType', 'InternalDiameter', 'RotationSide', 'FaceSupport', 'FaceLimit')
+        values = {name: k+j for j, name in zip((*range(1, 12), 14), names)}
+        if k == 164:
+            values['StandardTable'] = 183
+        match(k, ResultIN=_FieldOf(previous, 'ResultOUT'), _FtrList=tuple(k+j for j in (*range(1, 12), 14, 17, 18)),
+              **values)
+    for k in (67, 90, 165):
+        match(k)
+
+    for k, kind in kinds.items():
+        count = visual.integer('visual')-1
+        _require(0 <= count <= 4)
+        fields = {}
+        for _ in range(count):
+            index = visual.selector(extended_visual=True)-1
+            _require(0 <= index < len(catalog) and catalog[index] not in fields)
+            start = visual.at
+            _visual_value(visual)
+            fields[catalog[index]] = prt[start:visual.at]
+        if k == 4:
+            _require(fields == dict(VPMesh=bytes.fromhex('8eeb840183aad6')))
+        elif k == 16:
+            _require(fields == dict(VPLine=bytes.fromhex('8eeb8401ffffff'), VPGlobal=bytes.fromhex('8eea84cdff00')))
+        elif kind == 'GSMPlane':
+            _require(fields == dict(VPGlobal=bytes.fromhex('8ee9840900'), FromArtToShape=b'\x83\x82'))
+        elif kind == 'RelationExpFct':
+            _require(fields == dict(CATCkeRelationVersion=b'\x84\x82'))
+        elif kind == 'ConstraintDYS':
+            _require(not fields or set(fields) == {'VPGlobal', 'vertical_offset', 'center_offset', 'vertical_callout_offset'})
+        elif kind in ('2DPoint', '2DLine', 'SketchSupport', '2DAxis_Origin', '2DAxis_HDirection', '2DAxis_VDirection'):
+            _require(count == 2 and 'VPGlobal' in fields and set(fields) <= {'VPGlobal', 'VPLine', 'VPPoint', 'FromArtToShape'})
+        else:
+            _require(not fields)
+    _require(visual.at == visual.end)
+
+
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
                      mixed=False, r21=False, socket=False, chamfer=False, compact=False, box=False,
-                     root_style=False) -> None:
+                     root_style=False, sleeve=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -1209,7 +1319,7 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
         stream = _Reader(prt, len(_R21_HEADER))
         catalog_at = stream.word()
         stream.frame(12)
-        _require(stream.peek() == 0xd1 if socket or chamfer else 0x81 <= stream.peek() <= 0xd0)
+        _require(stream.peek() == 0xd1 if socket or chamfer or sleeve else 0x81 <= stream.peek() <= 0xd0)
         high = stream.integer('feature')
         table = stream.frame(4)
     elif placed:
@@ -1244,6 +1354,8 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     catalog = _catalog(stream.frame(2))
     _require(stream.at == stream.end, 'unexpected CATPrtCont trailing data')
     if r21:
+        if sleeve:
+            return _sleeve_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high)
         if chamfer:
             return _chamfer_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high,
                                        compact, root_style)
