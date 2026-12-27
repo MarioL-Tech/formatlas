@@ -79,7 +79,8 @@ added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
 With the #165 helper the #164 loader changed only the 17-face CATPart
 from refusal to 778 triangles. At #168 all 110 previous outcomes held
-and the one-sided Pad opened. Of 111 jobs, 53 returned indexed meshes
+and the one-sided Pad opened. At #171 all 111 previous outcomes held
+and the twin-pin sensor opened. Of 112 jobs, 54 returned indexed meshes
 including the paired-pattern IAM, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
@@ -1950,7 +1951,8 @@ passed 103 Rust, 20 Python and 23 native tests.
   the two cylinder areas differ from the source by 7.05 and 8.70 ppm.
   This comparison explains neither trim exactly and cannot substitute
   for agreement between the actual stored and transferred solids.
-- **CAD-12 — Inventor sensor (offline, still refused):** the one
+- **CAD-12 — [Twin-pin Inventor sensor](inventor.md#twin-pin-sensor)
+  (#171):** the one
   formula mismatch is d6, parameter 103. Its model and nominal values
   are 0.4 cm; literal 191 stores 0.16000000000000003, numerically the
   square of the model value. Constraint 104 links points 93 and 86,
@@ -1960,6 +1962,10 @@ passed 103 Rust, 20 Python and 23 native tests.
   and formula references. This is not a general squared-value rule:
   six comparison literals with the same type 65535 store the value
   directly. The parameter's driving or reference role remains unverified.
+  Constraint 99 independently locates one pin 2 mm from construction
+  line 73. Symmetry constraints 96 and 97 locate the other, establishing
+  the 4 mm pitch without using d6. The reader checks d6 against that
+  result and requires its only design use to be constraint 104.
   - **Extrusion targets:** cadmpeg 0.7.11's Inventor format notes
     (section 13) distinguish unread neutral picks for a single body
     from the native slot-26 result collection. Both sensor extrusions
@@ -1976,7 +1982,14 @@ passed 103 Rust, 20 Python and 23 native tests.
     paired 63-edge boundary cycles and 2,256 reverse-paired directed
     segments. The worst corner residual was below 0.00000017 mm and
     the mesh volume matched the polygonal reference within 0.000004
-    mm³. This was not a loader success.
+    mm³. The packaged helper matched this mesh byte for byte, and the
+    actual tab loader returned 752 triangles without measurements.
+  - Rejected 57 pitch changes and 465 other field edits; 21 changes to
+    area method or uncertainty metadata did not change admission.
+    All 28 transfer area-limit checks, six truncations, cancellation,
+    429 package tests and 112 file jobs passed. Only the sensor changed
+    among 68 public IPTs (24 now open); six of 11 NIST parts and the
+    supplied part still open. No GUI testing during recovery.
 - **CAD-12 — Inventor clutch shoes 3 and 4 (still refused):** join
   the seven states by ordinal, not array position. Text IDs sort
   1, 11, 13, 3, 5, 7, 9. Both saves bind their seven feature records
@@ -2074,8 +2087,18 @@ passed 103 Rust, 20 Python and 23 native tests.
   but native slot 26 selects collection 265, wrapper 8 and body key
   1607, matching the bound cut result and active delta 53. Detected
   19 target, state and ownership changes. This resolves the target
-  question, not the torus discrepancy.
-  No production exception or tolerance change.
+  question, not the torus discrepancy in the converted mesh.
+  - An offline alternative samples the original closed meridian directly.
+    The circle axes and coedge directions agree on all 72 uses. For
+    450 meridian segments, all 100,575 nonadjacent pairs separate by
+    over 0.011 mm on at least one tested axis after allowing for arc
+    sag. Adjacent spans project monotonically along their bisector.
+    Crossing, touching and backtracking controls failed as intended.
+    At 192 angular stations the diagnostic mesh has 172,800 triangles,
+    paired edges, minimum normal cosine 0.99932 or better, and worst
+    packed corner error below 0.00000045 mm. No loader admission yet:
+    check the full native state, signed trims, limits and mesh protocol
+    together. No production exception or tolerance change.
 - **CAD-12 — [Inventor rounded washers](inventor.md#two-state-rounded-washers)
   (#131).** The flywheel washer opens as a geometry-only conversion.
   Both history records agree with their feature bindings; the second
