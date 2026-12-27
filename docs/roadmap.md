@@ -1362,6 +1362,20 @@ passed 103 Rust, 20 Python and 23 native tests.
     after rounding; using the second parameter directly misses one.
     Numerical agreement does not establish that parameter rule or the
     trim semantics.
+  - A second check avoids guessing the spacing. For all eight type-32
+    plane trims, type-37 joints repeat both parameter ranges, and the
+    16 endpoint records match the line limits and first/last local
+    knot coordinates. Under the quintic Hermite interpretation, exact
+    rational Bernstein coefficients bound the radial error over all
+    48 spans below 0.000003791 mm in the projected plane coordinates.
+    Each bound is smaller than its joint's repeated scalar, whose
+    meaning is not independently established. The angular derivative
+    has one sign throughout. All 135 display point uses follow the
+    expected half-circle in order and their binary32 rounding intervals
+    intersect the analytic radius. The offline checks rejected 336
+    individual point/derivative perturbations, 111 neighbor swaps and
+    1,376 endpoint/joint byte changes. This tests correspondence, not
+    the original sampling algorithm or a general curve decoder.
   - The active feature and main tool both name MechanicalTool 9. Its
     sole result is Solid 28. Each of 17 FeatureRSUR rows links through
     a BrpRsur to a ShortBrpLocation referencing that solid, with labels
