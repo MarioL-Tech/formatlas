@@ -6,7 +6,7 @@ mod parts;
 mod tree;
 
 pub(crate) use graphics::part::open as open_part;
-pub(crate) use inventory::Inventory;
+pub(crate) use inventory::{Inventory, Occurrences};
 
 use std::{collections::HashSet, path::Path, sync::Arc};
 
@@ -235,6 +235,19 @@ impl Saved {
 }
 
 impl Assembly {
+    pub fn can_export_tree(&self) -> bool {
+        !self.tree.rows.is_empty() && self.export.available()
+    }
+
+    pub fn request_tree_export(&mut self, path: &Path) {
+        if self.can_export_tree() {
+            self.export.request(
+                path,
+                ExportTarget::SavedTree(Occurrences::snapshot(&self.tree)),
+            );
+        }
+    }
+
     pub fn can_export(&self) -> bool {
         !self.tree.parts.is_empty() && self.export.available()
     }

@@ -283,6 +283,7 @@ enum FileAction {
     Save,
     SaveAs,
     Export,
+    ExportSavedTree,
     Print,
     CloseTab,
     ToggleSidebar,
@@ -515,6 +516,18 @@ impl Formatlas {
                     ui.close();
                     return Some(action);
                 }
+                if matches!(action, FileAction::Export)
+                    && let Some(View::Assembly(assembly)) = active.map(|tab| &tab.view)
+                    && ui
+                        .add_enabled(
+                            assembly.can_export_tree(),
+                            egui::Button::new("Export saved tree…"),
+                        )
+                        .clicked()
+                {
+                    ui.close();
+                    return Some(FileAction::ExportSavedTree);
+                }
             }
             ui.separator();
             let sidebar = if self.browser.visible {
@@ -568,6 +581,9 @@ impl Formatlas {
                     (FileAction::Save, View::Document(doc)) => doc.save_current(&tab.path),
                     (FileAction::SaveAs, View::Document(doc)) => doc.request_save_as(),
                     (FileAction::Export, _) => tab.request_export(),
+                    (FileAction::ExportSavedTree, View::Assembly(assembly)) => {
+                        assembly.request_tree_export(&tab.path)
+                    }
                     (FileAction::Print, View::Pdf(_)) => self.printing.pdf(ctx, tab.path.clone()),
                     (FileAction::Print, View::Picture(_))
                         if matches!(kind(&tab.path), Some(Kind::Raster | Kind::Svg)) =>

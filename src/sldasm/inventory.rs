@@ -1,6 +1,76 @@
-//! A snapshot of Structure → Parts, independent of filters or mesh visibility.
-use super::tree::Tree;
+//! Saved Structure snapshots, independent of filters or mesh visibility.
+use super::tree::{Row, Tree};
 use crate::{export::csv_text as text, loaders::LoadResult};
+
+pub(crate) struct Occurrences {
+    configuration: String,
+    stale: bool,
+    rows: Vec<Row>,
+    groups: Vec<Option<usize>>,
+}
+
+impl Occurrences {
+    pub(super) fn snapshot(tree: &Tree) -> Self {
+        // Join to the Parts export by expanded row, never by label.
+        let mut groups = vec![None; tree.rows.len()];
+        for (i, part) in tree.parts.iter().enumerate() {
+            for &copy in &part.copies {
+                groups[copy] = Some(i + 1);
+            }
+        }
+        Self {
+            configuration: text(&tree.configuration),
+            stale: tree.stale,
+            rows: tree.rows.clone(),
+            groups,
+        }
+    }
+
+    pub(crate) fn csv(self) -> LoadResult<Vec<u8>> {
+        let mut writer = csv::WriterBuilder::new()
+            .terminator(csv::Terminator::CRLF)
+            .from_writer(Vec::new());
+        writer
+            .write_record([
+                "Row",
+                "Parent row",
+                "Type",
+                "Occurrence",
+                "File",
+                "Configuration",
+                "Saved parts group",
+                "Hidden",
+                "Suppressed",
+                "Direct BOM exclusion",
+                "Virtual",
+                "Flexible",
+                "Assembly configuration",
+                "Assembly needs update",
+            ])
+            .map_err(|e| e.to_string())?;
+        for (i, row) in self.rows.into_iter().enumerate() {
+            writer
+                .serialize((
+                    i + 1,
+                    row.parent.map(|p| p + 1),
+                    if row.assembly { "Assembly" } else { "Part" },
+                    text(&row.name),
+                    text(&row.file),
+                    text(&row.configuration),
+                    self.groups[i],
+                    row.hidden,
+                    row.suppressed,
+                    row.excluded,
+                    row.virtual_part,
+                    row.flexible,
+                    &self.configuration,
+                    self.stale,
+                ))
+                .map_err(|e| e.to_string())?;
+        }
+        writer.into_inner().map_err(|e| e.to_string())
+    }
+}
 
 pub(crate) struct Inventory {
     configuration: String,
