@@ -20,7 +20,8 @@ pub(super) struct Panel {
     scroll_to_selection: bool,
     collapsed: HashSet<usize>,
     query: String,
-    filtered: Option<Vec<usize>>,
+    folded: Option<Arc<[usize]>>,
+    filtered: Option<Arc<[usize]>>,
     // Direct hits only. The filtered tree also includes their ancestors.
     matches: Vec<usize>,
     pub(super) hidden: HashSet<usize>,
@@ -133,7 +134,11 @@ impl Panel {
         self.query.clear();
         self.filtered = None;
         self.matches.clear();
+        let before = self.collapsed.len();
         component_tree::reveal(index, |i| rows[i].depth, &mut self.collapsed);
+        if self.collapsed.len() != before {
+            self.folded = None;
+        }
     }
 
     pub fn highlight(&self, rows: &[Component]) -> Option<Range<usize>> {
@@ -302,6 +307,7 @@ impl Panel {
                     hit
                 },
             )
+            .into()
         });
         self.matches.reverse();
     }
@@ -323,10 +329,16 @@ impl Panel {
         self.reveal(rows, index);
     }
 
-    fn visible_rows(&self, rows: &[Component]) -> Vec<usize> {
-        self.filtered.clone().unwrap_or_else(|| {
-            component_tree::visible_rows(rows.iter().map(|row| row.depth), &self.collapsed)
-        })
+    fn visible_rows(&mut self, rows: &[Component]) -> Arc<[usize]> {
+        // The panel owns one immutable tree. Search temporarily bypasses
+        // folds; hiding geometry never removes a row from the tree.
+        let indices = self.filtered.as_ref().unwrap_or_else(|| {
+            self.folded.get_or_insert_with(|| {
+                component_tree::visible_rows(rows.iter().map(|row| row.depth), &self.collapsed)
+                    .into()
+            })
+        });
+        Arc::clone(indices)
     }
 
     pub fn show(
@@ -448,7 +460,9 @@ impl Panel {
                                 if self.filtered.is_some() {
                                     ui.weak(format!("#{}", index + 1));
                                 } else if is_group(rows, index) {
-                                    component_tree::toggle(ui, index, &mut self.collapsed);
+                                    if component_tree::toggle(ui, index, &mut self.collapsed) {
+                                        self.folded = None;
+                                    }
                                 } else {
                                     ui.add_space(22.0 + ui.spacing().item_spacing.x);
                                 }
@@ -473,6 +487,36 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redraws_share_row_lists_until_a_fold_opens_or_the_query_changes() {
+        let rows = [(0, 0..6), (1, 0..3), (2, 0..3), (1, 3..6)].map(|(depth, indices)| Component {
+            depth,
+            indices,
+            name: "Part".into(),
+        });
+        let mut panel = Panel::default();
+        panel.collapsed.insert(1);
+        let folded = panel.visible_rows(&rows);
+        assert_eq!(&*folded, [0, 1, 3]);
+        panel.reveal(&rows, 3);
+        panel.apply(&rows, Action::Hide).unwrap();
+        assert!(Arc::ptr_eq(&folded, &panel.visible_rows(&rows)));
+
+        panel.query = "#3".into();
+        panel.filter_changed(&rows);
+        let found = panel.visible_rows(&rows);
+        panel.step_match(&rows, true);
+        assert!(Arc::ptr_eq(&found, &panel.visible_rows(&rows)));
+        assert_eq!(&*found, [0, 1, 2]);
+        panel.query.clear();
+        panel.filter_changed(&rows);
+        assert!(Arc::ptr_eq(&folded, &panel.visible_rows(&rows)));
+        panel.reveal(&rows, 2);
+        assert_eq!(&*panel.visible_rows(&rows), [0, 1, 2, 3]);
+        assert_eq!(&*folded, [0, 1, 3]);
+        assert_eq!(&*found, [0, 1, 2]);
+    }
 
     #[test]
     fn tree_search_keeps_occurrences_folds_and_visibility_independent() {
@@ -504,7 +548,7 @@ mod tests {
         ] {
             panel.query = query.into();
             panel.filter_changed(&rows);
-            assert_eq!(panel.visible_rows(&rows), expected);
+            assert_eq!(panel.visible_rows(&rows).as_ref(), expected);
             assert_eq!(panel.hidden, HashSet::from([5]));
             assert_eq!(panel.visible, before);
         }
@@ -515,7 +559,7 @@ mod tests {
         assert_eq!(panel.collapsed, HashSet::from([1, 4]));
         panel.reveal(&rows, 2);
         assert!(panel.query.is_empty());
-        assert_eq!(panel.visible_rows(&rows), [0, 1, 2, 3, 4]);
+        assert_eq!(panel.visible_rows(&rows).as_ref(), [0, 1, 2, 3, 4]);
         assert_eq!(panel.highlight(&rows), Some(0..3));
         let ctx = egui::Context::default();
         panel.submit_pick(&ctx, Box::new(|_| Ok(Some(2))));
@@ -548,7 +592,7 @@ mod tests {
         panel.query = "pin".into();
         panel.filter_changed(&rows);
         assert_eq!(panel.matches, [1, 2, 4]);
-        assert_eq!(panel.visible_rows(&rows), [0, 1, 2, 3, 4]);
+        assert_eq!(panel.visible_rows(&rows).as_ref(), [0, 1, 2, 3, 4]);
         let ctx = egui::Context::default();
         panel.submit_pick(&ctx, Box::new(|_| Ok(Some(0))));
         panel.submit_pick(&ctx, Box::new(|_| Ok(Some(1))));
@@ -713,7 +757,7 @@ mod tests {
         );
         assert_eq!(panel.visible.as_deref().unwrap(), [0..3, 6..9]);
         assert_eq!(panel.hidden, HashSet::from([3]));
-        assert_eq!(panel.visible_rows(&rows), [0, 1, 3]);
+        assert_eq!(panel.visible_rows(&rows).as_ref(), [0, 1, 3]);
         assert!(panel.collapsed.contains(&1));
         assert!(panel.selected.is_none() && panel.pending.is_none() && panel.queued.is_none());
         assert_eq!(panel.apply(&rows, Action::ExitIsolation), None);
@@ -742,7 +786,7 @@ mod tests {
         panel.collapsed.extend([0, 1, 3]);
         assert_eq!(panel.apply_saved_visibility(&rows, &[true, false]), "10");
         panel.reveal(&rows, 4);
-        assert_eq!(panel.visible_rows(&rows), [0, 1, 3, 4]);
+        assert_eq!(panel.visible_rows(&rows).as_ref(), [0, 1, 3, 4]);
         assert_eq!(panel.hidden, HashSet::from([4]));
         assert_eq!(panel.highlight(&rows), Some(3..6));
         assert_eq!(panel.apply(&rows, Action::Show).as_deref(), Some(""));
@@ -769,7 +813,7 @@ mod tests {
         });
         let mut panel = Panel::default();
         panel.collapsed.insert(1);
-        assert_eq!(panel.visible_rows(&rows), [0, 1, 4, 5, 6]);
+        assert_eq!(panel.visible_rows(&rows).as_ref(), [0, 1, 4, 5, 6]);
         panel.selected = Some(5);
         assert_eq!(panel.apply(&rows, Action::Hide).as_deref(), Some("1101"));
         assert_eq!(panel.visible.as_deref().unwrap(), [0..6, 9..12]);
@@ -783,7 +827,7 @@ mod tests {
         assert!(panel.visible.is_none());
         panel.collapsed.extend([0, 4]);
         panel.reveal(&rows, 3);
-        assert_eq!(panel.visible_rows(&rows), [0, 1, 2, 3, 4]);
+        assert_eq!(panel.visible_rows(&rows).as_ref(), [0, 1, 2, 3, 4]);
         assert_eq!(panel.highlight(&rows), Some(3..6));
     }
 }

@@ -53,7 +53,7 @@ pub fn reveal(index: usize, depth_at: impl Fn(usize) -> usize, collapsed: &mut H
     }
 }
 
-pub fn toggle(ui: &mut egui::Ui, index: usize, collapsed: &mut HashSet<usize>) {
+pub fn toggle(ui: &mut egui::Ui, index: usize, collapsed: &mut HashSet<usize>) -> bool {
     let closed = collapsed.contains(&index);
     if ui
         .add_sized(
@@ -68,5 +68,7 @@ pub fn toggle(ui: &mut egui::Ui, index: usize, collapsed: &mut HashSet<usize>) {
         } else {
             collapsed.insert(index);
         }
+        return true;
     }
+    false
 }
