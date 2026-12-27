@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `dbcdcb4` (#156), the package passed 212 Rust and 177 Python
+At `a163fac` (#157), the package passed 212 Rust and 179 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -75,7 +75,9 @@ pivot pin changed, from refusal to 500 triangles without measurement
 authority. At #154 all 104 outcomes held and the added intake plate
 returned 1,945 triangles. At #155 all 105 outcomes held and the added
 seal returned 24,576 triangles. At #156 all 106 outcomes held and the
-added rear cover returned 17,624 triangles. Of 107 inputs, 47 returned indexed meshes, nine
+added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
+and the connecting rod returned 1,320 triangles with no measurement source.
+Of 108 inputs, 48 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -1604,18 +1606,30 @@ passed 103 Rust, 20 Python and 23 native tests.
   run caught a lost cone axis reference in the intake plate. Fixed it,
   added a point-edge regression, and rechecked 1,103 intake mutations.
   No GUI verification during recovery.
-- **Further IPT research, not shipped.** The connecting rod has 120
+- **CAD-12 — [Inventor connecting rod](inventor.md#connecting-rod-with-a-trailing-work-plane)
+  (#157).** The connecting rod has 120
   closed edge uses and 28 distinct display islands. The four cone
   sector areas each match 0.628996 mm². The final history position
   follows a hidden work plane, not the last body-changing feature.
   The circle and arc in a retained native relation reference two
   distinct point records with equal coordinates matching two current
-  cylinder axes. Still need dedicated history and geometry admission.
-  On the slide boot,
-  six near-flat cone bounds include the apex outside the two circular
-  trims, up to 0.007549 mm past the saved graphics. Independent circle
-  limits matched those graphics and passed an isolated OCCT comparison,
-  but the original measured bounds still fail. No tolerance change.
+  cylinder axes. The helper now checks these joins, both supports of
+  every trim and the evaluation chain. Rejected 1,864 field changes
+  and 22 further datum and relation controls; 112 OCCT area-limit checks
+  passed. Only the rod changed among 68 public IPTs (23 open). All 11
+  NIST outcomes and the supplied part were unchanged. No GUI run.
+- **Slide boot research, not shipped.** In cadmpeg 0.7.11,
+  `region/periodic.rs` tests apex membership using the face allowance
+  divided by axial scale; `extent.rs` includes that apex. The 0.01 mm
+  coincidence allowance predicts exactly the six of 22 cones whose
+  reported tight bounds extend beyond their circular trims. All 22
+  boundary boxes agree with the circles and keyed graphics. Integrating
+  the closed 36-segment meridian independently gives 874.138525 mm³ and
+  1,727.633075 mm². Using circular limits in an isolated OCCT comparison
+  gives 58,662 triangles with paired edges and positive normal agreement,
+  but four torus patches have vertex residuals above 0.000001 mm (worst
+  0.00000801 mm). The final through-cut retains unread target picks.
+  No production exception or tolerance change.
 - **CAD-12 — [Inventor rounded washers](inventor.md#two-state-rounded-washers)
   (#131).** The flywheel washer opens as a geometry-only conversion.
   Both history records agree with their feature bindings; the second
