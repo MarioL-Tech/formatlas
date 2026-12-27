@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `0356a01` (#163), the package passed 215 Rust and 185 Python
+At `cc9f9bf` (#164), the package passed 216 Rust and 185 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -77,8 +77,8 @@ returned 1,945 triangles. At #155 all 105 outcomes held and the added
 seal returned 24,576 triangles. At #156 all 106 outcomes held and the
 added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
-With the #163 helper, the #161 loader retained all 109 previous outcomes
-and opened the additional IAM: 51 of 110 returned indexed meshes, nine
+With the #163 helper, the rebuilt #164 loader retained all 110 outcomes
+including the paired-pattern IAM: 51 returned indexed meshes, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -987,6 +987,13 @@ passed 103 Rust, 20 Python and 23 native tests.
   pin names under different axles, copy selection in 3D, a hidden NIST
   fastener and a suppressed reference in a Structure-only file. These
   are saved counts, not a resolved BOM or a new 3D format.
+- **CAD-12 — saved tree navigation (#164):** Prev and Next cycle through
+  direct search and status matches in Structure → Tree, including files
+  without 3D. Checked 12,290 jumps in 24 saved inventories, including
+  1,800 from context-only parents. Folds and CSV snapshots survived.
+  The shared navigation also passed 147,819 jumps in 3D component trees
+  and both directions across 8,142,136 generated row visits. These are
+  non-graphical checks; live scrolling and narrow layouts remain open.
 - **CAD-12 — SOLIDWORKS branch details (#161):** Structure → Tree
   follows the selected occurrence's parent and reports full saved
   part totals for a subassembly, including inherited hidden and
