@@ -51,7 +51,7 @@ pub(super) fn show(
     ui: &mut egui::Ui,
     tree: &Tree,
     selected: &mut Option<usize>,
-    query: &mut String,
+    browse: &mut super::Browse,
     reveal: bool,
 ) -> Option<usize> {
     let count: usize = tree.parts.iter().map(|p| p.copies.len()).sum();
@@ -62,7 +62,7 @@ pub(super) fn show(
     ui.separator();
     let changed = ui
         .add(
-            egui::TextEdit::singleline(query)
+            egui::TextEdit::singleline(&mut browse.part_query)
                 .id_salt("part-search")
                 .hint_text("Find part, instance or configuration")
                 .char_limit(256)
@@ -72,7 +72,7 @@ pub(super) fn show(
     if changed {
         *selected = None;
     }
-    let hits = tree.matching_parts(query);
+    let hits = browse.matching_parts(tree);
     if hits.is_empty() {
         ui.weak("No matching parts");
         return None;
