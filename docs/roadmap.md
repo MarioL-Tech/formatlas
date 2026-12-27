@@ -1404,8 +1404,29 @@ passed 103 Rust, 20 Python and 23 native tests.
     FeatureForColor with VPMesh. The existing NoShow test marks planes
     3/5/7 and axis 27, not tool 9 or solid 28. A strict offline packet
     check rejected all 2,536 single-bit changes in the 317-byte visual
-    stream. This does not independently bind the visible scene to the
-    feature result or establish each face locator's CGM ownership.
+    stream.
+  - **Scene and face ownership:** the separate CATMFBRP table binds
+    owner 40 to Solid 28 and body 191. Its 17 children (42–58) list
+    locator numbers 17 down to 1, each paired with the corresponding
+    native face ID. The numbering, not table order, agrees with the
+    hexadecimal labels and the shell and display rosters. The other
+    four owners link planes 3/5/7 and axis 27 to bodies 3/41/79/121.
+    The single visible slot, four scene frames (2 → 9 → 28 → 191)
+    and bounding sphere agree. Rejected 136 face swaps, 136 paired
+    locator/face swaps, 766 table edits, 191 scene edits and four
+    datum substitutions in the offline check.
+  - The existing shell reader accepted 19 loops. Across all 74 edge
+    uses, three bits agree with displayed boundary direction, increasing
+    curve parameter along the native edge, and increasing parameter
+    along the loop after applying face sense. All loops close and all
+    222 bit flips failed. The display has 20 circle, 16 line and one
+    empty edge support (357, checked separately above).
+  - **Offline prototype only:** a copied Rust mesh decoder accepted the
+    packed 778 triangles (391 distinct positions, 2,334 paired directed
+    segments, minimum normal cosine 0.98646), without measurement
+    authority. This is not a loader result. The separate probes still
+    need a bounded reader, carrier-frame checks, integrated mutation
+    tests and regression checks before enabling this profile.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
