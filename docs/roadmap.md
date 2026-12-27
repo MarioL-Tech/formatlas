@@ -1229,9 +1229,21 @@ passed 103 Rust, 20 Python and 23 native tests.
   184 low-bit word changes. The same reciprocal rule with three passes
   retained all 204 small-washer samples. Matched six face tags, eight
   loops, 12 displayed edges, eight vertices and 24 endpoint parameter
-  uses. Four vertices share a parameter across arc halves. Still need
-  complete scene, feature ownership and effective visibility checks;
-  the sleeve remains refused.
+  uses. Four vertices share a parameter across arc halves.
+- **CAD-12 — sleeve scene and history, diagnostic only:** the three
+  six-face shells retain the same carriers and loops. First the two
+  outside face IDs change, then the two bore IDs. The displayed shell
+  is the last one. Checked the root, empty sibling, tool, Shaft profile,
+  both Thread inputs and outputs, final Solid and properties against
+  the 120-row feature graph. The visible tool has a mesh style; the
+  sketch has its own hidden flag. The last Thread also names a design
+  table, which is not evaluated. Initial checks missed 66 graph edits.
+  Fifteen secondary list references match the corresponding child
+  definitions, including the repeated sketch reference; six storage
+  selectors are fixed. With these checks, rejected 471 scene and 528
+  graph/visual byte changes. Still need production integration,
+  complete display-boundary validation and loader regressions. The
+  sleeve remains refused; no new native measurement authority.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
