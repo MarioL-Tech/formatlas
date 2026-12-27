@@ -104,7 +104,7 @@ impl Tree {
 
     // Keep the path to each hit so identical children of repeated assemblies
     // remain distinguishable. Rows are in depth-first order.
-    pub fn matching_rows(&self, query: &str, filter: Filter) -> Vec<usize> {
+    pub fn matching_rows(&self, query: &str, filter: Filter) -> crate::component_tree::SearchRows {
         let query = query.trim().to_lowercase();
         crate::component_tree::matching_rows(
             &self.rows,
@@ -871,28 +871,44 @@ mod tests {
     #[test]
     fn filtering_keeps_parent_paths_for_repeated_children() {
         let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
-        assert_eq!(tree.matching_rows("pin-3", Filter::All), [0, 1, 2, 3]);
-        assert_eq!(tree.matching_rows("SUB-2", Filter::All), [2]);
+        let pins = tree.matching_rows("pin-3", Filter::All);
+        assert_eq!(&*pins.visible, [0, 1, 2, 3]);
+        assert_eq!(pins.direct, [1, 3]);
+        assert_eq!(tree.matching_rows("SUB-2", Filter::All).direct, [2]);
         assert_eq!(
-            tree.matching_rows(" .SLDPRT ", Filter::All),
+            &*tree.matching_rows(" .SLDPRT ", Filter::All).visible,
             [0, 1, 2, 3, 4]
         );
-        assert!(tree.matching_rows("example", Filter::All).is_empty());
+        assert!(
+            tree.matching_rows("example", Filter::All)
+                .visible
+                .is_empty()
+        );
     }
 
     #[test]
     fn filtering_distinguishes_hidden_from_suppressed_and_keeps_context() {
         let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
-        assert_eq!(tree.matching_rows("", Filter::Hidden), [0, 1, 4]);
-        assert_eq!(tree.matching_rows("pin", Filter::Suppressed), [0, 1]);
-        assert!(tree.matching_rows("Pin-5", Filter::Suppressed).is_empty());
+        assert_eq!(&*tree.matching_rows("", Filter::Hidden).visible, [0, 1, 4]);
+        assert_eq!(
+            &*tree.matching_rows("pin", Filter::Suppressed).visible,
+            [0, 1]
+        );
+        assert!(
+            tree.matching_rows("Pin-5", Filter::Suppressed)
+                .visible
+                .is_empty()
+        );
         let models = MODELS.replace(
             r#"swIsVirtualComponent="YES"
               swHidden="NO""#,
             r#"swIsVirtualComponent="YES" swHidden="YES""#,
         );
         let tree = parse(document(&models, CONFIGS).as_bytes()).unwrap();
-        assert_eq!(tree.matching_rows("pin-3", Filter::Hidden), [0, 1, 2, 3]);
+        assert_eq!(
+            &*tree.matching_rows("pin-3", Filter::Hidden).visible,
+            [0, 1, 2, 3]
+        );
         assert!(!tree.rows[2].hidden);
         assert!(!tree.rows[1].inherited_hidden && tree.rows[1].inherited_suppression);
     }
@@ -920,6 +936,30 @@ mod tests {
     }
 
     #[test]
+    fn navigation_skips_context_but_counts_matching_parents_and_inherited_flags() {
+        let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        let mut browse = crate::sldasm::Browse::default();
+        browse.collapsed.extend([0, 2]);
+        let folded = browse.indices(&tree);
+        browse.query = "Pin-3".into();
+        let hits = browse.search(&tree);
+        assert_eq!(hits.step(None, false), Some(3));
+        assert_eq!(hits.step(Some(2), true), Some(3));
+        assert_eq!(hits.step(Some(2), false), Some(1));
+        assert_eq!(hits.step(Some(3), true), Some(1));
+        browse.filter = Filter::Suppressed;
+        let hits = browse.search(&tree);
+        assert_eq!(hits.direct, [1]);
+        assert_eq!(hits.step(Some(1), true), Some(1));
+        browse.query.clear();
+        let hits = browse.search(&tree);
+        assert_eq!(hits.direct, [0, 1]);
+        assert_eq!(hits.step(Some(1), true), Some(0));
+        browse.filter = Filter::All;
+        assert!(std::sync::Arc::ptr_eq(&folded, &browse.indices(&tree)));
+    }
+
+    #[test]
     fn saved_search_keys_include_filter_and_preserve_matching_copy() {
         let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
         let mut browse = crate::sldasm::Browse::default();
@@ -931,7 +971,7 @@ mod tests {
                 browse.filter = filter;
                 let expected = tree.matching_rows(query, filter);
                 let rows = browse.indices(&tree);
-                assert_eq!(rows.as_ref(), expected);
+                assert_eq!(rows.as_ref(), expected.visible.as_ref());
                 assert!(std::sync::Arc::ptr_eq(&rows, &browse.indices(&tree)));
                 assert_eq!(browse.matching_parts(&tree), tree.matching_parts(query));
             }

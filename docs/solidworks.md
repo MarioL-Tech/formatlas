@@ -8,7 +8,10 @@ Use **−** and **+** to fold or expand each copy of a subassembly separately.
 Search by instance name or filename. When present, **Hidden** and
 **Suppressed** filter the saved references. Counts cover the whole tree
 and can overlap. Filters work together with search and keep the parents of
-matches in view. Clearing both restores the previous folds.
+matches in view. **Prev** and **Next** cycle through direct matches,
+including matching subassemblies. The counter skips parents shown only
+for context. Clearing both search and status filters restores the
+previous folds.
 
 Select a row to see its instance name, referenced filename, configuration
 and saved flags. Hover over the selected name for its path. **Parent**

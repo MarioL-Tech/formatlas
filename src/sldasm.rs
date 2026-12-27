@@ -107,7 +107,7 @@ struct Browse {
     collapsed: HashSet<usize>,
     // Each browser belongs to one immutable saved inventory.
     folded: Option<Arc<[usize]>>,
-    filtered: Option<Matches<Arc<[usize]>>>,
+    filtered: Option<Matches<component_tree::SearchRows>>,
     part_hits: Option<Matches<Vec<(usize, usize)>>>,
 }
 
@@ -139,14 +139,17 @@ impl Browse {
         self.filter != tree::Filter::All || !self.query.trim().is_empty()
     }
 
+    fn search(&mut self, tree: &tree::Tree) -> &component_tree::SearchRows {
+        Matches::cached(&mut self.filtered, &self.query, self.filter, || {
+            tree.matching_rows(&self.query, self.filter)
+        })
+    }
+
     fn indices(&mut self, tree: &tree::Tree) -> Arc<[usize]> {
         // Search temporarily opens the matching paths without changing
         // the branch choices for the unfiltered tree.
         if self.filtering() {
-            Matches::cached(&mut self.filtered, &self.query, self.filter, || {
-                tree.matching_rows(&self.query, self.filter).into()
-            })
-            .clone()
+            self.search(tree).visible.clone()
         } else {
             self.folded
                 .get_or_insert_with(|| {
@@ -159,7 +162,7 @@ impl Browse {
 
     fn reveal(&mut self, tree: &tree::Tree, i: usize) {
         self.parts = false;
-        if self.filtering() && !self.indices(tree).contains(&i) {
+        if self.filtering() && self.search(tree).visible.binary_search(&i).is_err() {
             self.query.clear();
             self.filter = tree::Filter::All;
         }
@@ -394,6 +397,12 @@ fn components(
                 }
             }
         });
+    }
+    if browse.filtering()
+        && let Some(i) = browse.search(tree).navigation(ui, *selected)
+    {
+        *selected = Some(i);
+        reveal = true;
     }
     if let Some(i) = *selected {
         let row = &rows[i];

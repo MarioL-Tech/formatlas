@@ -21,9 +21,7 @@ pub(super) struct Panel {
     collapsed: HashSet<usize>,
     query: String,
     folded: Option<Arc<[usize]>>,
-    filtered: Option<Arc<[usize]>>,
-    // Direct hits only. The filtered tree also includes their ancestors.
-    matches: Vec<usize>,
+    filtered: Option<component_tree::SearchRows>,
     pub(super) hidden: HashSet<usize>,
     before_isolation: Option<HashSet<usize>>,
     pub visible: Option<Arc<[Range<usize>]>>,
@@ -127,13 +125,12 @@ impl Panel {
         if self
             .filtered
             .as_ref()
-            .is_some_and(|hits| hits.binary_search(&index).is_ok())
+            .is_some_and(|hits| hits.visible.binary_search(&index).is_ok())
         {
             return;
         }
         self.query.clear();
         self.filtered = None;
-        self.matches.clear();
         let before = self.collapsed.len();
         component_tree::reveal(index, |i| rows[i].depth, &mut self.collapsed);
         if self.collapsed.len() != before {
@@ -286,7 +283,6 @@ impl Panel {
         // Labels and row numbers stay fixed for the lifetime of the model.
         // Don't lowercase every label again on each frame while orbiting.
         let query = self.query.trim().to_lowercase();
-        self.matches.clear();
         self.filtered = (!query.is_empty()).then(|| {
             let number = query
                 .strip_prefix('#')
@@ -296,35 +292,17 @@ impl Panel {
                 rows,
                 |row| row.depth,
                 |i, row| {
-                    let hit = if number.is_some() {
+                    if number.is_some() {
                         target == Some(i + 1)
                     } else {
                         row.name.to_lowercase().contains(&query)
-                    };
-                    if hit {
-                        self.matches.push(i);
                     }
-                    hit
                 },
             )
-            .into()
         });
-        self.matches.reverse();
     }
 
-    fn step_match(&mut self, rows: &[Component], forward: bool) {
-        let hits = &self.matches;
-        if hits.is_empty() {
-            return;
-        }
-        // The current selection may be a parent shown only for context.
-        let at = if forward {
-            hits.partition_point(|&i| self.selected.is_some_and(|s| i <= s)) % hits.len()
-        } else {
-            let before = hits.partition_point(|&i| self.selected.is_some_and(|s| i < s));
-            before.checked_sub(1).unwrap_or(hits.len() - 1)
-        };
-        let index = hits[at];
+    fn select_match(&mut self, rows: &[Component], index: usize) {
         self.cancel_pick();
         self.reveal(rows, index);
     }
@@ -332,12 +310,16 @@ impl Panel {
     fn visible_rows(&mut self, rows: &[Component]) -> Arc<[usize]> {
         // The panel owns one immutable tree. Search temporarily bypasses
         // folds; hiding geometry never removes a row from the tree.
-        let indices = self.filtered.as_ref().unwrap_or_else(|| {
-            self.folded.get_or_insert_with(|| {
-                component_tree::visible_rows(rows.iter().map(|row| row.depth), &self.collapsed)
-                    .into()
-            })
-        });
+        let indices = self
+            .filtered
+            .as_ref()
+            .map(|hits| &hits.visible)
+            .unwrap_or_else(|| {
+                self.folded.get_or_insert_with(|| {
+                    component_tree::visible_rows(rows.iter().map(|row| row.depth), &self.collapsed)
+                        .into()
+                })
+            });
         Arc::clone(indices)
     }
 
@@ -393,31 +375,12 @@ impl Panel {
                 if reset {
                     self.filter_changed(rows);
                 }
-                if !self.matches.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .small_button("Prev")
-                            .on_hover_text("Previous match")
-                            .clicked()
-                        {
-                            self.step_match(rows, false);
-                        }
-                        if ui
-                            .small_button("Next")
-                            .on_hover_text("Next match")
-                            .clicked()
-                        {
-                            self.step_match(rows, true);
-                        }
-                        let count = self.matches.len();
-                        let current = self
-                            .selected
-                            .and_then(|i| self.matches.binary_search(&i).ok());
-                        ui.weak(match current {
-                            Some(i) => format!("{} / {count}", i + 1),
-                            None => format!("– / {count}"),
-                        });
-                    });
+                if let Some(i) = self
+                    .filtered
+                    .as_ref()
+                    .and_then(|hits| hits.navigation(ui, self.selected))
+                {
+                    self.select_match(rows, i);
                 }
                 self.refresh_selection(rows);
                 if let Some(action) = self.controls(ui, self.selection.as_ref()) {
@@ -487,6 +450,18 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Panel {
+        fn step_match(&mut self, rows: &[Component], forward: bool) {
+            if let Some(i) = self
+                .filtered
+                .as_ref()
+                .and_then(|hits| hits.step(self.selected, forward))
+            {
+                self.select_match(rows, i);
+            }
+        }
+    }
 
     #[test]
     fn redraws_share_row_lists_until_a_fold_opens_or_the_query_changes() {
@@ -591,7 +566,7 @@ mod tests {
         panel.apply_saved_visibility(&rows, &[true, false]);
         panel.query = "pin".into();
         panel.filter_changed(&rows);
-        assert_eq!(panel.matches, [1, 2, 4]);
+        assert_eq!(panel.filtered.as_ref().unwrap().direct, [1, 2, 4]);
         assert_eq!(panel.visible_rows(&rows).as_ref(), [0, 1, 2, 3, 4]);
         let ctx = egui::Context::default();
         panel.submit_pick(&ctx, Box::new(|_| Ok(Some(0))));
@@ -614,7 +589,7 @@ mod tests {
         panel.step_match(&rows, true);
         assert_eq!(panel.selected, Some(2));
         panel.reveal(&rows, 4);
-        assert!(panel.matches.is_empty());
+        assert!(panel.filtered.is_none());
         panel.step_match(&rows, false);
         assert_eq!(panel.selected, Some(4));
     }
