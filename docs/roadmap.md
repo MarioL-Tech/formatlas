@@ -52,7 +52,7 @@ source bytes. No window is created. The desktop gate is still open.
 | Deliverable | Evidence checked | Remaining gate |
 | --- | --- | --- |
 | Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: #123–125, #162. The toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles; the load-cell contact loaded six leaves and 6,292 triangles. | BALL-E still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
-| Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06 and the new #129 stepped support (348 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
+| Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06, #129 stepped support (348 triangles) and #165 direct Solid (778 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
 | Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`. Package checks covered measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume and nested CSV. | Check export dialog, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
 | Faster assembly loading and interaction | `src/step.rs` and `src/model/pick.rs`: #126–127 benchmarks below. Package tests covered clipped and displaced picks and exact stream length. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness and interleaved meshes. |
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
@@ -77,8 +77,9 @@ returned 1,945 triangles. At #155 all 105 outcomes held and the added
 seal returned 24,576 triangles. At #156 all 106 outcomes held and the
 added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
-With the #163 helper, the rebuilt #164 loader retained all 110 outcomes
-including the paired-pattern IAM: 51 returned indexed meshes, nine
+With the #165 helper the #164 loader changed only the 17-face CATPart
+from refusal to 778 triangles. Of 110 jobs, 52 returned indexed meshes
+including the paired-pattern IAM, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -86,12 +87,12 @@ space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 38 refusals comprise 23 invalid-file
-controls and 15 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+Source hashes were unchanged. The 37 refusals comprise 23 invalid-file
+controls and 14 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
 panel CATProduct, multi-component Fusion, stale SolidCraft, required
 3MF extensions, the CATIA spur gear, robot part 3
-and NX MTC plate and box, plus the panel and 17-face
-CATParts and both Creo 9 bars. A refusal checks
+and NX MTC plate and box, plus the panel CATPart
+and both Creo 9 bars. A refusal checks
 the boundary, not format support.
 
 For exact-size binary STL, #143 reads up to 1,024 triangles at once.
@@ -1253,6 +1254,13 @@ passed 103 Rust, 20 Python and 23 native tests.
   section leader 301 without that selection array. All 36 store
   `active_opt` zero. Neither that value nor an absent selection array
   establishes that the solid is visible. No new preview admission.
+  All 36 also have identical immediate topHiddenItems and topShownItems
+  tokens. The first named saved_operation is 3 for .BLACK_HOLE (23)
+  or 7 for .SHOWN_ANNOTATIONS (13). Across the eight Creo 9 bars the
+  remaining 13 layer rows consistently carry 1 before the final
+  default-type and attribute fields. A layout probe detected 336
+  substitutions. This does not map those codes to Toolkit display
+  states or show whether isolation overrides the body.
 - **CAD-12 — Creo primitive records:** unlike `DispDataTable`, all 22
   `SolidPrimdata` and `SolidPersistTable` sections passed their stored
   checksums and expanded to the declared lengths. Five parts had no
@@ -1332,7 +1340,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   mesh bytes. All 286 further history, parameter and secondary-key trials
   were refused. Six truncations and closed cancellation pipe returned no
   mesh. No inferred thread teeth, native dimensions or new GUI checks.
-- **CAD-12 — mixed 17-face PBL part, diagnostic only:** 778 triangles
+- **CAD-12 — mixed 17-face PBL part (#165):** 778 triangles
   with 2,334 paired directed segments. Four binary32 encoding passes
   match all but four curved samples using rounded positions. On the
   sphere, latitude ±9π/26 and longitude ±π/7 reproduce the four
@@ -1421,12 +1429,22 @@ passed 103 Rust, 20 Python and 23 native tests.
     along the loop after applying face sense. All loops close and all
     222 bit flips failed. The display has 20 circle, 16 line and one
     empty edge support (357, checked separately above).
-  - **Offline prototype only:** a copied Rust mesh decoder accepted the
+  - Before integration a copied Rust mesh decoder accepted the
     packed 778 triangles (391 distinct positions, 2,334 paired directed
     segments, minimum normal cosine 0.98646), without measurement
-    authority. This is not a loader result. The separate probes still
-    need a bounded reader, carrier-frame checks, integrated mutation
-    tests and regression checks before enabling this profile.
+    authority. The #165 packaged reader produced the identical packet
+    and the asynchronous loader now opens it. The bounded reader checks
+    compressed plane and cylinder bases, cone and sphere frames,
+    joint and endpoint records, all locator bindings and loop senses.
+    Of 4,650 integrated changes, 4,262 failed, 383 retained identical
+    bytes and five changed signs at zero or near zero (maximum absolute
+    output scalar change below 4e-16). Separately, all 222 loop-bit
+    changes failed. Metadata tests refused 16,576 CATMFBRP bit flips,
+    2,536 visual bit flips and 272 locator or face swaps. All 14 NIST
+    outcomes and both supplied CATPart packets held, 182 damaged
+    originals and six truncations failed, and cancellation produced
+    no mesh. Package: 216 Rust and 197 Python tests passed. No GUI
+    verification during recovery; no native measurement authority.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
