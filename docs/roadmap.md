@@ -1342,10 +1342,24 @@ passed 103 Rust, 20 Python and 23 native tests.
   physical partition. All 40 single-byte extent changes failed.
   - Tool 4 lists Pad 44 and material String 60. The current Pad owns
     Solid 45; profile 52 names sketch 16 under group 3. The tool has a
-    mesh appearance without a global override. The scene and effective
-    visibility still need a combined check. A diagnostic graph and
-    visual pass rejected 167 graph and 194 visual changes but accepted
-    35 and 126 respectively; check their roles before admission.
+    mesh appearance without a global override. A follow-up diagnostic
+    binds secondary references to nine child definitions, including
+    three compact keys, and checks storage selectors independently of
+    ownership. All 202 sampled graph changes now fail. Of 320 visual
+    edits, 292 fail; the 28 accepted changes are confined to four
+    numeric offsets on two hidden sketch constraints.
+  - The visible scene runs 2 → 4 → 44 → 840. Group 3 has a disabled
+    frame and no children. All 2,424 bit flips outside the empty
+    group's sphere and the tool's 15 appearance floats failed. Three
+    additional displays corroborate the repeated slot layout: the
+    first list follows representation order, the fourth starts with
+    the surface slot then lists non-base construction slots, and the
+    fifth repeats just the surface slot. All 1,696 single-bit roster
+    edits failed. A contrasting file lists 15147 instead of displayed
+    12259 in the fourth list and has no fifth-list entry; do not
+    generalize the rule to that layout or infer visibility from it.
+    The combined offline scene, graph and geometry check returned
+    a 1,061-byte mesh unchanged by six anonymous-range edits.
   - CGM bodies 718 and 840 reference solid 732. The bottom face
     reuses plane 166 and four sketch curves; their parameter payloads
     match the upper four on plane 775. Checked six loops against the
@@ -1354,7 +1368,8 @@ passed 103 Rust, 20 Python and 23 native tests.
     20 × 15 × 0.1 mm box (607 mm², 30 mm³ before display rounding).
     The diagnostic rejected 892 individual CGM changes. One side
     origin differs by five binary64 steps; do not widen the centered
-    Pad limits. No production admission or native measurements.
+    Pad limits. Still verify the individual side parameter curves
+    and their endpoints. No production admission or native measurements.
 - **CAD-12 — PBL sleeve, initial blocker (resolved in #159):** in `42/424/424_07.CATPart`
   the Shaft output feeds two successive Thread features. Allocation
   37640 selects six native faces. All 184 triangles pair, but radial
