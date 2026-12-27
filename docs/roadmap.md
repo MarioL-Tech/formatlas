@@ -52,7 +52,7 @@ source bytes. No window is created. The desktop gate is still open.
 | Deliverable | Evidence checked | Remaining gate |
 | --- | --- | --- |
 | Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: #123–125, #162. The toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles; the load-cell contact loaded six leaves and 6,292 triangles. | BALL-E still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
-| Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06, #129 stepped support (348 triangles) and #165 direct Solid (778 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
+| Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06, #129 stepped support (348 triangles), #165 direct Solid (778 triangles) and #168 one-sided Pad (12 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
 | Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`, `src/sldasm/inventory.rs`. Checked measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume, loaded and saved trees and grouped CSV. | Check export dialogs, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
 | Faster assembly loading and interaction | `src/step.rs` and `src/model/pick.rs`: #126–127 benchmarks below. Package tests covered clipped and displaced picks and exact stream length. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness and interleaved meshes. |
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
@@ -78,7 +78,8 @@ seal returned 24,576 triangles. At #156 all 106 outcomes held and the
 added rear cover returned 17,624 triangles. At #157 all 107 outcomes held
 and the connecting rod returned 1,320 triangles with no measurement source.
 With the #165 helper the #164 loader changed only the 17-face CATPart
-from refusal to 778 triangles. Of 110 jobs, 52 returned indexed meshes
+from refusal to 778 triangles. At #168 all 110 previous outcomes held
+and the one-sided Pad opened. Of 111 jobs, 53 returned indexed meshes
 including the paired-pattern IAM, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
@@ -1335,7 +1336,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   targeted alterations and eight truncations. Changes to secondary
   list tokens are not covered by the owner check. Rechecked 14 NIST,
   both supplied and 23 other public outcomes. No general Pad support.
-- **CAD-12 — PBL thin Pad, offline only:** at the same revision,
+- **CAD-12 — PBL thin Pad (#168):** at the same revision,
   `47/473/473_02.CATPart` has 49 named records and two anonymous
   ranges (636 and 294 bytes), both starting at logical zero. Walking
   the duplicated descriptors and child tables accounts for the complete
@@ -1374,9 +1375,17 @@ passed 103 Rust, 20 Python and 23 native tests.
     and lifted endpoint pairs (largest discrepancy 4.45e-15 mm,
     rounded up). The eight native vertices each join three endpoint
     records. The diagnostic rejected 234 scalar changes of 0.001 and
-    124 changes to edge and corner records. Integrating these checks
-    with the reader and its regression suite remains outstanding.
-    No production admission or native measurements.
+    124 changes to edge and corner records.
+  - The packaged reader matches the prototype byte for byte. Verified
+    the packed normals and directed segments, area 606.999977 mm² and
+    volume 29.9999993 mm³. These are test comparisons, not measurements
+    offered by the viewer. Rejected 840 scalar edits, 109 surface-table
+    swaps and all 28 paired vertex-label and coordinate swaps.
+    A separate one-bit-per-byte sweep of the part metadata, CGM and
+    display payloads gave 9,403 refusals and 12,105 identical outputs.
+    Checked 14 NIST and both supplied CATParts, 182 damaged originals,
+    six truncations and cancellation. All 422 package tests passed.
+    No graphical verification during recovery.
 - **CAD-12 — PBL sleeve, initial blocker (resolved in #159):** in `42/424/424_07.CATPart`
   the Shaft output feeds two successive Thread features. Allocation
   37640 selects six native faces. All 184 triangles pair, but radial
