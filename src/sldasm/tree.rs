@@ -126,7 +126,7 @@ pub(super) struct References {
     pub suppressed: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Row {
     model: Id,
     pub parent: Option<usize>,
@@ -764,6 +764,80 @@ mod tests {
         assert!(!first.inherited_hidden && !first.inherited_suppression);
         assert!(!visible.hidden && !visible.suppressed && visible.virtual_part);
         assert!(direct.hidden && !direct.suppressed && !direct.virtual_part);
+    }
+
+    #[test]
+    fn occurrence_export_links_each_copy_to_its_parent_and_saved_parts_group() {
+        let mut tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        tree.rows[1].name = "  =1,2".into();
+        tree.rows[1].file = "@Pin.sldprt".into();
+        tree.rows[1].configuration = "+Long".into();
+        tree.configuration = "-Main".into();
+        let snapshot = crate::sldasm::Occurrences::snapshot(&tree);
+        drop(tree);
+        let bytes = snapshot.csv().unwrap();
+        let mut reader = csv::Reader::from_reader(bytes.as_slice());
+        let rows = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(
+            rows[0].iter().collect::<Vec<_>>(),
+            [
+                "1",
+                "",
+                "Assembly",
+                "Sub-1",
+                "Sub.sldasm",
+                "Sub config",
+                "",
+                "true",
+                "true",
+                "true",
+                "false",
+                "true",
+                "'-Main",
+                "true",
+            ]
+        );
+        assert_eq!(
+            rows[1].iter().collect::<Vec<_>>(),
+            [
+                "2",
+                "1",
+                "Part",
+                "'  =1,2",
+                "'@Pin.sldprt",
+                "'+Long",
+                "1",
+                "true",
+                "true",
+                "false",
+                "true",
+                "false",
+                "'-Main",
+                "true",
+            ]
+        );
+        assert_eq!(
+            rows[3].iter().collect::<Vec<_>>(),
+            [
+                "4",
+                "3",
+                "Part",
+                "Pin-3",
+                "Pin^Top.sldprt",
+                "Long",
+                "1",
+                "false",
+                "false",
+                "false",
+                "true",
+                "false",
+                "'-Main",
+                "true",
+            ]
+        );
+        assert_eq!(&rows[4][1], "");
+        assert_eq!(&rows[4][6], "1");
     }
 
     #[test]

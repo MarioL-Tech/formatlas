@@ -23,6 +23,7 @@ pub(crate) fn csv_text(value: &str) -> String {
 pub enum ExportTarget {
     Components(Inventory),
     SavedParts(crate::sldasm::Inventory),
+    SavedTree(crate::sldasm::Occurrences),
     PdfPage(usize),
     AnnotatedPdf(usize, Vec<crate::ink::Stroke>),
     AnnotatedImage(Vec<crate::ink::Stroke>),
@@ -34,13 +35,17 @@ impl ExportTarget {
         match self {
             Self::PdfPage(_) | Self::AnnotatedPdf(..) | Self::AnnotatedImage(_) => "png",
             Self::DxfModelSpace => "svg",
-            Self::SavedParts(_) | Self::Components(_) => "csv",
+            Self::SavedParts(_) | Self::SavedTree(_) | Self::Components(_) => "csv",
         }
     }
 
     fn description(&self) -> String {
         match self {
             Self::Components(_) => "Export the loaded component tree as CSV, including hidden rows and current visibility. Not a manufacturing BOM.".into(),
+            Self::SavedTree(_) => concat!(
+                "Export every saved occurrence and its parent as CSV. Includes hidden and ",
+                "suppressed references, not current 3D visibility or manufacturing quantities."
+            ).into(),
             Self::SavedParts(_) => concat!(
                 "Export all saved part references as CSV, including hidden, ",
                 "suppressed and excluded copies. Not a manufacturing BOM."
@@ -72,6 +77,7 @@ impl ExportTarget {
             Self::AnnotatedImage(_) => format!("{stem}-marked.png"),
             Self::DxfModelSpace => format!("{stem}.svg"),
             Self::SavedParts(_) => format!("{stem}-saved-parts.csv"),
+            Self::SavedTree(_) => format!("{stem}-saved-tree.csv"),
             Self::Components(_) => format!("{stem}-components.csv"),
         }
     }
@@ -102,6 +108,7 @@ impl ExportTarget {
             }
             Self::DxfModelSpace => loaders::dxf_svg(source)?,
             Self::SavedParts(inventory) => inventory.csv()?,
+            Self::SavedTree(tree) => tree.csv()?,
             Self::Components(inventory) => inventory.csv()?,
         };
         if output.is_empty() {

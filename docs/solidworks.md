@@ -34,13 +34,23 @@ and BOM-excluded references. They are **not** manufacturing quantities.
 Use **Files → Export…** in Structure or 3D to save the complete Parts
 list as a new UTF-8 CSV. The export uses the open tab's saved inventory,
 not the current search, visibility or selection. Group numbers identify
-rows in this export only. The CSV includes part filenames without folders,
+rows in this Parts list. The CSV includes part filenames without folders,
 part and assembly configurations and the assembly's needs-update flag.
 Hidden and suppressed counts include flags inherited from parents.
 Direct BOM exclusions count only flags on the part references themselves.
 The counts can overlap; don't subtract them to calculate order quantities.
 Labels starting with spreadsheet formula markers are prefixed with an
 apostrophe. No linked files are read.
+
+Use **Files → Export saved tree…** for a separate CSV with one row per
+occurrence, including subassemblies. **Parent row** points to the exact
+containing occurrence; it's blank at the top level. **Saved parts group**
+links a part to its Group in the Parts CSV from the same open assembly.
+Subassemblies have no part group. Both exports include all copies, even
+when folded or filtered. Hidden and Suppressed include inherited flags;
+Direct BOM exclusion applies only to that occurrence. These are saved
+reference flags, not the current 3D view. Row and group numbers are not
+stable identifiers across revisions.
 
 Search by filename, instance or configuration. A match keeps the
 whole group's count. Select a part and use **◀** and **▶** to step
