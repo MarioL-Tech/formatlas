@@ -602,6 +602,41 @@ class AssemblyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 flat.projections(native, dict(decode_report=dict(losses=bad)))
 
+        single = dict(warning, message="1 assembly constraint(s) keep their native records; first: "
+                      + first[0].replace("segment-72", "segment-41"))
+        projected = dict(decode_report=dict(losses=[single, other]))
+        self.assertEqual(flat.projections(native, projected, contact=True)["decode_report"]["losses"], [other])
+        with self.assertRaises(ValueError):
+            flat.projections(native, report, contact=True)
+        with self.assertRaises(ValueError):
+            flat.projections(native, projected)
+
+    def test_contact_render_order_does_not_reorder_the_saved_transforms(self):
+        parts = {}
+        meta = bytearray(ints(7))
+        for key in range(7):
+            matrix = list(iam.IDENTITY)
+            matrix[7] = key
+            if key:
+                parts[key] = ("part", "ref", tuple(matrix), ())
+            meta.extend(struct.pack("<3I16d16xB23x", int(bool(key)), 0, key, *matrix, 1+bool(key)))
+        self.assertEqual(iam.metadata(bytes(7), meta, parts, contact=True), ([1, 4, 5, 2, 6, 3], True))
+        with self.assertRaises(ValueError):
+            iam.metadata(bytes(7), meta, parts)
+        meta[-1] = 1
+        with self.assertRaises(ValueError):
+            iam.metadata(bytes(7), meta, parts, contact=True)
+
+    def test_contact_short_pose_requires_every_omitted_unit_with_its_sign(self):
+        matrix = (0, -1, 0, 3, 1, 0, 0, 4, 0, 0, 1, 5, 0, 0, 0, 1)
+        self.assertEqual(flat.contact_pose(4, matrix),
+                         struct.pack("<I9d", 0x70028412, 0, 0, 3, 0, 0, 4, 0, 0, 5))
+        for i in (1, 4, 10):
+            changed = list(matrix)
+            changed[i] *= -1
+            with self.assertRaises(ValueError):
+                flat.contact_pose(4, changed)
+
     def test_body_roster_preserves_two_boxes_under_one_occurrence(self):
         def body(key, high):
             return (ints(key, 0x30000002, 1, 1, 0x10000000, key, 1)
