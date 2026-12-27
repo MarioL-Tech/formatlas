@@ -1234,6 +1234,27 @@ passed 103 Rust, 20 Python and 23 native tests.
   vertices match, but the wide sum differs by 14.93 ppm and the
   face-ordered binary32 sum by eight ULPs (limit two). Neither discard
   the disk nor append it to the solid by default.
+  - **CTC-04 face correspondence (offline):** scanning the primary
+    object index for complete matching face sets found just two
+    candidates without assuming the two-slot shift. The 405 face
+    records share suffix 0x84e4; the disk plane has 0x84e6. Each
+    agrees with the corresponding list trailer. This corroborates
+    the separate rosters, not the meaning of the index shift.
+  - Of 405 primary groups, 383 matched uniquely by native endpoints
+    within 0.000031 mm. For the other 22, the alternative group's
+    worst carrier error exceeded 24 mm. All 405 surface kinds matched.
+    All 1,395 points farther than 0.000031 mm from their cylinders
+    lie inside unique display chords of native neighbors: 1,248 on
+    cone boundaries, 122 on torus boundaries and 25 on sphere
+    boundaries. Maximum point-to-chord distance was 0.000034 mm.
+    Each chord has a reverse two-segment path; one endpoint differs
+    only in Z by less than 1e-15 mm. Removing each intermediate point
+    broke the corresponding path. No display vertices were changed.
+  - Summing in FastLoad face order instead missed by 194 ULPs on
+    CTC-04 and 29 on the supported CTC-03 control. Retain the current
+    area check. The chord comparison explains only 89 of 95 outliers
+    on FTC-08; six remain in cylinder groups 188 and 200. FTC-11
+    also has shared off-surface points and incomplete reverse paths.
 - **CAD-12 — NX MTC plate and box:** all 30 triangles in the plate's
   second JT document exactly repeat three complete primary groups
   (161, 165, 166) with matching winding. Three corner normals differ
