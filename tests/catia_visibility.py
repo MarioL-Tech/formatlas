@@ -1,13 +1,15 @@
 """Synthetic, stdlib-only CATPrtCont visibility tests."""
 
 from pathlib import Path
+from struct import pack
 import sys
 import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.catia_visibility import (_PLACED_HEADER, _R21_HEADER, _Reader, _graph_fields, _material_row,
-                                    _unique_entities, check_visibility)
+from tools.catia_cgm import Shell
+from tools.catia_visibility import (_PLACED_HEADER, _R21_HEADER, _Reader, _graph_fields, _linked_brp,
+                                    _linked_visual, _material_row, _unique_entities, check_visibility)
 
 
 NAMES = ('CATCatalogManager', 'catalogManager', 'catalogLinks', '',
@@ -739,6 +741,229 @@ class SplitVisibility(unittest.TestCase):
                         {'root_class': 'MechanicalTool'}):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 check_visibility(split_fixture(**invalid), PATH, sibling=28)
+
+
+class LinkedVisibility(unittest.TestCase):
+    @staticmethod
+    def brp_fixture():
+        # Synthetic allocation addresses and feature cookies, not captured CAD bytes.
+        class Layout(Shell):
+            def __init__(self):
+                self.records = {}
+                self.senses = dict.fromkeys(range(200, 217), 1)
+                self.carriers = dict.fromkeys(self.senses, 900)
+
+            def add(self, addr, kind, *targets, flag=3):
+                relative = bytearray([128+len(targets)])
+                for target in targets:
+                    delta = target-addr-1 if target > addr else addr-target
+                    if delta < 64:
+                        relative.append(4*delta + (3 if target > addr else 1))
+                    else:
+                        relative.append((8 if delta >= 256 else 4) + (2 if target > addr else 0))
+                        relative.extend(delta.to_bytes(2 if delta >= 256 else 1, 'little'))
+                self.records[addr] = flag, kind, bytes(relative)
+
+        layout = Layout()
+        keys = {k: word(k*234) for k in (3, 5, 7, 27, 28)}
+        prefix = pack('<HBII', 13, 1, 40, 5)
+        owners = b''
+        children = b''
+
+        def row(kind, i, body):
+            return pack('<HII', kind, i, len(body)) + body
+
+        def add_datum(face, plane):
+            layout.add(face, 95, 1, face+1, flag=131 if plane else 3)
+            edges = range(face+2, face+6)
+            layout.add(face+1, 98, *(target for edge in edges for target in (1, edge)), 1)
+            for edge in edges:
+                layout.add(edge, 94)
+            return edges
+
+        for i, feature, body, first, cookie in ((1, 3, 3, 2, '800e0800'), (7, 5, 41, 8, 'c0aa0800'),
+                                               (13, 7, 79, 14, 'd0d10800'), (30, 27, 121, 31, '585c0a00'),
+                                               (40, 28, 191, 42, 'd89a0a00')):
+            if feature < 9:
+                face = body+2
+                layout.add(body, 91, body+1, flag=19)
+                layout.add(body+1, 97, face)
+                targets = (face, *add_datum(face, True))
+                locators = (bytes(10), *(b'\0\0\0\5\0\1\0\0\0' + bytes((label,)) + bytes(5)
+                                         for label in b'2345'))
+            elif feature == 27:
+                faces = (123, 132, 141)
+                layout.add(body, 91, body+1, flag=19)
+                layout.add(body+1, 97, *faces)
+                targets = []
+                for face in faces:
+                    edges = add_datum(face, False)
+                    targets.extend((face, edges[1], edges[2]))
+                locators = tuple(b'\0\0\0\5\0\1\0\0\0' + bytes((label,)) + b'\0\0\1\0\0'
+                                 for label in b'145267389')
+            else:
+                layout.add(191, 91, 192, flag=19)
+                layout.add(192, 101, 193)
+                layout.add(193, 96, 194)
+                layout.add(194, 97, *layout.senses)
+                for face in layout.senses:
+                    layout.add(face, 95, layout.carriers[face])
+                targets = tuple(reversed(layout.senses))
+                locators = tuple(b'\0\0\0\4\0' + word(number) + b'\0\0\1\1\0' + word(59)
+                                 for number in range(17, 0, -1))
+            n = len(targets)
+            owners += row(2, i, b'\0' + keys[feature] + bytes.fromhex(cookie) + b'\4\0' + word(feature)
+                          + bytes((feature >= 27,)) + word(n) + b''.join(map(word, range(first, first+n)))
+                          + b'\0\0\1\0\4\0' + word(body) + bytes(6))
+            for j, (locator, target) in enumerate(zip(locators, targets, strict=True)):
+                children += row(3, first+j, word(i) + locator + b'\1\0\4\0' + word(target) + b'\0')
+        trailer = bytes.fromhex('000000000200000005003b0000001000000001000400030000000100000002003238'
+                                '0500540000000f000000010004000e0000000100000001003001005400000000000000')
+        return prefix + owners + word(41) + children + trailer, layout, keys
+
+    def test_brp_refuses_every_changed_byte_and_wrong_roster(self):
+        brp, layout, keys = self.brp_fixture()
+        _linked_brp(brp, layout, keys)
+        for i, byte in enumerate(brp):
+            with self.subTest(offset=i), self.assertRaises(ValueError):
+                _linked_brp(brp[:i] + bytes((byte ^ 1,)) + brp[i+1:], layout, keys)
+        for changed in (brp[:-1], brp + bytes(1)):
+            with self.assertRaises(ValueError):
+                _linked_brp(changed, layout, keys)
+        for feature in keys:
+            with self.subTest(feature=feature), self.assertRaises(ValueError):
+                _linked_brp(brp, layout, keys | {feature: word(0)})
+        layout.senses = dict(reversed(tuple(layout.senses.items())))
+        with self.assertRaises(ValueError):
+            _linked_brp(brp, layout, keys)
+
+    VISUAL_NAMES = ('VPGlobal', 'FromArtToShape', 'VPMesh', 'VPLine', 'FeatureForColor')
+
+    @classmethod
+    def visual_fixture(cls, names):
+        groups = [b'\x81'] * 79
+
+        def group(k, *packets):
+            groups[k-1] = bytes((0x81+len(packets),)) + b''.join(
+                sel(cls.VISUAL_NAMES[i], names=names) + bytes.fromhex(raw) for i, raw in packets)
+
+        for k in (3, 5, 7):
+            group(k, (0, '8ee9840900'), (1, '8382'))
+        group(9, (0, '8ee9840000'), (2, '8eeb840183aad6'))
+        group(27, (3, '8ee9840801'), (0, '8eea84cdff00'))
+        group(28, (0, '8ee9840100'), (1, '8382'), (2, '8ee88400'))
+        for k in range(29, 78, 3):
+            group(k, (4, '81'), (2, '8eeb8401d2d2ff'))
+        return b''.join(groups)
+
+    def test_linked_visual_uses_exact_compact_packets(self):
+        names = self.VISUAL_NAMES
+        features = range(29, 78, 3)
+        raw = self.visual_fixture(names)
+        _linked_visual(_Reader(raw), names, range(1, 80), features)
+        for i, byte in enumerate(raw):
+            for bit in range(8):
+                with self.subTest(offset=i, bit=bit), self.assertRaises(ValueError):
+                    _linked_visual(_Reader(raw[:i] + bytes((byte ^ (1 << bit),)) + raw[i+1:]),
+                                   names, range(1, 80), features)
+
+    @classmethod
+    def prt_fixture(cls, keys, *, current=9, feature_parent=28, locator_num=17, locator_token=0,
+                    root_extra=b'', tool_key=28):
+        names = NAMES + cls.VISUAL_NAMES[1:] + (
+            'GSMPlane', 'GSMInternal', 'DefaultValuesBag', 'MechanicalPartProperties', 'AxisSystem',
+            'VOLUME', 'AREA', 'MASS', 'LENGTH', 'Real', 'FeatureRSUR', 'BrpRsur', 'ShortBrpLocation',
+            '_PartProperties', '_DefaultValuesObject', '_ReferencePlanes', 'CurrentFeature', 'TypeObject',
+            'ResultOUT', 'Volume', 'WetArea', 'Mass', 'ResultIN', '_Coord', 'Label', '_Support',
+            '_Label', '_SpecList')
+        table, graph = [], []
+
+        def key(name):
+            return sel(name, names=names)
+
+        def ref(i):
+            return bytes((0x81+i,))
+
+        def scalar(name, value):
+            return key(name) + ref(value)
+
+        def members(name, ids, tokens=()):
+            return key(name) + ref(len(ids)) + b'\x81' + b''.join(
+                ref(i) + (b'\x80' + word(i*43) if i in tokens else b'\x81') for i in ids)
+
+        def node(kind, parent, fields=b'', *, store=False, loc=None):
+            k = len(table)+1
+            suffix = b'\x80' + word(k*21) + b'\x92'
+            if k in (27, 28):
+                suffix += b'\x82'
+            suffix += b'\x80' + word(k*43)
+            if k in keys:
+                suffix += b'\x80' + keys[k]
+            if kind == 'FeatureRSUR':
+                suffix = suffix[:6] + ref((k-29)//3+1) + suffix[7:]
+            suffix += b'\x03\x82'
+            if loc is None:
+                table.append(entity(k, kind, suffix, names=names))
+            else:
+                tag = key(kind)
+                address = f'2(E,*{loc:X})'.encode('ascii')
+                value = (key('_Label') + b'\xa3\xe8\xe0\x0a\x37' + ref(len(address)) + b'\x81' + address + b'\xfe'
+                         + key('_SpecList') + b'\x82\xe9\xe0\x17\x08\x37\xfe\xfe\xfe')
+                table.append(frame(5, b'\0' + frame(6, b'\0\x04' + tag*2 + b'\xea' + word(k) + suffix)
+                                   + frame(7, value) + b'\x80' + word(k*21-1) + b'\x92'))
+            head = (b'\x04\x01\x82' if parent is None else
+                    bytes((0x54 if store else 0x14, 1, 0x82)) + ref(parent) + (b'\x83' if store else b''))
+            graph.append(frame(9, (b'\x01\x34' if k == 1 else head) + frame(10, fields + b'\xfe')))
+
+        node('CATCatalogManager', None)
+        root = (3, 5, 7, 9, 11, 27)
+        node('MechanicalPart', None, scalar('_PartProperties', 11) + members('_FtrList', root, root)
+             + scalar('_DefaultValuesObject', 10) + members('_ReferencePlanes', (3, 5, 7))
+             + scalar('CurrentFeature', current) + scalar('MainTool', 9) + root_extra)
+        for k in (3, 5, 7):
+            node('GSMPlane', 2, scalar('TypeObject', k+1), store=True)
+            node('GSMInternal', k)
+        node('MechanicalTool', 2, members('_FtrList', (28,), (tool_key,)) + scalar('ResultOUT', 28))
+        node('DefaultValuesBag', None)
+        node('MechanicalPartProperties', 2, members('_FtrList', (12, 14, 13)) + scalar('Volume', 12)
+             + scalar('WetArea', 13) + scalar('Mass', 14) + key('ResultIN') + b'\xfd' + ref(9) + key('ResultOUT'),
+             store=True)
+        for kind in ('VOLUME', 'AREA', 'MASS'):
+            node(kind, 11, store=True)
+        axis = range(15, 27)
+        for k in axis:
+            node('LENGTH' if k < 18 else 'Real', 27)
+        node('AxisSystem', 2, members('_Coord', axis, (18, 22, 26)) + members('_FtrList', axis), store=True)
+        features = range(29, 78, 3)
+        node('Solid', 9, members('_FtrList', features), store=True)
+        for number, k in enumerate(features, 1):
+            node('FeatureRSUR', feature_parent if k == 77 else 28, scalar('Label', k+1), store=True)
+            node('BrpRsur', k, scalar('_Support', k+2))
+            spec = members('_SpecList', (28,)) if not locator_token else key('_SpecList') + b'\x82\x81\x9d\x82'
+            node('ShortBrpLocation', k+1, spec, loc=number if k != 77 else locator_num)
+        body = (frame(12, b'') + ref(79) + frame(4, b''.join(table) + b'\xde') + frame(8, b''.join(graph))
+                + frame(11, cls.visual_fixture(names)) + b'\xfe')
+        return _R21_HEADER[:-1] + b'\5' + word(len(_R21_HEADER)+4+len(body)) + body + catalog(names)
+
+    def test_linked_graph_requires_current_tool_and_each_locator_parent_and_token(self):
+        brp, layout, keys = self.brp_fixture()
+
+        def check(**changes):
+            return check_visibility(self.prt_fixture(keys, **changes), [2, 9, 28], r21=True, linked=(brp, layout))
+
+        self.assertIsNone(check())
+        for changed in (dict(current=28), dict(feature_parent=27), dict(locator_num=16), dict(locator_token=1),
+                        dict(root_extra=b'\xfe'), dict(tool_key=27)):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                check(**changed)
+
+    def test_linked_profile_cannot_use_another_visibility_path(self):
+        brp, layout, _ = self.brp_fixture()
+        for options in (dict(linked=(brp, layout)), dict(r21=True, linked=(brp, object())),
+                        dict(r21=True, linked=(brp, layout), sleeve=True),
+                        dict(r21=True, linked=(bytearray(brp), layout))):
+            with self.subTest(options=tuple(options)), self.assertRaisesRegex(ValueError, 'invalid linked CATIA'):
+                check_visibility(fixture(), [2, 9, 28], **options)
 
 
 if __name__ == '__main__':

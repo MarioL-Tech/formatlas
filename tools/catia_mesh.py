@@ -10,6 +10,7 @@ import struct
 from catia_cgm import (ChamferRing, CompactRing, RootRing, Shell, Sleeve, SmallRootRing, Socket, Support,
                        check_normal, check_ring, references)
 from catia_visibility import check_visibility
+from catia_linked import LinkedSolid
 
 
 def require(condition):
@@ -517,6 +518,34 @@ def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
     return main[h+84:end], surf, layout, False
 
 
+def linked_scene(outer, display, main, surf):
+    """One direct Solid with per-face locators, not an operation history."""
+    data = one(s for name, s in outer if name == "Data")
+    keys = (b"CATPrtCont", b"CGMGeom", b"CATMFBRP", b"CATSeeBodyCont", b"CATCGRCont")
+    ids = [one(declarations(data, key)) for key in keys]
+    part, geom, names, _, graphics = ids
+    require(ids == sorted(ids) and [le(data, i-28) for i in ids] == [2, 3, 4, 5, 6]
+            and content(outer, data, graphics, storage_only=True) == display)
+    g = content(outer, data, geom, storage_only=True)
+    require(g[0] == 1 and le(g, 1) == len(g)-5 and g[5:49] == (b"\x12\0\0\0" + b"2011Spring@3ds.com")*2
+            and g[53:67] == bytes.fromhex("0182f908bf1701a8067a4f000000")
+            and len(g) == 71+le(g, 67)+325)
+    layout = LinkedSolid(g, allocation_records(g, 71), 191)
+    radius = math.hypot(*((hi-lo)/2 for lo, hi in layout.bounds))
+    center = tuple((hi+lo)/2 for lo, hi in layout.bounds)
+    sphere = FRAME + struct.pack("<x5f", radius, 0., *center)
+    for pos, key in zip((9, 56, 103, 155), (2, 9, 28, 191)):
+        require(main[pos:pos+32] == sphere + struct.pack("<I", key))
+        if key in (2, 9):
+            require(main[pos+32:pos+47] == bytes.fromhex("ff03010000ff010000000062003004"))
+    require(main[135:148] == bytes.fromhex("ff03010000ff010000000095ff")
+            and main[152:155] == b"\0\x30\4" and le(main, 148)+152 == len(main)
+            and main[-4:] == struct.pack("<f", 1.))
+    brp = content(outer, data, names, storage_only=True)
+    check_visibility(content(outer, data, part), [2, 9, 28], r21=True, linked=(brp, layout))
+    return main[187:-4], surf, layout, False
+
+
 def representation(data):
     require(len(data) >= 16)
     special = data[be(data, 8)+66:be(data, 8)+72] == struct.pack(">HI", 106, 1)
@@ -538,6 +567,8 @@ def representation(data):
     box_pad = special and count == 1 and main[6:9] == b"\0\0\4" and le(main, 47) == 2
     if special and not box_pad:
         require(count == 1)
+        if slots == (191,) and main[6:9] == b"\0\0\4" and le(main, 47) == 1:
+            return linked_scene(outer, display, main, surf)
         if main[196:205] == b"\5\0\0\0\0\x62\0\0\4":
             return ring_scene(outer, display, main, surf, slots[0], profile=Sleeve)
         if main[41:48] == b"\xff\3\1\1\1\0\1":
@@ -926,7 +957,10 @@ def carrier_axis(x, y, value, layout):
 def check_face(surf, pos, cells, frame, points, compact, layout=NO_DATUM):
     """Match the saved display against the parallel analytic face roster."""
     length, zero, marker, kind = struct.unpack_from("4B", surf, pos+4)
-    if layout in (PLACED, DRILLED, PAD) or isinstance(layout, Shell):
+    if isinstance(layout, LinkedSolid):
+        carrier = layout.carriers[le(surf, pos)]
+        require(kind == layout.records[carrier][1]+11 and (kind == 0x32) == (frame is not None))
+    elif layout in (PLACED, DRILLED, PAD) or isinstance(layout, Shell):
         require((kind in (0x32, 0x33) or ((layout == DRILLED or isinstance(layout, ChamferRing)) and kind == 0x34))
                 and (kind == 0x32) == (frame is not None))
     if layout == TOOL:
@@ -935,7 +969,7 @@ def check_face(surf, pos, cells, frame, points, compact, layout=NO_DATUM):
         require(kind == 0x32 and length == 2 and frame is not None)
     if compact and length == zero == 0:
         kind = None  # freeform: bounds only, never infer an analytic surface
-    elif layout == TOOL and kind == 0x35:
+    elif (layout == TOOL or isinstance(layout, LinkedSolid)) and kind == 0x35:
         require((length, zero, marker) == (18, 0, 0x33))
     else:
         require(zero == 0 and marker == 0x33 and length == {0x32: 2, 0x33: 26, 0x34: 26, 0x38: 30}.get(kind))
@@ -1028,7 +1062,7 @@ def edge_support(surf, pos, line, boundaries, circles, layout):
             if layout:
                 tolerance = max(tolerance, coordinate_roundoff(circle[:3], layout))
             require(math.isfinite(circle[3]) and circle[3] > 0)
-            if layout == TOOL:
+            if layout == TOOL or isinstance(layout, LinkedSolid):
                 require(all(rounded_distance(p, circle[:3], circle[3]) for p in line))
             else:
                 require(all(abs(math.dist(p, circle[:3]) - circle[3]) <= tolerance for p in line))
@@ -1087,6 +1121,8 @@ def check_edges(rep, pos, points, boundaries, surf, support, width, layout, face
             require(tag not in tags)
             tags.add(tag)
             start = support
+            if isinstance(layout, LinkedSolid):
+                layout.polyline(tag, line, boundaries[line[0], line[1]], surf, start, kind)
             support = edge_support(surf, support, line, boundaries, circles, layout)
             if isinstance(layout, Shell):
                 native_edges[tag] = (surf[support-2], surf[support-1], line[0], line[-1],
@@ -1566,13 +1602,14 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     chamfer = isinstance(layout, ChamferRing)
     small_root = isinstance(layout, SmallRootRing)
     sleeve = isinstance(layout, Sleeve)
-    shell = socket or stepped or chamfer or sleeve
+    linked = isinstance(layout, LinkedSolid)
+    shell = socket or stepped or chamfer or sleeve or linked
     require((shell or layout in (NO_DATUM, RING, DRILLED, PLACED, TOOL, PLANAR, PAD)) and (not mixed or layout)
             and (layout not in (DRILLED, PLACED, TOOL) or mixed))
     planar = layout == PLANAR
     pad = layout == PAD
     require(not ((planar or pad or shell) and mixed))
-    points, start = positions(rep, mixed, planar=planar, pad=pad or sleeve or isinstance(layout, CompactRing),
+    points, start = positions(rep, mixed or linked, planar=planar, pad=pad or sleeve or isinstance(layout, CompactRing),
                               support=stepped)
     tags = [] if shell else None
     normals = packed_normals(rep, start, short=pad or sleeve, tags=tags, support=stepped or chamfer) if layout and not planar else []
@@ -1592,6 +1629,11 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
     if sleeve:
         require(width == 1 and len(set(points)) == len(points) == 92
                 and [len(cells) for cells, _ in faces] == [46, 46, 26, 26, 20, 20])
+    if linked:
+        require(width == 2 and len(points) == 451 and len(set(points)) == 391 and len(normals) == 449
+                and [len(cells) for cells, _ in faces] ==
+                [43, 43, 4, 3, 19, 73, 3, 19, 33, 32, 30, 30, 54, 27, 27, 169, 169])
+        layout.check_bounds(points)
     if pad:
         require(len(faces) == 6 and len(set(points)) == len(points))
     if layout == PLACED:
@@ -1620,6 +1662,8 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
             samples = {points[i] for triangle in cells for i in triangle}
             layout.face(previous, frame, surfaces[-1], samples,
                         1 if surf[next_face-1] == 1 else -1)
+            if linked and surfaces[-1]:
+                layout.normals(previous, surfaces[-1], cells, points, tags, normals)
             if stepped and surfaces[-1]:
                 layout.stations(surfaces[-1], cells, points, tags, normals)
             if ring:
@@ -1637,7 +1681,7 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
                         check_normal(normal, tags[i], normals[i], ring=ring or small_root)
                     if sleeve:
                         layout.normal(points[i], tags[i], normals[i])
-                    elif not (ring or small_root):
+                    elif not (ring or small_root or linked):
                         require(math.dist(normal, normals[i]) < 1e-4)
                 curved.add(i)
         support = next_face
