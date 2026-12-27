@@ -1273,9 +1273,15 @@ passed 103 Rust, 20 Python and 23 native tests.
     independently match it, including the split joins to the sphere.
     No single reversed seam anchor or substitution of another endpoint
     survived (12 and 1,702 trials respectively).
-  - Still refused. The seams do not establish all other trims, including
-    the uneven angular spacing on the radius-2 shoulder. Active history
-    and effective visibility also need independent checks.
+  - Still refused. Edge 357 on the radius-2 shoulder pairs a cylinder
+    line with type-32 plane curve 361. Its eight stations have point,
+    tangent and apparent second derivative arrays. Quintic Hermite
+    interpolation sampled at 1,001 places per span misses the circle
+    by up to 0.000001524 mm. Using half the third parameter as the
+    angular span after the quadrant matches all 18 display positions
+    after rounding; using the second parameter directly misses one.
+    Numerical agreement does not establish that parameter rule or the
+    trim semantics. Active history and visibility still need checks.
 - **CAD-12 — larger CATIA displays, still blocked:** read all face
   packets through the first boundary table in five more NIST scenes.
   CTC-02/04/05 and FTC-07/08 have respectively 112,898, 44,500, 30,214,
