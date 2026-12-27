@@ -433,6 +433,50 @@ class ConversionTests(unittest.TestCase):
             kernel_unknown_records=0, kernel_unknown_surface_faces=0,
         )
 
+    def test_twin_pin_pitch_is_checked_against_independent_offset_and_symmetry(self):
+        pitch = runpy.run_path(str(Path(__file__).parents[1] / "tools/inventor_pitch.py"))
+        check = pitch["_check_centers"]
+        axis = dict(direction=[0, -1], origin=[0, 0])
+        line = dict(start=dict(u=0, v=4), end=dict(u=0, v=-4))
+        centers = {26: (0, 0), 86: (-1.5, 0), 93: (1.5, 0)}
+        check(axis, line, centers, 1.5, 3)
+        for offset, recorded in [(1.4, 3), (1.5, 2.9), (1.4, 2.8)]:
+            with self.assertRaises(ValueError):
+                check(axis, line, centers, offset, recorded)
+        # A translated pair has the right pitch but the wrong symmetry axis.
+        with patch.dict(centers, {86: (-1, 0), 93: (2, 0)}), self.assertRaises(ValueError):
+            check(axis, line, centers, 1.5, 3)
+        with patch.dict(axis, origin=[0.1, 0]), self.assertRaises(ValueError):
+            check(axis, line, centers, 1.5, 3)
+
+    def test_twin_pin_formula_exception_is_only_a_candidate_for_the_checked_layout(self):
+        self.inventor()
+        self.step.update(PLANE=4, CYLINDRICAL_SURFACE=3, CIRCLE=6, ADVANCED_FACE=7,
+                         EDGE_LOOP=12, EDGE_CURVE=6, ORIENTED_EDGE=12, VERTEX_POINT=6)
+        self.model.update(faces=7, edges=6, vertices=6, loops=12, coedges=12, surfaces=7,
+                          curves=6, points=6, pcurves=0, procedural_curves=0, procedural_surfaces=0)
+        self.model.update({"native.inventor.feature_history_states": 2, "native.inventor.history_states": 2,
+                           "design.features": 11, "design.parameters": 8, "design.evaluations": 1,
+                           "design.sketch_constraints": 20, "design.sketch_entities": 17, "design.sketches": 2})
+        note = loss("inventor", "parameter.formula-value-mismatch")
+        note["message"] = ("Transferred 1 Inventor parameter(s) with their stored value as a literal expression: "
+                           "the stored formula does not reproduce the stored value within 1e-9 relative.")
+        note["code"]["value"]["kind"] = "parametric_record_omitted"
+        warnings = [note]
+        for namespace, code, severity, kind in helper["INVENTOR_RSE"]:
+            item = loss(namespace, code, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.append(item)
+        self.source["losses"] = warnings
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(note, dict(message="two unresolved values")),
+                               (note["code"]["value"], dict(kind="geometry_not_transferred")),
+                               (self.step, dict(CIRCLE=5)), (self.model, dict(procedural_curves=1)),
+                               (self.model, {"design.parameters": 9}), (self.source, dict(losses=warnings+[note])),
+                               (self.source, dict(losses=[note, warnings[1], warnings[1]]))]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
     def test_inventor_body_link_requires_complete_diagnostics_and_analytic_faces(self):
         self.inventor()
         self.step.update(PLANE=2, CYLINDRICAL_SURFACE=4)

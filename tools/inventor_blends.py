@@ -295,7 +295,7 @@ def check_terminal_history(design, states, body, features, terminal, identifier=
             base = {"kind": "evaluation", "value": evaluation["id"]}
 
 
-def wrapper_link(native, count):
+def wrapper_link(native, count, *, twin=False):
     """Bind the saved solid without inferring which operation produced it."""
     root, = native["pm_dc_model_roots"]
     segment, = (s for s in native["segment_meta"] if s["kind"] == "pm_brep")
@@ -324,11 +324,12 @@ def wrapper_link(native, count):
     prop, = (p for p in native["pm_dc_feature_properties"] if p["kind"]["form"] == "surface_body")
     wrapper, = native["body_wrapper_links"]
     link = indexed(native["pm_dc_kernel_entity_links"])[wrapper["link"]]
-    require(prop["id"] == wrapper["wrapper"] == f"inventor:pmdc:feature-property#{owner}-8"
-            and prop["segment_token"] == owner and prop["record_ordinal"] == 8
+    number, reference = (6, 3) if twin else (8, 4)
+    require(prop["id"] == wrapper["wrapper"] == f"inventor:pmdc:feature-property#{owner}-{number}"
+            and prop["segment_token"] == owner and prop["record_ordinal"] == number
             and prop["save_version_major"] == link["save_version_major"] == version
             and prop["type_id"] == "474d8790d011f8d10008cabc0663dc09"
-            and prop["kind"]["body"] == wrapper["reference"] == {"index": 4, "qualified": False}
+            and prop["kind"]["body"] == wrapper["reference"] == {"index": reference, "qualified": False}
             and link["id"] == f"inventor:pmdc:kernel-entity-link#{token}-2"
             and link["type_id"] == "21750fccd1112780e38619962259017a"
             and link["segment_token"] == token and link["record_ordinal"] == 2
@@ -337,6 +338,142 @@ def wrapper_link(native, count):
             and active["selected_key"] == 0x80000001+ordinal and link["entity_type"] == active["schema"]
             and link["entity_id"] == key["asm_body_key"] > 0 and key["body_ordinal"] == 0)
     return version, owner, key, active
+
+
+def twin_history(doc):
+    """Both native result lists name the same wrapper, including the join
+    whose neutral target picks are unread for a single-body document."""
+    native, design = doc["native"]["inventor"], doc["design"]
+    _, owner, key, active = wrapper_link(native, 2, twin=True)
+    steps = design["features"][:2]
+    states = native["history_states"]
+    require(active["delta_state"] == 18 and states[0]["ordinal"] == 1 and states[0]["identifier"] == 3)
+    check_terminal_history(design, states, key["body"], steps, 9, 18)
+    def name(kind, i):
+        return f"inventor:design:{kind}#{owner}-{i}"
+    timeline, = design["containers"]
+    require(timeline["value"]["members"] == [
+        {"kind": "feature", "value": name("feature", i)} for i in (*range(13, 20), 21, 10, 52, 11)])
+    props = indexed(native["pm_dc_feature_properties"], "record_ordinal")
+    parameters = indexed(native["pm_dc_parameters"], "record_ordinal")
+    heights = []
+    for i, (step, feature, state, sketch) in enumerate(zip(
+            steps, native["pm_dc_features"], native["feature_history_states"], design["sketches"], strict=True)):
+        number, sid, length, result, after = (11, 52, 110, 120, 13) if i else (10, 21, 37, 47, 3)
+        refs = feature["properties"]["references"]
+        expected = [110, 106, 54, 113, 111, 112, 114, 115] if i else [37, 34, 23, 40, 38, 39, 41, 42]
+        require(len(refs) == 31 and refs[:8] == [dict(index=j, qualified=True) for j in expected]
+                and refs[23] == refs[1] and refs[24:26] == [dict(index=0, qualified=False)]*2
+                and props[length+3]["kind"] == dict(family="extent", form="enumeration", type_value=12, value=1)
+                and all(props[j]["kind"]["form"] == "boolean" and props[j]["kind"]["value"] is False
+                        for j in (length+2, length+4)))
+        collection = props[result]
+        mode = props[refs[0]["index"]-1]
+        require(step["id"] == name("feature", number)
+                and step["suppressed"] == {"kind": "literal", "value": False}
+                and feature["id"] == step["native_ref"] == state["feature"] == f"inventor:pmdc:feature#{owner}-{number}"
+                and feature["record_ordinal"] == number and feature["state"] == 2400
+                and feature["header"]["flags"] == 25088 and feature["header"]["source_index"] == state["source_index"]
+                and state["id"] == f"inventor:pmdc:feature-history-state#{owner}-{number}"
+                and state["status"] == "bound" and state["kind"] == "extrude"
+                and state["body_key"] == state["result_key"] == key["asm_body_key"]
+                and state["state_before"] == (5 if i else 0)
+                and state["state_after"] == {"ordinal": 6 if i else 1, "state_id": after}
+                and refs[26] == {"index": result+1, "qualified": True}
+                and mode["segment_token"] == collection["segment_token"] == feature["segment_token"] == owner
+                and mode["kind"] == dict(family="part_operation", form="enumeration", type_value=5, value=1+2*i)
+                and collection["type_id"] == "ae70680ed14a1e86d76248b03c2a96e1"
+                and collection["kind"] == dict(family="object_collection", form="references", items=dict(
+                    marker=2, metadata=dict(values=[1, 0], width="u32"), references=[dict(index=7, qualified=True)])))
+        op = step["definition"]["operation"]
+        data = op["value"]
+        boolean = data["output"]["boolean"]
+        require(op["kind"] == "extrude" and data["output"]["body"] == {"kind": "solid"}
+                and (boolean == {"kind": "new_body"} if not i else
+                     boolean == dict(kind="apply", op=dict(kind="join"), targets=dict(
+                         kind="selected", at=dict(kind="input"), picks=dict(kind="unread"))))
+                and data["direction"] == dict(kind="profile_normal", reversed=dict(kind="literal", value=False))
+                and data["origin"] == dict(kind="profile_plane")
+                and data["span"] == dict(kind="between", start=dict(kind="at_origin"), end=dict(
+                    kind="amount", value=dict(kind="parameter", value=name("parameter", length))))
+                and parameters[length+1]["model_value"] == 0)
+        require(sketch["id"] == name("sketch", sid) and sketch["owner"] == name("feature", sid)
+                and sketch["plane"]["resolved"] == dict(
+                    origin=dict(x=0, y=sum(heights), z=0), x_axis=dict(x=2*i-1, y=0, z=0),
+                    y_axis=dict(x=0, y=0, z=1-2*i), z_axis=dict(x=0, y=1, z=0))
+                and data["profile"] == dict(at=dict(kind="input"), picks=dict(kind="named", value=[
+                    dict(target=dict(kind="sketch_region", value=dict(sketch=sketch["id"], region=dict(
+                        outer=[dict(entity=name("sketch-entity", e))], holes=[]))))
+                    for e in ((94, 88) if i else (28,))])))
+        heights.append(10*parameters[length]["model_value"])
+    return heights
+
+
+def verify_twin(doc, body, entities):
+    """Compare the saved trims to two independently constrained circular bosses."""
+    from inventor_pitch import check_pitch
+    radius, pin, offset = check_pitch(doc)
+    height, length = twin_history(doc)
+    require(0.001 <= pin < offset and offset+pin < radius <= 10000
+            and 0.001 <= min(height, length) <= max(height, length) <= 10000)
+    g = doc["geometry"]
+    faces, curves, loops, uses, edges = (indexed(g[k]) for k in ("faces", "curves", "loops", "coedges", "edges"))
+    surfaces = {s["id"]: s["geometry"]["value"] for s in g["surfaces"]}
+    check_boundaries(g, faces, surfaces, curves, {}, rod=True)
+    areas = indexed(entities["faces"], "face")
+    # Each cylinder has a top and a bottom circle. The common shoulder
+    # is the only plane with holes. Orient the circles in their own frames.
+    rings = {}
+    patches = {}
+    for x, y, h, r in ((0, 0, height, radius), (-offset, height, length, pin), (offset, height, length, pin)):
+        top, bottom = (x, y+h), (x, y)
+        rings[top], rings[bottom] = (r, 1), (r, -1 if x else 1)
+        patches[frozenset((top, bottom))] = ("cylinder", bottom, math.tau*r*h)
+        if x:
+            patches[frozenset([top])] = ("plane", top, math.pi*r*r)
+    patches[frozenset([(0, 0)])] = ("plane", (0, 0), math.pi*radius**2)
+    patches[frozenset([(0, height), (-offset, height), (offset, height)])] = (
+        "plane", (0, height), math.pi*(radius**2-2*pin**2))
+    require(len({e["ends"]["start"] for e in edges.values()}) == len({v["point"] for v in g["vertices"]}) == 6)
+    stations = {}
+    up = dict(x=0, y=1, z=0)
+    for edge in edges.values():
+        carrier = edge["carrier"]
+        curve = curves[carrier["curve"]]["geometry"]
+        c = curve["value"]
+        point = c["center"]
+        xy = (point["x"], point["y"])
+        r, sign = rings.pop(xy)
+        require(curve["kind"] == "solved" and c["kind"] == "circle"
+                and abs(point["z"]) < 1e-10 and abs(c["radius"]-r) < 1e-10
+                and c["axis"] == dict(x=0, y=sign, z=0)
+                and c["ref_direction"] == dict(x=1 if xy[0] else -1, y=0, z=0)
+                and carrier["param_range"] == [0, math.tau] and edge["ends"]["start"] == edge["ends"]["end"])
+        stations[edge["id"]] = xy
+    for face in faces.values():
+        boundaries = []
+        for loop in face["loops"]["loops"]:
+            name, = loops[loop]["boundary"]["coedges"]
+            use = uses[name]
+            station = stations[use["edge"]]
+            # The bottom rim of the main cylinder is the only circle
+            # whose forward use belongs to a wall instead of a cap.
+            wall = surfaces[face["surface"]]["kind"] == "cylinder"
+            require(use["sense"] == ("forward" if wall == (station == (0, 0)) else "reversed"))
+            boundaries.append(station)
+        kind, (x, y), area = patches.pop(frozenset(boundaries))
+        s = surfaces[face["surface"]]
+        require(s["kind"] == kind and s["origin"]["x"] == x and s["origin"]["y"] == y
+                and abs(s["origin"]["z"]) < 1e-10
+                and face["sense"] == ("reversed" if kind == "plane" and y == 0 else "forward")
+                and math.isclose(areas[face["id"]]["measures"]["area"]["value"], area, rel_tol=1e-10))
+        if kind == "plane":
+            require(s["normal"] == up and s["u_axis"] == dict(x=0, y=0, z=1))
+        else:
+            require(s["axis"] == up and abs(s["radius"]-(pin if x else radius)) < 1e-10
+                    and s["ref_direction"] == dict(x=1 if x else -1, y=0, z=0))
+    volume = math.pi*(radius**2*height+2*pin**2*length)
+    require(not rings and not patches and math.isclose(body["volume"]["value"], volume, rel_tol=1e-10))
 
 
 def rod_datum(native, datum, owner):

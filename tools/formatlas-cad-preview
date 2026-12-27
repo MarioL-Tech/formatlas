@@ -596,6 +596,31 @@ def retained_sketch(report):
                for loss in report["decode_report"]["losses"])
 
 
+def formula_notes(report):
+    return [loss for loss in report["decode_report"]["losses"]
+            if loss["code"]["value"]["code"] == "parameter.formula-value-mismatch"]
+
+
+def twin_candidate(model, step, notes):
+    # Provisional only: verify the independent sketch spacing, both native
+    # extrusion results and the entire current solid before tessellation.
+    return (len(notes) == 1 and notes[0]["severity"] == "warning"
+            and notes[0]["code"]["value"] == dict(namespace="inventor", code="parameter.formula-value-mismatch",
+                                                   kind="parametric_record_omitted")
+            and notes[0]["message"] == "Transferred 1 Inventor parameter(s) with their stored value as a literal "
+            "expression: the stored formula does not reproduce the stored value within 1e-9 relative."
+            and step.get("PLANE") == 4 and step.get("CYLINDRICAL_SURFACE") == 3 and step.get("CIRCLE") == 6
+            and not step.get("VERTEX_LOOP")
+            and all(model.get(k) == n for k, n in {
+                "faces": 7, "edges": 6, "vertices": 6, "loops": 12, "coedges": 12,
+                "surfaces": 7, "curves": 6, "points": 6, "pcurves": 0,
+                "procedural_curves": 0, "procedural_surfaces": 0,
+                "native.inventor.feature_history_states": 2, "native.inventor.history_states": 2,
+                "design.features": 11, "design.parameters": 8, "design.evaluations": 1,
+                "design.sketch_constraints": 20, "design.sketch_entities": 17, "design.sketches": 2,
+            }.items()))
+
+
 def parameter_units(report):
     return [loss for loss in report["decode_report"]["losses"]
             if loss["code"]["value"]["code"] == "parameter.display-unit-assumed"]
@@ -970,6 +995,13 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
                     and 0 < step.get("CYLINDRICAL_SURFACE", 0) <= model["faces"] - step["PLANE"]):
                 return False
             decode_policy = INVENTOR_RELATIONS
+        elif notes := formula_notes(report):
+            if not twin_candidate(model, step, notes):
+                return False
+            decode_losses = [l for l in decode_losses if l is not notes[0]]
+            if (len(decode_losses) != 2 or not allowed(decode_losses, INVENTOR_RSE, match_kind=True)
+                    or len({l["code"]["value"]["code"] for l in decode_losses}) != 2):
+                return False
         elif warnings := parameter_units(report):
             if not parameter_display_only(report, warnings):
                 return False
@@ -1101,7 +1133,8 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
         states = wrapper_states(result["export"]["census"]["counts"]) if wrapper else 0
         pin = wrapper and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 2
         ring = extension == "ipt" and ring_candidate(model)
-        if legacy or relations or thread or wrapper or ring or (extension == "ipt" and parameter_units(result)):
+        twin = extension == "ipt" and formula_notes(result)
+        if legacy or relations or thread or wrapper or ring or twin or (extension == "ipt" and parameter_units(result)):
             body, = measured["measure"]["bodies"]
             entities = measure(report, extension, "--faces")
             faces = entities["measure"]
@@ -1119,6 +1152,9 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                 if wrapper or ring:
                     if losses != [l for l in result["decode_report"]["losses"]
                                   if l["code"]["value"]["kind"] != "feature_history_retained"]:
+                        sys.exit(UNSUPPORTED)
+                elif twin:
+                    if losses != [l for l in result["decode_report"]["losses"] if l is not twin[0]]:
                         sys.exit(UNSUPPORTED)
                 elif thread:
                     # Geometry-only decoding omits the annotation, but must
@@ -1151,6 +1187,8 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                     version = 23
                 inventor_blends.verify_scale(doc, result, measured["measure"], faces, tight_bounds,
                                              version=version, states=states)
+                if twin:
+                    inventor_blends.verify_twin(doc, body, faces)
             if chamfer:
                 chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
@@ -1228,8 +1266,8 @@ def sandbox(source, flags, check_display, legacy):
         elif not check_display and (not legacy or shutil.which("formatlas-step-mesh")):
             programs.append(("formatlas-step-mesh", "/mesh"))
             if extension == "ipt":
-                module = Path(__file__).resolve().with_name("inventor_blends.py")
-                args.extend(["--ro-bind", str(module), "/reader/inventor_blends.py"])
+                for module in ("inventor_blends.py", "inventor_pitch.py"):
+                    args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
     for name, dest in programs:
         program = shutil.which(name)
         if not program:
