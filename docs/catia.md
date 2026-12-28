@@ -11,19 +11,27 @@ solid. Formatlas doesn't run CATIA, follow links, rebuild features,
 interpret PMI or offer measurements on these triangles. For other parts
 or for original-geometry measurements, export a self-contained STEP file.
 
-## Direct Solid with face labels
+## Direct Solids with face labels
 
-One V5R21 layout stores a Solid directly under the active tool. Formatlas
-checks the visible scene against that tool and joins all 17 face labels to
+Two V5R21 layouts store a Solid directly under the active tool. Formatlas
+checks the visible scene against that tool and joins all face labels to
 the native shell through CATMFBRP locator numbers, not row order. The three
 reference planes and coordinate system are hidden construction geometry.
 
-The reader checks the plane, cylinder, cone and sphere frames, 19 oriented
+For the 17-face layout the reader checks the plane, cylinder, cone and sphere frames, 19 oriented
 loops, 37 edge paths and 24 corners. Eight plane trims are checked as
 piecewise quintic curves against the adjoining circular boundaries. The
 two spherical patches use the native angular grid to verify the packed
 normals. The preview keeps the 778 saved triangles, including the faceted
 shoulder; it doesn't reconstruct an editable solid or apply face colors.
+
+The second layout is a 26-face split ring with two holes. Formatlas checks
+the material link, 30 loops, 72 native edges and 48 corners. The cylinder
+trims define the angular stations on the two ends. Where a seam has three
+parameter curves, all three must map to the same edge. Twenty curved
+trims in the cap planes are checked against the adjoining cylinders over
+their full length. The preview keeps all 664 saved triangles. It doesn't
+apply the material or enable measurements.
 
 ## Threaded sleeve display
 

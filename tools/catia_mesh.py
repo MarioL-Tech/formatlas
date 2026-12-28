@@ -11,6 +11,7 @@ from catia_cgm import (ChamferRing, CompactRing, ForwardSleeve, RootRing, Shell,
                        check_normal, check_ring, references)
 from catia_visibility import check_visibility
 from catia_linked import LinkedSolid
+from catia_clip import SplitRing
 from catia_thin import check_solid
 
 
@@ -464,6 +465,14 @@ def ring_directory(data, *, compact=False, thin=False):
     return result
 
 
+def check_style(style):
+    require(style[:7] == b"\xff\3\1\1\1\0\1"
+            and all(math.isfinite(x) for x in struct.unpack_from("<15f", style, 7))
+            and style[67:76] == b"\0\0\1\1\5\0\0\0\0"
+            and style[76:152] == struct.pack("<3f", 1, 1, 1) + struct.pack("<f12x", 1)*4
+            and style[152:] == b"\1\0\xff")
+
+
 def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
     compact = profile is CompactRing
     forward = profile is ForwardSleeve
@@ -506,12 +515,7 @@ def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
         if pos != styled:
             require(main[start:start+6] == b"\xff\3\1\0\0\xff")
             continue
-        style = main[start:start+155]
-        require(style[:7] == b"\xff\3\1\1\1\0\1"
-                and all(math.isfinite(x) for x in struct.unpack_from("<15f", style, 7))
-                and style[67:76] == b"\0\0\1\1\5\0\0\0\0"
-                and style[76:152] == struct.pack("<3f", 1, 1, 1) + struct.pack("<f12x", 1)*4
-                and style[152:] == b"\1\0\xff")
+        check_style(main[start:start+155])
     end = h+45 + le(main, h+45)
     empty = b"\x62\0\0\x14" + FRAME[:-1] + struct.pack("<xxf20x", 1.) + b"\xff\xff\1\0\0\xff" + bytes(4)
     first = 0 if compact else 1
@@ -533,23 +537,30 @@ def linked_scene(outer, display, main, surf):
     require(ids == sorted(ids) and [le(data, i-28) for i in ids] == [2, 3, 4, 5, 6]
             and content(outer, data, graphics, storage_only=True) == display)
     g = content(outer, data, geom, storage_only=True)
+    styled = main[41:48] == b"\xff\3\1\1\1\0\1"
+    profile = SplitRing if styled else LinkedSolid
     require(g[0] == 1 and le(g, 1) == len(g)-5 and g[5:49] == (b"\x12\0\0\0" + b"2011Spring@3ds.com")*2
-            and g[53:67] == bytes.fromhex("0182f908bf1701a8067a4f000000")
+            and g[53] == (3 if styled else 1) and g[54:67] == bytes.fromhex("82f908bf1701a8067a4f000000")
             and len(g) == 71+le(g, 67)+325)
-    layout = LinkedSolid(g, allocation_records(g, 71), 191)
+    layout = profile(g, allocation_records(g, 71), 191)
     radius = math.hypot(*((hi-lo)/2 for lo, hi in layout.bounds))
     center = tuple((hi+lo)/2 for lo, hi in layout.bounds)
     sphere = FRAME + struct.pack("<x5f", radius, 0., *center)
-    for pos, key in zip((9, 56, 103, 155), (2, 9, 28, 191)):
+    tool = 205 if styled else 56
+    for pos, key in zip((9, tool, tool+47, tool+99), (2, 9, 28, 191)):
         require(main[pos:pos+32] == sphere + struct.pack("<I", key))
-        if key in (2, 9):
+        if key == 2 and styled:
+            check_style(main[41:196])
+            require(main[196:205] == bytes.fromhex("010000000062003004"))
+        elif key in (2, 9):
             require(main[pos+32:pos+47] == bytes.fromhex("ff03010000ff010000000062003004"))
-    require(main[135:148] == bytes.fromhex("ff03010000ff010000000095ff")
-            and main[152:155] == b"\0\x30\4" and le(main, 148)+152 == len(main)
+    size = tool+92
+    require(main[size-13:size] == bytes.fromhex("ff03010000ff010000000095ff")
+            and main[size+4:size+7] == b"\0\x30\4" and le(main, size)+size+4 == len(main)
             and main[-4:] == struct.pack("<f", 1.))
     brp = content(outer, data, names, storage_only=True)
     check_visibility(content(outer, data, part), [2, 9, 28], r21=True, linked=(brp, layout))
-    return main[187:-4], surf, layout, False
+    return main[tool+131:-4], surf, layout, False
 
 
 def thin_frames(main, x, y, height):
@@ -640,7 +651,7 @@ def representation(data):
     box_pad = special and count == 1 and main[6:9] == b"\0\0\4" and le(main, 47) == 2
     if special and not box_pad:
         require(count == 1)
-        if slots == (191,) and main[6:9] == b"\0\0\4" and le(main, 47) == 1:
+        if slots == (191,) and main[6:9] == b"\0\0\4":
             return linked_scene(outer, display, main, surf)
         if main[196:205] == b"\5\0\0\0\0\x62\0\0\4":
             return ring_scene(outer, display, main, surf, slots[0], profile=Sleeve)
@@ -1702,7 +1713,11 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
         outer, bore = layout.counts
         require(width == 1 and len(set(points)) == len(points) == 2*(outer+bore)
                 and [len(cells) for cells, _ in faces] == [outer+bore]*2 + [outer]*2 + [bore]*2)
-    if linked:
+    if isinstance(layout, SplitRing):
+        require(width == 2 and len(points) == len(set(points)) == 330 and len(normals) == 326
+                and [len(cells) for cells, _ in faces] == layout.triangles)
+        layout.check_bounds(points)
+    elif linked:
         require(width == 2 and len(points) == 451 and len(set(points)) == 391 and len(normals) == 449
                 and [len(cells) for cells, _ in faces] ==
                 [43, 43, 4, 3, 19, 73, 3, 19, 33, 32, 30, 30, 54, 27, 27, 169, 169])
