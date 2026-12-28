@@ -28,15 +28,18 @@ def signed_word(value):
 class LinkedSolid(Shell):
     faces, edges, vertex_count, loop_count, max_loops = 17, 37, 24, 19, 2
     bottom_exception = False
+    supports = {18: 20, 2: 16, 0: 1}
+    curve_count = 80
+    record_count = 511
+    kinds = {6: 74, 24: 66, 94: 37, 37: 37, 93: 24, 5: 24, 98: 19, 95: 17,
+             40: 9, 32: 8, 39: 7, 25: 6, 41: 2, 42: 2, 101: 1, 96: 1, 97: 1}
 
     def __init__(self, data, allocations, slot):
         super().__init__(data, allocations, slot)
-        require(slot == 191 and len(self.records) == 511
+        require(slot == 191 and len(self.records) == self.record_count
                 and [k for k, (_, t, _) in self.records.items() if t == 91] == [3, 41, 79, 121, slot])
         require(Counter((flag, t) for k, (flag, t, _) in self.records.items() if k >= slot) ==
-                {(3, t): n for t, n in ((6, 74), (24, 66), (94, 37), (37, 37), (93, 24), (5, 24),
-                                          (98, 19), (95, 17), (40, 9), (32, 8), (39, 7), (25, 6),
-                                          (41, 2), (42, 2), (101, 1), (96, 1), (97, 1))} | {(19, 91): 1})
+                {(3, t): n for t, n in self.kinds.items()} | {(19, 91): 1})
         self.roster = list(self.senses)
         require(min(self.roster + list(self.carriers.values()) + list(self.incidence)) > slot)
         self.paths = {}
@@ -47,7 +50,7 @@ class LinkedSolid(Shell):
             (_, *loops), _ = references(face, self.record(face, 95))
             for loop in loops:
                 require(loop > slot)
-                ids, tail = references(loop, self.record(loop, 98))
+                ids, tail = references(loop, self.record(loop, 98), limit=self.loop_limit)
                 bits = int.from_bytes(tail[2:-2], "little")
                 uses = list(zip(ids[:-1:2], ids[1::2]))
                 require(bits >> (3*len(uses)) == 0)
@@ -103,7 +106,7 @@ class LinkedSolid(Shell):
                     and (low, high, code) == (-1e7, 1e7, 3)
                     and abs(phase-radius*(start-math.pi/2)) < 1e-12
                     and surface.origin == (_float(x), 0., 0.) and surface.radius == _float(radius))
-            self.frames[carrier] = (x, radius, u, v, lo, hi)
+            self.frames[carrier] = (origin, radius, u, v, lo, hi)
         else:
             values = struct.unpack("<23d", data)
             angle, radius, lo, hi, lower, upper, scale, factor, shift, a, b = values[12:]
@@ -182,6 +185,9 @@ class LinkedSolid(Shell):
         require(-1e6 <= lo < hi <= 1e6)
         surface = self.records[carrier][1]
         frame = self.frames[carrier]
+        if surface == 40:
+            base, cylinder_radius, axis_u, axis_v, lower, upper = frame
+            axis = basis(self.record(carrier, 40))[2]
 
         def lift(t):
             u, v = uv(t)
@@ -189,10 +195,9 @@ class LinkedSolid(Shell):
                 origin, first, second = frame
                 return tuple(o+u*a+v*b for o, a, b in zip(origin, first, second))
             if surface == 40:
-                x, r, first, second, start, end = frame
-                require(start-1e-10 <= u <= end+1e-10)
-                a, b = math.cos(u/r), math.sin(u/r)
-                return (x-v, *(r*(a*first[k]+b*second[k]) for k in (1, 2)))
+                require(lower-1e-10 <= u <= upper+1e-10)
+                a, b = math.cos(u/cylinder_radius), math.sin(u/cylinder_radius)
+                return tuple(o+cylinder_radius*(a*f+b*s)+v*w for o, f, s, w in zip(base, axis_u, axis_v, axis))
             if surface == 41:
                 x, radius, angle, scale, start, end = frame
                 r = radius+v*math.cos(angle)
@@ -205,13 +210,17 @@ class LinkedSolid(Shell):
 
         return (lo, hi), lift, carrier
 
-    def joint(self, edge, a, b, line):
+    def joint_records(self, edge, a, b):
         (joint, *curves), first = references(a, self.record(a, 6))
         other, last = references(b, self.record(b, 6))
         ids, data = references(joint, self.record(joint, 37))
         require(ids == curves and other == [joint, *ids] and len(ids) in (2, 3)
                 and min(joint, *ids) > 191
                 and set(ids[-2:]) == set(self.trimmed[edge].values()))
+        return joint, ids, data, first, last
+
+    def joint(self, edge, a, b, line):
+        joint, ids, data, first, last = self.joint_records(edge, a, b)
         if len(ids) == 3:
             # Cylinder seams also retain a third, coincident chart.
             (base,), _ = references(ids[0], self.record(ids[0], 24), 1)
@@ -233,6 +242,8 @@ class LinkedSolid(Shell):
             x, radius, *_ = self.frames[carriers[0]]
             if self.records[carriers[0]][1] == 41:
                 radius -= (origin[0]-x)/math.tan(self.frames[carriers[0]][2])
+            else:
+                x = x[0]
             sign = 1 if line[0][1] < 0 else -1
             require(.01 < radius < 100 and all(abs(p[0]-origin[0]) < 5e-7
                     and abs(math.hypot(*p[1:])-radius) < 2e-7 for p in line))
@@ -259,7 +270,7 @@ class LinkedSolid(Shell):
     def check_edges(self, faces, edges, vertices):
         require(faces == self.roster and edges.keys() == self.incidence.keys()
                 and len(vertices) == self.vertex_count
-                and Counter(entry[4] for entry in edges.values()) == {18: 20, 2: 16, 0: 1})
+                and Counter(entry[4] for entry in edges.values()) == self.supports)
         corners = defaultdict(list)
         joints, curves = set(), set()
         senses = {}
@@ -278,8 +289,8 @@ class LinkedSolid(Shell):
             senses[edge] = u, w, side, increasing
             corners[u].append(a)
             corners[w].append(b)
-        require(len(joints) == 37 and len(curves) == 80 and corners.keys() == vertices.keys()
-                and len({p for uses in corners.values() for p in uses}) == 74)
+        require(len(joints) == self.edges and len(curves) == self.curve_count and corners.keys() == vertices.keys()
+                and len({p for uses in corners.values() for p in uses}) == 2*self.edges)
         for vertex, uses in corners.items():
             (corner,), tail = references(vertex, self.record(vertex, 93), 1)
             require(corner > 191 and tail == b"\0"
@@ -313,7 +324,7 @@ def affine(data, ranges):
     return m, offset
 
 
-def check_path(line, lifts, ends, circle):
+def check_path(line, lifts, ends, circle, *, agreement=1.1e-9):
     """Compare the original samples in order, never resample the display."""
     def at(i, fraction):
         a, b = ends[i]
@@ -321,7 +332,7 @@ def check_path(line, lifts, ends, circle):
 
     for j in range(65):
         p = at(0, j/64)
-        require(all(math.dist(p, at(i, j/64)) < 1.1e-9 for i in range(1, len(lifts))))
+        require(all(math.dist(p, at(i, j/64)) < agreement for i in range(1, len(lifts))))
     if circle:
         x, y, z = at(0, 0)
         require(circle == (_float(x), 0., 0., _float(math.hypot(y, z)))

@@ -984,12 +984,14 @@ class SplitVisibility(unittest.TestCase):
 
 class LinkedVisibility(unittest.TestCase):
     @staticmethod
-    def brp_fixture():
+    def brp_fixture(faces=17):
         # Synthetic allocation addresses and feature cookies, not captured CAD bytes.
         class Layout(Shell):
             def __init__(self):
+                if faces == 26:
+                    self.faces, self.edges, self.vertex_count, self.loop_count = 26, 72, 48, 30
                 self.records = {}
-                self.senses = dict.fromkeys(range(200, 217), 1)
+                self.senses = dict.fromkeys(range(200, 200+faces), 1)
                 self.carriers = dict.fromkeys(self.senses, 900)
 
             def add(self, addr, kind, *targets, flag=3):
@@ -1031,11 +1033,11 @@ class LinkedVisibility(unittest.TestCase):
                 locators = (bytes(10), *(b'\0\0\0\5\0\1\0\0\0' + bytes((label,)) + bytes(5)
                                          for label in b'2345'))
             elif feature == 27:
-                faces = (123, 132, 141)
+                axes = (123, 132, 141)
                 layout.add(body, 91, body+1, flag=19)
-                layout.add(body+1, 97, *faces)
+                layout.add(body+1, 97, *axes)
                 targets = []
-                for face in faces:
+                for face in axes:
                     edges = add_datum(face, False)
                     targets.extend((face, edges[1], edges[2]))
                 locators = tuple(b'\0\0\0\5\0\1\0\0\0' + bytes((label,)) + b'\0\0\1\0\0'
@@ -1048,17 +1050,28 @@ class LinkedVisibility(unittest.TestCase):
                 for face in layout.senses:
                     layout.add(face, 95, layout.carriers[face])
                 targets = tuple(reversed(layout.senses))
-                locators = tuple(b'\0\0\0\4\0' + word(number) + b'\0\0\1\1\0' + word(59)
-                                 for number in range(17, 0, -1))
+                locators = tuple(b'\0\0\0\4\0' + word(number) + b'\0\0\1\1\0' + word(68 if faces == 26 else 59)
+                                 for number in range(faces, 0, -1))
             n = len(targets)
+            if faces == 26 and feature >= 27:
+                cookie = '60b40900'
             owners += row(2, i, b'\0' + keys[feature] + bytes.fromhex(cookie) + b'\4\0' + word(feature)
                           + bytes((feature >= 27,)) + word(n) + b''.join(map(word, range(first, first+n)))
                           + b'\0\0\1\0\4\0' + word(body) + bytes(6))
             for j, (locator, target) in enumerate(zip(locators, targets, strict=True)):
                 children += row(3, first+j, word(i) + locator + b'\1\0\4\0' + word(target) + b'\0')
-        trailer = bytes.fromhex('000000000200000005003b0000001000000001000400030000000100000002003238'
-                                '0500540000000f000000010004000e0000000100000001003001005400000000000000')
-        return prefix + owners + word(41) + children + trailer, layout, keys
+        def ending_entry(kind, number, addr, label):
+            value = pack('<HHIIH', 1, 4, addr, 1, len(label)) + label
+            return row(kind, number, value)
+
+        if faces == 26:
+            entries = ending_entry(5, 29, 14, b'0') + ending_entry(5, 68, 3, b'28')
+            footer = pack('<HI', 1, 29)
+        else:
+            entries = ending_entry(5, 59, 3, b'28') + ending_entry(5, 84, 14, b'0')
+            footer = pack('<HI', 1, 84)
+        trailer = word(0) + word(2) + entries + footer + bytes(4)
+        return prefix + owners + word(24+faces) + children + trailer, layout, keys
 
     def test_brp_refuses_every_changed_byte_and_wrong_roster(self):
         brp, layout, keys = self.brp_fixture()
@@ -1079,8 +1092,8 @@ class LinkedVisibility(unittest.TestCase):
     VISUAL_NAMES = ('VPGlobal', 'FromArtToShape', 'VPMesh', 'VPLine', 'FeatureForColor')
 
     @classmethod
-    def visual_fixture(cls, names):
-        groups = [b'\x81'] * 79
+    def visual_fixture(cls, names, faces=17, *, hidden=False):
+        groups = [b'\x81'] * (28+3*faces+(faces == 26))
 
         def group(k, *packets):
             groups[k-1] = bytes((0x81+len(packets),)) + b''.join(
@@ -1090,8 +1103,11 @@ class LinkedVisibility(unittest.TestCase):
             group(k, (0, '8ee9840900'), (1, '8382'))
         group(9, (0, '8ee9840000'), (2, '8eeb840183aad6'))
         group(27, (3, '8ee9840801'), (0, '8eea84cdff00'))
-        group(28, (0, '8ee9840100'), (1, '8382'), (2, '8ee88400'))
-        for k in range(29, 78, 3):
+        solid = ((1, '8382'), (2, '8ee88400'))
+        if faces == 17 or hidden:
+            solid = ((0, '8ee9840900' if hidden else '8ee9840100'), *solid)
+        group(28, *solid)
+        for k in range(29, 29+3*faces, 3):
             group(k, (4, '81'), (2, '8eeb8401d2d2ff'))
         return b''.join(groups)
 
@@ -1107,21 +1123,27 @@ class LinkedVisibility(unittest.TestCase):
                                    names, range(1, 80), features)
 
     @classmethod
-    def prt_fixture(cls, keys, *, current=9, feature_parent=28, locator_num=17, locator_token=0,
-                    root_extra=b'', tool_key=28):
+    def prt_fixture(cls, keys, *, current=9, feature_parent=28, locator_num=None, locator_token=0,
+                    root_extra=b'', tool_key=28, faces=17, material_ref=107, material_owner=2,
+                    material_label='A2‐70', material_cookie=None, native_result_key=28, hidden=False):
         names = NAMES + cls.VISUAL_NAMES[1:] + (
             'GSMPlane', 'GSMInternal', 'DefaultValuesBag', 'MechanicalPartProperties', 'AxisSystem',
             'VOLUME', 'AREA', 'MASS', 'LENGTH', 'Real', 'FeatureRSUR', 'BrpRsur', 'ShortBrpLocation',
             '_PartProperties', '_DefaultValuesObject', '_ReferencePlanes', 'CurrentFeature', 'TypeObject',
             'ResultOUT', 'Volume', 'WetArea', 'Mass', 'ResultIN', '_Coord', 'Label', '_Support',
-            '_Label', '_SpecList')
+            '_Label', '_SpecList', 'String', 'Material', 'MaterialLiteral', 'A2‐70')
+        if material_label not in names:
+            names += (material_label,)
         table, graph = [], []
+        if locator_num is None:
+            locator_num = faces
+        material = faces == 26
 
         def key(name):
             return sel(name, names=names)
 
         def ref(i):
-            return bytes((0x81+i,))
+            return bytes((0x81+i,)) if i < 80 else bytes((0xd1, i))
 
         def scalar(name, value):
             return key(name) + ref(value)
@@ -1141,7 +1163,30 @@ class LinkedVisibility(unittest.TestCase):
             if kind == 'FeatureRSUR':
                 suffix = suffix[:6] + ref((k-29)//3+1) + suffix[7:]
             suffix += b'\x03\x82'
-            if loc is None:
+            if material and k in (2, 107):
+                is_literal = k == 107
+                material_key = word(107*43)
+                storage = word(0x707070)
+                tag = key(kind) + key('Material' if is_literal else kind)
+                prefix = b'\x02' if is_literal else b'\0'
+                binding = material_key if is_literal else word(107*43+1)
+                runtime = b'\x81\x03\x82' if is_literal else b'\0\x82\x3a\x82'
+                definition = frame(6, b'\0\0' + tag + b'\xea' + word(k) + suffix[:6]
+                                   + b'\x80' + binding + b'\x80' + storage + runtime)
+                attrs = b'\xfe' if is_literal else (
+                    key('MaterialLiteral') + bytes.fromhex('82e8c01737fefe')
+                    + key('_PartProperties') + ref(11) + bytes.fromhex('e8c01737fefe')
+                    + key('_FtrList') + b'\x80' + (material_key if material_cookie is None else word(material_cookie))
+                    + bytes.fromhex('e8f41a37fefe'))
+                trailer = (b'\x84\x93\x82' + key('String') + key(material_label) + b'\x81\x49') if is_literal else b''
+                table.append(frame(5, prefix + definition + frame(7, attrs) + trailer))
+            elif material and k == 9:
+                tag = key(kind)
+                attrs = (key('_FtrList') + b'\x80' + word(28*43) + bytes.fromhex('e8f41a37fefe')
+                         + key('ResultOUT') + b'\x80' + word(native_result_key*43) + bytes.fromhex('e8d81737fefefe'))
+                table.append(frame(5, b'\0' + frame(6, b'\0\0' + tag*2 + b'\xea' + word(k) + suffix)
+                                   + frame(7, attrs)))
+            elif loc is None:
                 table.append(entity(k, kind, suffix, names=names))
             else:
                 tag = key(kind)
@@ -1155,8 +1200,9 @@ class LinkedVisibility(unittest.TestCase):
             graph.append(frame(9, (b'\x01\x34' if k == 1 else head) + frame(10, fields + b'\xfe')))
 
         node('CATCatalogManager', None)
-        root = (3, 5, 7, 9, 11, 27)
-        node('MechanicalPart', None, scalar('_PartProperties', 11) + members('_FtrList', root, root)
+        root = (3, 5, 7, 9, 11, 27) + ((107,) if material else ())
+        literal = scalar('MaterialLiteral', material_ref) if material else b''
+        node('MechanicalPart', None, literal + scalar('_PartProperties', 11) + members('_FtrList', root, root)
              + scalar('_DefaultValuesObject', 10) + members('_ReferencePlanes', (3, 5, 7))
              + scalar('CurrentFeature', current) + scalar('MainTool', 9) + root_extra)
         for k in (3, 5, 7):
@@ -1173,15 +1219,17 @@ class LinkedVisibility(unittest.TestCase):
         for k in axis:
             node('LENGTH' if k < 18 else 'Real', 27)
         node('AxisSystem', 2, members('_Coord', axis, (18, 22, 26)) + members('_FtrList', axis), store=True)
-        features = range(29, 78, 3)
+        features = range(29, 29+3*faces, 3)
         node('Solid', 9, members('_FtrList', features), store=True)
         for number, k in enumerate(features, 1):
-            node('FeatureRSUR', feature_parent if k == 77 else 28, scalar('Label', k+1), store=True)
+            node('FeatureRSUR', feature_parent if number == faces else 28, scalar('Label', k+1), store=True)
             node('BrpRsur', k, scalar('_Support', k+2))
             spec = members('_SpecList', (28,)) if not locator_token else key('_SpecList') + b'\x82\x81\x9d\x82'
-            node('ShortBrpLocation', k+1, spec, loc=number if k != 77 else locator_num)
-        body = (frame(12, b'') + ref(79) + frame(4, b''.join(table) + b'\xde') + frame(8, b''.join(graph))
-                + frame(11, cls.visual_fixture(names)) + b'\xfe')
+            node('ShortBrpLocation', k+1, spec, loc=number if number != faces else locator_num)
+        if material:
+            node('String', material_owner)
+        body = (frame(12, b'') + ref(len(table)) + frame(4, b''.join(table) + b'\xde')
+                + frame(8, b''.join(graph)) + frame(11, cls.visual_fixture(names, faces, hidden=hidden)) + b'\xfe')
         return _R21_HEADER[:-1] + b'\5' + word(len(_R21_HEADER)+4+len(body)) + body + catalog(names)
 
     def test_linked_graph_requires_current_tool_and_each_locator_parent_and_token(self):
@@ -1195,6 +1243,34 @@ class LinkedVisibility(unittest.TestCase):
                         dict(root_extra=b'\xfe'), dict(tool_key=27)):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 check(**changed)
+
+    def test_linked_26_inherited_show_material_and_locator_joins(self):
+        brp, layout, keys = self.brp_fixture(26)
+        prt = self.prt_fixture(keys, faces=26)
+
+        def check(data=prt, brp_data=brp, shell=layout):
+            return check_visibility(data, [2, 9, 28], r21=True, linked=(brp_data, shell))
+
+        self.assertIsNone(check())
+        self.assertIsNone(check(self.prt_fixture(keys, faces=26, material_label='Synthetic alloy β')))
+        for change in (dict(current=28), dict(feature_parent=27), dict(locator_num=25), dict(locator_token=1),
+                       dict(tool_key=27), dict(material_ref=106), dict(material_owner=9),
+                       dict(material_label=''), dict(material_label='   '), dict(material_label='a\nb'),
+                       dict(material_cookie=0), dict(native_result_key=27), dict(hidden=True)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(self.prt_fixture(keys, faces=26, **change))
+        old_brp, old_layout, _ = self.brp_fixture()
+        for data, brp_data, shell in ((self.prt_fixture(keys), brp, layout), (prt, old_brp, old_layout),
+                                      (prt, old_brp, layout), (prt, brp[:-1], layout)):
+            with self.assertRaises(ValueError):
+                check(data, brp_data, shell)
+        # Mutate each serialized BRP byte, covering owners, ordinal and address pairs, and trailer.
+        for i, byte in enumerate(brp):
+            with self.subTest(offset=i), self.assertRaises(ValueError):
+                _linked_brp(brp[:i] + bytes((byte ^ 1,)) + brp[i+1:], layout, keys)
+        layout.senses = dict(reversed(tuple(layout.senses.items())))
+        with self.assertRaises(ValueError):
+            check()
 
     def test_linked_profile_cannot_use_another_visibility_path(self):
         brp, layout, _ = self.brp_fixture()

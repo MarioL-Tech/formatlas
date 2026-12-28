@@ -1,6 +1,6 @@
-"""Validate the type-32 quintic plane trim layout used by the mixed PBL part."""
+"""Validate the type-32 quintic plane trim layouts used by PBL parts."""
 
-from math import comb, isfinite, ulp
+from math import atan2, comb, dist, hypot, isfinite, remainder, tau, ulp
 import struct
 from sys import float_info
 
@@ -42,27 +42,13 @@ def _number(value):
     return value
 
 
-def check_trim(data, origin, radius, sign, tolerance):
-    """Certify radial error and clockwise order of a PBL half-circle trim.
-
-    ``data`` begins after the carrier reference. ``origin`` is the plane's
-    (Y, Z) translation. Positive ``sign`` selects the positive-Z half, starting
-    from negative Y; negative ``sign`` selects the opposite half. The caller
-    checks the carrier, joint, and outer endpoints. Return the final knot, the
-    final span length, and the number of spans, or raise ValueError.
-    """
-    if (not isinstance(data, bytes) or not isinstance(origin, tuple) or len(origin) != 2
-            or type(sign) not in (int, float) or sign not in (-1, 1)):
+def _stations(data, minimum):
+    if not isinstance(data, bytes):
         raise ValueError("invalid trim arguments")
-    oy, oz = map(_number, origin)
-    radius, tolerance = _number(radius), _number(tolerance)
-    if not 0 < tolerance < radius:
-        raise ValueError("invalid trim radius or tolerance")
-
     if len(data) < 9 or data[:4] != b"\x05\0\0\0" or data[8] != 4:
         raise ValueError("invalid trim header")
     n, = struct.unpack_from("<I", data, 4)
-    if not 6 <= n <= 8 or len(data) != 34+56*n:
+    if not minimum <= n <= 8 or len(data) != 34+56*n:
         raise ValueError("invalid trim array size")
     station, second, tail = 9+8*n, 14+40*n, 16+56*n
     floats = struct.Struct(f"<{n}d")
@@ -80,6 +66,47 @@ def check_trim(data, origin, radius, sign, tolerance):
     if not all(isfinite(x) for array in (p, q, d, e, a, b) for x in array):
         raise ValueError("nonfinite trim station")
 
+    return knots, p, q, d, e, a, b
+
+
+def _radial_limits(radius, tolerance):
+    # The inner offset circle is the stricter of the two squared-radius
+    # deviations. Staying within this symmetric bound implies |r-R| < tol.
+    limit = tolerance*(radius+(radius-tolerance))
+    radius2 = radius*radius
+    if not isfinite(limit) or not isfinite(radius2):
+        raise ValueError("uncertifiable trim radius")
+    return radius2, limit
+
+
+def _point(value):
+    if not isinstance(value, tuple) or len(value) != 2:
+        raise ValueError("invalid trim arguments")
+    return tuple(map(_number, value))
+
+
+def _radius_tolerance(radius, tolerance):
+    radius, tolerance = _number(radius), _number(tolerance)
+    if not 0 < tolerance < radius:
+        raise ValueError("invalid trim radius or tolerance")
+    return radius, tolerance
+
+
+def check_trim(data, origin, radius, sign, tolerance):
+    """Certify radial error and clockwise order of a PBL half-circle trim.
+
+    ``data`` begins after the carrier reference. ``origin`` is the plane's
+    (Y, Z) translation. Positive ``sign`` selects the positive-Z half, starting
+    from negative Y; negative ``sign`` selects the opposite half. The caller
+    checks the carrier, joint, and outer endpoints. Return the final knot, the
+    final span length, and the number of spans, or raise ValueError.
+    """
+    if type(sign) not in (int, float) or sign not in (-1, 1):
+        raise ValueError("invalid trim arguments")
+    oy, oz = _point(origin)
+    radius, tolerance = _radius_tolerance(radius, tolerance)
+    stations = _stations(data, 6)
+    knots, p, q, d, e, a, b = stations
     center_y = [x+oy for x in p]
     center_z = [z+oz for z in q]
     for i, side in ((0, -sign), (-1, sign)):
@@ -97,13 +124,26 @@ def check_trim(data, origin, radius, sign, tolerance):
                 and abs(tangent)+16*ulp(scale) < 1e-9):
             raise ValueError("invalid trim station derivatives")
 
-    # The inner offset circle is the stricter of the two squared-radius
-    # deviations. Staying within this symmetric bound implies |r-R| < tol.
-    limit = tolerance*(radius+(radius-tolerance))
-    radius2 = radius*radius
-    if not isfinite(limit) or not isfinite(radius2):
-        raise ValueError("uncertifiable trim radius")
+    radius2, limit = _radial_limits(radius, tolerance)
     base = max(radius, abs(oy), abs(oz), *map(abs, p), *map(abs, q))
+    n = len(knots)
+    for i, (y, z, scale, sq_slack) in enumerate(_spans(stations, center_y, center_z, base)):
+        side_slack = 64*ulp(scale)
+        if not all(sign*v > side_slack for v in z[int(i == 0):5 if i+1 == n-1 else 6]):
+            raise ValueError("trim leaves its half-circle")
+        if not _ordered(y, z, -1, sq_slack):
+            raise ValueError("trim is not clockwise")
+        _check_radius(y, z, radius2, limit-sq_slack)
+    return _result(knots)
+
+
+def _spans(stations, centered_x, centered_y, base):
+    knots, _, _, d, e, a, b = stations
+
+    def controls(p0, p1, d0, d1, a0, a1):
+        s, t = d0/5, d1/5
+        return (p0, p0+s, p0+2*s+a0/20, p1-2*t+a1/20, p1-t, p1)
+
     for i, (k, next_k) in enumerate(zip(knots, knots[1:])):
         h = next_k-k
         h2 = h*h
@@ -119,28 +159,75 @@ def check_trim(data, origin, radius, sign, tolerance):
         # Controls are less than 3*scale; differences less than 6*scale.
         # Reserve roundoff for translation, h and h², controls, products,
         # their short sums, the radial threshold, and midpoint subdivision.
-        side_slack = 64*ulp(scale)
-        sq_slack = 2048*ulp(scale2)
+        x = controls(centered_x[i], centered_x[j], *y_jet)
+        y = controls(centered_y[i], centered_y[j], *z_jet)
+        yield x, y, scale, 2048*ulp(scale2)
 
-        def controls(p0, p1, d0, d1, a0, a1):
-            s, t = d0/5, d1/5
-            return (p0, p0+s, p0+2*s+a0/20, p1-2*t+a1/20, p1-t, p1)
 
-        y = controls(center_y[i], center_y[j], *y_jet)
-        z = controls(center_z[i], center_z[j], *z_jet)
-        if not all(sign*v > side_slack for v in z[int(i == 0):5 if j == n-1 else 6]):
-            raise ValueError("trim leaves its half-circle")
+def _ordered(x, y, sign, slack):
+    dx = [v-u for u, v in zip(x, x[1:])]
+    dy = [v-u for u, v in zip(y, y[1:])]
+    # Omit the positive derivative factor five.
+    return all(sign*sum((x[u]*dy[v]-y[u]*dx[v])*w for u, v, w in terms) > slack
+               for terms in _WEDGE)
 
-        dy = [v-u for u, v in zip(y, y[1:])]
-        dz = [v-u for u, v in zip(z, z[1:])]
-        # Omit the positive derivative factor five; y*z' - z*y' < 0.
-        if not all(sum((y[u]*dz[v]-z[u]*dy[v])*w for u, v, w in terms) < -sq_slack
-                   for terms in _WEDGE):
-            raise ValueError("trim is not clockwise")
 
-        radial = [sum((y[u]*y[v]+z[u]*z[v])*w for u, v, w in terms)-radius2
-                  for terms in _SQUARE]
-        if not _within(radial, limit-sq_slack, 2):
-            raise ValueError("trim exceeds radial tolerance")
+def _check_radius(x, y, radius2, limit):
+    radial = [sum((x[u]*x[v]+y[u]*y[v])*w for u, v, w in terms)-radius2
+              for terms in _SQUARE]
+    if not _within(radial, limit, 2):
+        raise ValueError("trim exceeds radial tolerance")
 
-    return knots[-1], knots[-1]-knots[-2], n-1
+
+def _result(knots):
+    return knots[-1], knots[-1]-knots[-2], len(knots)-1
+
+
+def check_arc(data, center, radius, first, last, sweep, tolerance):
+    """Certify a PBL circular arc in plane-local UV (positive sweep is CCW).
+
+    ``data`` begins after the carrier reference. ``first`` and ``last`` are
+    the nominal circle endpoints in increasing knot order. ``sweep`` is the
+    signed unwrapped angle in radians, strictly less than a full turn in
+    magnitude. The caller checks the carrier and joint and supplies its native
+    tolerance. Return (final knot, final span length, span count), or raise
+    ValueError if any check cannot be certified.
+    """
+    cx, cy = _point(center)
+    first, last = _point(first), _point(last)
+    radius, tolerance = _radius_tolerance(radius, tolerance)
+    sweep = _number(sweep)
+    if not 0 < abs(sweep) < tau:
+        raise ValueError("invalid trim sweep")
+    sign = 1 if sweep > 0 else -1
+    stations = _stations(data, 2)
+    knots, p, q, *_ = stations
+    radius2, limit = _radial_limits(radius, tolerance)
+    base = max(radius, abs(cx), abs(cy), *map(abs, p), *map(abs, q),
+               *map(abs, first), *map(abs, last))
+    endpoint_slack = 64*ulp(base)
+    x, y = [u-cx for u in p], [v-cy for v in q]
+    offsets = []
+    for i, point in ((0, first), (-1, last)):
+        u, v = point[0]-cx, point[1]-cy
+        if not (abs(hypot(u, v)-radius) < endpoint_slack
+                and dist(point, (p[i], q[i]))+endpoint_slack < tolerance):
+            raise ValueError("invalid circular trim endpoints")
+        offsets.append(remainder(atan2(y[i], x[i])-atan2(v, u), tau))
+
+    turn = 0.0
+    for u, v, _, sq_slack in _spans(stations, x, y, base):
+        if not _ordered(u, v, sign, sq_slack):
+            raise ValueError("trim is not monotonic in its sweep direction")
+        # An open half-plane containing every control excludes winding in a
+        # span, so its principal endpoint angle difference is the true lift.
+        if not all(u[0]*a+v[0]*b > sq_slack for a, b in zip(u, v)):
+            raise ValueError("uncertifiable trim angular span")
+        turn += remainder(atan2(v[-1], u[-1])-atan2(v[0], u[0]), tau)
+        _check_radius(u, v, radius2, limit-sq_slack)
+
+    # Remove the angular offsets allowed by the endpoint distance checks.
+    # Compare without reducing modulo tau, which would mask extra turns.
+    if not abs((turn+offsets[0]-offsets[1])-sweep) < 128*ulp(tau):
+        raise ValueError("trim angular span does not match sweep")
+    return _result(knots)

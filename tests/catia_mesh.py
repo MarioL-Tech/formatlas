@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import catia_mesh as reader
 import catia_cgm as cgm
 import catia_linked as linked
+import catia_clip as clip
 
 visibility = runpy.run_path(str(ROOT / "tests/catia_visibility.py"))
 pack = struct.pack
@@ -201,6 +202,61 @@ class SocketDisplay(unittest.TestCase):
         points[6] = points[7]
         with self.assertRaises(ValueError):
             cgm.check_ring(wall, cells, points, upper=True)
+
+
+class SplitRingTests(unittest.TestCase):
+    def test_long_cap_loop_limit_is_local(self):
+        long_loop = bytes([128+41]) + bytes([3])*41
+        with self.assertRaises(ValueError):
+            cgm.references(100, long_loop)
+        self.assertEqual(cgm.references(100, long_loop, limit=clip.SplitRing.loop_limit),
+                         ([101]*41, b''))
+        with self.assertRaises(ValueError):
+            cgm.references(100, bytes([128+42])+bytes([3])*42, limit=clip.SplitRing.loop_limit)
+
+    def test_seam_maps_are_independent(self):
+        limits = [(0., 1.), (-1., 0.), (3., 4.)]
+        data = (pack('<4B7d', 3, 130, 3, 0, 0, 1, 0, -1, 0, -1, 0)
+                + pack('<H9d', 3, 0, 1, 0, 3, 4, 1, -3, 0, 1))
+        self.assertEqual(clip.seam_ends(data, limits), [(0, 1), (0, -1), (3, 4)])
+        for i in (0, 59, 61, 93, 109, 117, 133):
+            changed = bytearray(data)
+            changed[i] ^= 64
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                clip.seam_ends(bytes(changed), limits)
+        with self.assertRaises(ValueError):
+            clip.seam_ends(data, [limits[0], limits[2], limits[1]])
+
+    def test_affine_deviation_checks_the_interior_and_reversed_chart(self):
+        ends = [(0., 1.), (1., 0.)]
+        lifts = [lambda t: (t, 0.), lambda t: (1-t, t*(1-t)*4e-10)]
+        clip.check_deviation(pack('<19xd', 1e-10), ends, lifts)
+        with self.assertRaises(ValueError):
+            clip.check_deviation(pack('<19xd', 0), ends, lifts)
+        with self.assertRaises(ValueError):
+            clip.check_deviation(pack('<19xd', 1e-10), ends[:1]*2, lifts)
+
+    def test_split_ring_uses_float32_tie_break_and_both_heights(self):
+        ring = object.__new__(clip.SplitRing)
+        ring.carriers = {1: 2}
+        ring.frames = {2: ((0, 0, 0), 1., (1, 0, 0), (0, -1, 0), 0., math.pi)}
+        ring.trimmed = {3: {1: 6}, 4: {1: 7}}
+        ring.records = {k: (3, 24, bytes([4*(k-2)+1]) + pack('<H3d', 1, a, 0, 1))
+                        for k, a in [(6, 0.), (7, math.pi/2)]}
+        wall = object.__new__(reader.Revolution)
+        wall.sign = 1
+        h = cgm._float(math.sqrt(.5))
+        points = [(x, y, z) for x, y in ((1, 0), (h, -h), (0, -1)) for z in (0, 1)]
+        cells = [(0, 1, 2), (1, 3, 2), (2, 3, 4), (3, 5, 4)]
+        tags = [6, 6, 3, 3, 9, 9]
+        normals = [(1, 0, 0)]*2 + [(23168/32767, -h, 0)]*2 + [(0, -1, 0)]*2
+        ring.normals(1, wall, cells, points, tags, normals)
+        for change in (points[:-1]+[points[-2]], points[:-1]+[(0, -1, .9)]):
+            with self.assertRaises(ValueError):
+                ring.normals(1, wall, cells, change, tags, normals)
+        tags[2] = 0
+        with self.assertRaises(ValueError):
+            ring.normals(1, wall, cells, points, tags, normals)
 
 
 class SavedDisplay(unittest.TestCase):

@@ -1449,14 +1449,20 @@ def _sleeve_visibility(prt, rows, sources, graph, visual, catalog, ancestors, hi
 
 
 def _linked_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high, linked):
-    """Closed R21 graph for the imported Solid28 and its 17 color locators."""
-    _require(ancestors == [2, 9, 28] and high == len(rows) == 79)
+    """Closed R21 graph for the imported Solid28 and its numbered color locators."""
+    _, layout = linked
+    faces = getattr(layout, 'faces', 17)  # Existing callers may supply a minimal 17-face Shell.
+    _require(faces in (17, 26), 'unsupported linked CATIA face count')
+    material = 107 if faces == 26 else None
+    _require(ancestors == [2, 9, 28] and high == len(rows) == 28+3*faces+bool(material))
+    if material:
+        _require(len(set(catalog)) == len(catalog), 'ambiguous linked CATPrtCont catalog')
     entities = _unique_entities(rows)
     objects = [graph.frame(9) for _ in rows]
-    _require(tuple(entities) == tuple(range(1, 80)) and graph.at == graph.end)
+    _require(tuple(entities) == tuple(range(1, high+1)) and graph.at == graph.end)
     _require(objects[0].data[objects[0].at:objects[0].end] == b'\x01\x34\x7c\x0a\x07\0\0\0\xfe')
-    face_features = tuple(range(29, 78, 3))
-    root_children = (3, 5, 7, 9, 11, 27)
+    face_features = tuple(range(29, 29+3*faces, 3))
+    root_children = (3, 5, 7, 9, 11, 27) + ((material,) if material else ())
     secondary = {}
     for child in (*root_children, 28, 18, 22, 26):
         i, _, delimiter = entities[child]
@@ -1469,7 +1475,8 @@ def _linked_visibility(prt, rows, sources, graph, visual, catalog, ancestors, hi
         info = entities[k]
         obj = objects[info[0]]
         _require(_class_name(prt, info, catalog) == kind)
-        payload = _owned_payload(prt, info, sources[info[0]], obj, parent, tool=True)
+        payload = _owned_payload(prt, info, sources[info[0]], obj, parent, tool=True,
+                                 styled=material is not None and k == 2)
         lead = 4 if parent is None else 0x54 if storage else 0x14
         _require(prt[obj.at] == lead and (not storage or prt[payload.at-7] == 0x83))
         schema = {name: type(value) for name, value in expected.items()}
@@ -1479,7 +1486,11 @@ def _linked_visibility(prt, rows, sources, graph, visual, catalog, ancestors, hi
 
     _require(_class_name(prt, entities[1], catalog) == 'CATCatalogManager')
     match(2, 'MechanicalPart', None, keys=root_children, _PartProperties=11, _FtrList=root_children,
-          _DefaultValuesObject=10, _ReferencePlanes=(3, 5, 7), CurrentFeature=9, MainTool=9)
+          _DefaultValuesObject=10, _ReferencePlanes=(3, 5, 7), CurrentFeature=9, MainTool=9,
+          **({'MaterialLiteral': material} if material else {}))
+    if material:
+        match(material, 'String', 2)
+        _linked_material(prt, sources, entities, catalog, material, secondary[material], secondary[28])
     for plane in (3, 5, 7):
         match(plane, 'GSMPlane', 2, storage=True, TypeObject=plane+1)
         match(plane+1, 'GSMInternal', plane)
@@ -1519,7 +1530,7 @@ def _linked_visibility(prt, rows, sources, graph, visual, catalog, ancestors, hi
                  and unpack_from('<I', prt, packet.at+1)[0]+1 == unpack_from('<I', prt, at+1)[0]
                  and prt[packet.at+5] == prt[at+5])
 
-    _linked_visual(visual, catalog, entities, face_features)
+    _linked_visual(visual, catalog, entities, face_features, inherited_solid=material is not None)
     owner_keys = {}
     for k in (3, 5, 7, 27, 28):
         i, _, delimiter = entities[k]
@@ -1529,13 +1540,84 @@ def _linked_visibility(prt, rows, sources, graph, visual, catalog, ancestors, hi
     _linked_brp(*linked, owner_keys)
 
 
-def _linked_visual(visual, catalog, entities, face_features):
-    # Exact compact property packets: NoShow on the three planes and axis,
-    # explicit show on 28, inherited show on 9, and face graphics only on RSURs.
+def _linked_material(prt, sources, entities, catalog, material, key, solid_key):
+    """Check the material literal and the keyed references in the paired definitions."""
+    def source(k):
+        i, _, delimiter = entities[k]
+        row = _Reader(prt, sources[i].at, sources[i].end)
+        return row, delimiter
+
+    def name(reader):
+        index = reader.selector(feature=True)
+        _require(0 <= index < len(catalog))
+        return catalog[index]
+
+    def named(reader, expected):
+        _require(name(reader) == expected and catalog.count(expected) == 1)
+
+    def expect(reader, raw):
+        start = reader.skip(len(raw))
+        _require(prt[start:reader.at] == raw, 'invalid CATPrtCont material')
+
+    literal, delimiter = source(material)
+    expect(literal, b'\x02')
+    definition = literal.frame(6)
+    expect(definition, b'\0\0')
+    named(definition, 'String')
+    named(definition, 'Material')
+    _require(definition.at == delimiter)
+    bindings = _Reader(prt, delimiter+11, definition.end)
+    expect(bindings, b'\x80' + pack('<I', key) + b'\x80')
+    storage = bindings.word()
+    _require(storage != 0 and key < 0xffffffff)
+    expect(bindings, b'\x81\x03')
+    bindings.byte()  # Runtime already bound to the graph head by match().
+    _require(bindings.at == bindings.end)
+    attrs = literal.frame(7)
+    expect(attrs, b'\xfe')
+    _require(attrs.at == attrs.end)
+    expect(literal, b'\x84\x93\x82')
+    named(literal, 'String')
+    # The label is data, not a style packet or an owner key. No material is rendered here.
+    label = name(literal)
+    _require(label.strip() and label.isprintable(), 'invalid CATPrtCont material label')
+    expect(literal, b'\x81\x49')
+    _require(literal.at == literal.end)
+
+    root, delimiter = source(2)
+    expect(root, b'\0')
+    definition = root.frame(6)
+    expect(_Reader(prt, delimiter+11, definition.end), b'\x80' + pack('<I', key+1) + b'\x80' + pack('<I', storage))
+    attrs = root.frame(7)
+    named(attrs, 'MaterialLiteral')
+    expect(attrs, b'\x82\xe8\xc0\x17\x37\xfe\xfe')
+    named(attrs, '_PartProperties')
+    attrs.integer('feature')
+    expect(attrs, b'\xe8\xc0\x17\x37\xfe\xfe')
+    named(attrs, '_FtrList')
+    expect(attrs, b'\x80' + pack('<I', key) + b'\xe8\xf4\x1a\x37\xfe\xfe')
+
+    tool, _ = source(9)
+    expect(tool, b'\0')
+    tool.frame(6)
+    attrs = tool.frame(7)
+    native_key = b'\x80' + pack('<I', solid_key)
+    named(attrs, '_FtrList')
+    expect(attrs, native_key + b'\xe8\xf4\x1a\x37\xfe\xfe')
+    named(attrs, 'ResultOUT')
+    expect(attrs, native_key + b'\xe8\xd8\x17\x37\xfe\xfe\xfe')
+    _require(attrs.at == attrs.end)
+
+
+def _linked_visual(visual, catalog, entities, face_features, *, inherited_solid=False):
+    # With material the Solid inherits show from the tool; its appearance
+    # packets are otherwise identical. Only RSURs may carry face graphics.
     expected = {k: (('VPGlobal', '8ee9840900'), ('FromArtToShape', '8382')) for k in (3, 5, 7)}
     expected[9] = (('VPGlobal', '8ee9840000'), ('VPMesh', '8eeb840183aad6'))
     expected[27] = (('VPLine', '8ee9840801'), ('VPGlobal', '8eea84cdff00'))
-    expected[28] = (('VPGlobal', '8ee9840100'), ('FromArtToShape', '8382'), ('VPMesh', '8ee88400'))
+    expected[28] = (('FromArtToShape', '8382'), ('VPMesh', '8ee88400'))
+    if not inherited_solid:
+        expected[28] = (('VPGlobal', '8ee9840100'), *expected[28])
     expected.update((k, (('FeatureForColor', '81'), ('VPMesh', '8eeb8401d2d2ff'))) for k in face_features)
     for k in entities:
         props = expected.get(k, ())
@@ -1554,10 +1636,14 @@ def _linked_brp(data, layout, owner_keys):
     def links(addr, kind, flag=3):
         return references(addr, layout.record(addr, kind, flag))[0]
 
+    faces = getattr(layout, 'faces', 17)
+    _require(faces in (17, 26), 'unsupported linked CATIA face count')
+    profile26 = faces == 26
+    axis_marker, solid_marker = (0x09b460, 0x09b460) if profile26 else (0x0a5c58, 0x0a9ad8)
     # owner row, CATPrtCont feature, CGM body, first child row, count, owner marker
     owners = ((1, 3, 3, 2, 5, 0x080e80), (7, 5, 41, 8, 5, 0x08aac0),
-              (13, 7, 79, 14, 5, 0x08d1d0), (30, 27, 121, 31, 9, 0x0a5c58),
-              (40, 28, 191, 42, 17, 0x0a9ad8))
+              (13, 7, 79, 14, 5, 0x08d1d0), (30, 27, 121, 31, 9, axis_marker),
+              (40, 28, 191, 42, faces, solid_marker))
     reader = _Reader(data)
 
     def expect(raw):
@@ -1579,11 +1665,12 @@ def _linked_brp(data, layout, owner_keys):
             (child,) = links(body, 91, 19)
             if feature == 28:
                 _require(child == 192 and links(child, 101) == [193] and links(193, 96) == [194])
-                faces = links(194, 97)
-                _require(len(faces) == len(set(faces)) == n and tuple(faces) == tuple(layout.senses))
-                for j, face in enumerate(reversed(faces)):
+                roster = links(194, 97)
+                _require(len(roster) == len(set(roster)) == n and tuple(roster) == tuple(layout.senses))
+                for j, face in enumerate(reversed(roster)):
                     _require(links(face, 95)[0] == layout.carriers[face])
-                    row(3, first+j, pack('<I3xHI2xBHIHHIB', owner, 4, n-j, 1, 1, 59, 1, 4, face, 0))
+                    row(3, first+j, pack('<I3xHI2xBHIHHIB', owner, 4, n-j, 1, 1, 68 if profile26 else 59,
+                                         1, 4, face, 0))
                 continue
             faces = links(child, 97)
             if feature < 9:
@@ -1612,8 +1699,11 @@ def _linked_brp(data, layout, owner_keys):
                     label = labels[j-1 if feature < 9 else j]
                     locator = pack('<3xHIB2xHx', 5, 1, label, feature == 27)
                 row(3, first+j, pack('<I', owner) + locator + pack('<HHIB', 1, 4, address, 0))
-        expect(bytes.fromhex('000000000200000005003b0000001000000001000400030000000100000002003238'
-                             '0500540000000f000000010004000e0000000100000001003001005400000000000000'))
+        trailer = ('000000000200000005001d0000000f000000010004000e00000001000000010030'
+                   '050044000000100000000100040003000000010000000200323801001d00000000000000' if profile26 else
+                   '000000000200000005003b0000001000000001000400030000000100000002003238'
+                   '0500540000000f000000010004000e0000000100000001003001005400000000000000')
+        expect(bytes.fromhex(trailer))
         _require(reader.at == reader.end, 'unexpected CATMFBRP trailing data')
     except (IndexError, KeyError) as error:
         raise ValueError('missing CATMFBRP allocation') from error
@@ -1631,7 +1721,8 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     thin=True only for the R21 Thin Pad with the separate sketch sibling.
     Use short_graph=True for the second R21 sleeve layout.
     For linked=(CATMFBRP bytes, Shell), the caller selects slot 191 and verifies
-    the scene and display geometry separately.
+    the scene and display geometry separately. The material-bearing linked
+    profile is selected only when the verified Shell has 26 faces.
     """
     _require(isinstance(prt, bytes), 'expected CATPrtCont bytes')
     _require(isinstance(ancestors, list) and len(ancestors) == 3
@@ -1656,7 +1747,8 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
         stream = _Reader(prt, len(_R21_HEADER))
         catalog_at = stream.word()
         stream.frame(12)
-        _require(stream.peek() == 0xd1 if socket or chamfer or sleeve else 0x81 <= stream.peek() <= 0xd0)
+        wide_high = socket or chamfer or sleeve or (linked is not None and getattr(linked[1], 'faces', 17) == 26)
+        _require(stream.peek() == 0xd1 if wide_high else 0x81 <= stream.peek() <= 0xd0)
         high = stream.integer('feature')
         table = stream.frame(4)
     elif placed:

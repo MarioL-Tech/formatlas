@@ -13,13 +13,13 @@ def require(ok):
         raise ValueError("Inconsistent CATIA shell display")
 
 
-def references(address, data, count=None):
+def references(address, data, count=None, *, limit=32):
     """Relative to this allocation for back references, the next for forward."""
     at = 0
     if count is None:
         count = data[0] - 128
         at = 1
-    require(1 <= count <= 32)
+    require(1 <= count <= limit)
     result = []
     for _ in range(count):
         token = data[at]
@@ -85,6 +85,8 @@ def check_ring(wall, cells, points, upper):
 class Shell:
     """A selected region with a complete face, loop and edge inventory."""
 
+    loop_limit = 32
+
     def __init__(self, data, allocations, slot):
         self.records = {}
         for address, flag, kind, pos, size in allocations:
@@ -128,7 +130,7 @@ class Shell:
             for index, loop in enumerate(members):
                 require(loop not in loops)
                 loops.add(loop)
-                links, tail = references(loop, self.record(loop, 0x62))
+                links, tail = references(loop, self.record(loop, 0x62), limit=self.loop_limit)
                 n = len(links)//2
                 require(n >= 2 and len(links) == 2*n+1 and links[-1] == carrier)
                 if bevel:
