@@ -349,6 +349,9 @@ the converter outside the sandbox.
 
 NX previews need the same cadmpeg, Python 3 and Bubblewrap, plus
 `tools/nx_display.py` next to the preview helper. No STEP helper is used.
+For older imported SOLIDWORKS parts, keep `tools/solidworks_import.py`,
+`tools/solidworks_visual.py` and `tools/solidworks_contacts.py` beside
+the helper. These verify the saved body and its display, not a feature rebuild.
 For Inventor `.ipt` parts, keep `tools/inventor_blends.py` next to the
 preview helper for the extra blend and scale checks.
 For `.iam`, also install Python `olefile` (tested with 0.47) for the

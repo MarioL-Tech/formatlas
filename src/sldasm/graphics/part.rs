@@ -29,6 +29,7 @@ pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static 
         Sketch(10000) => ("--sketch-part=10000", 10000),
         Sketch(11000) => ("--sketch-part=11000", 11000),
         Chamfer11000 => ("--chamfer-part=11000", 11000),
+        Imported10000 => ("--imported-part=10000", 10000),
         Legacy(10000) => ("--legacy-part=10000", 10000),
         Legacy(11000) => ("--legacy-part", 11000),
         Legacy(9000) => ("--check-display", 9000),
@@ -67,6 +68,11 @@ pub(in crate::sldasm) fn single_state(
     }
     fields(&mut data, &[0; 4])?;
     let count = uint(&mut data)?;
+    // Candidate only. Its eight face components need the original
+    // LocalBodies attributes and display tables, checked in the helper.
+    if (version, count) == (10000, 13) {
+        return Some(container::PartLayout::Imported10000);
+    }
     let layout = match (version, count) {
         (10000, 6 | 7) => container::PartLayout::Legacy(version),
         (10000, 9) | (11000, 11) => container::PartLayout::Sketch(version),
@@ -464,6 +470,18 @@ mod tests {
         }
         v.extend([0; 8]);
         v
+    }
+
+    #[test]
+    fn imported_candidate_needs_the_expected_version_and_a_complete_checked_mesh() {
+        let v = visual(10000, 13);
+        assert_eq!(
+            single_state(&v, 10000),
+            Some(container::PartLayout::Imported10000)
+        );
+        assert!(single_state(&v, 11000).is_none());
+        assert!(single_state(&visual(10000, 12), 10000).is_none());
+        assert!(preview(&[], b"formatlas-display-check-v2 10000 35 ", 10000).is_err());
     }
 
     #[test]

@@ -76,6 +76,9 @@
           nativeCheckInputs = [ p.poppler-utils (dxf p) (step p) (pdfLinks p) ];
           preCheck = ''
             ${p.python3}/bin/python3 -I tests/cad_preview.py
+            ${p.python3}/bin/python3 -I tests/solidworks_import.py
+            ${p.python3}/bin/python3 -I tests/solidworks_visual.py
+            ${p.python3}/bin/python3 -I tests/solidworks_contacts.py
             ${p.python3}/bin/python3 -I tests/inventor_assembly.py
             ${p.python3}/bin/python3 -I tests/inventor_boot.py
             ${p.python3}/bin/python3 -I tests/inventor_meridian.py
