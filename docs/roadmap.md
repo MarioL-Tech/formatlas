@@ -490,9 +490,29 @@ Keep measurement pins temporary and tab-local by default.
   key zero. Detected 832 individual bit changes in decoded references,
   keys and states. Both features bind to states 1/3 and 2/4, but
   current states are 3/5 and 2/4 respectively. Neither decode supplies
-  design evaluation rows. Still need independent revision, topology
-  naming, current history, visibility, graphics and per-face checks.
-  No new admission or external file lookup.
+  design evaluation rows. Raw ASM history walks from the saved heads
+  back to the header showed Tagging prepended (24, −1) to 92 and 30
+  naming records without changing geometry. The first part's later
+  step changed all 62 face attribute links, adding color attributes.
+  Both UFRx revisions match all eight registry entries in their own
+  document and a single revision-table row; swapped revisions failed.
+  This does not establish how a changed external source would resolve.
+- **Derived-part geometry cross-check (offline only):** all 89 faces
+  passed original area and tight bounds checks against transfer. The
+  second graphics parent holds 196 edge boxes, not extra faces. Matched
+  all 285 face and edge boxes to better than 1e−12 mm and detected
+  1,710 individual 0.001 mm coordinate edits. Two short circular trims
+  in the smaller part are not exact plane/cylinder intersections.
+  Over each stored interval, 256 subdivisions with a second derivative
+  bound on radial and plane distance put the residuals below 0.0000008
+  mm; this is not a general tolerance change. The packed previews
+  had 89 connected face patches, 21,726 reverse-paired directed sides
+  and all 7,114 slots within 0.000001 mm of their carriers. Matched
+  each of 3,404 inter-face segments by incident faces, direction and
+  native trim interval. All 196 chains spanned the original limits;
+  dropping any one segment failed. The saved Master view and absence
+  of typed visibility-off rows do not establish effective visibility.
+  Both parts remain refused. No external files were followed.
 
 - **CAD-11 — Exit isolation (#144):** keep one tab-local return point
   across successive Isolate actions. Restore the earlier visible ranges
