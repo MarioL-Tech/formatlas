@@ -2012,6 +2012,13 @@ passed 103 Rust, 20 Python and 23 native tests.
     both minor words on all 600 flank and 240 cone handles, including
     the 16 previously discrepant cone normals. This is a station check,
     not a bound on the separation between curves over a whole joint.
+    At 240 of the 480 cap samples, using that same interpolated
+    parameter for position misses the plane trim by more than the
+    joint's recorded value (up to 0.007873 mm separation). Even a
+    local orthogonal projection from the trim onto the flank at
+    radius ≈71.357 mm gave 60 residuals of 1.1070–1.1073 times that
+    field. This is not a certified global minimum or proof that
+    the field encodes a maximum. Do not waive the discrepancy.
     Still need complete trim, shell, scene and active-state checks
     before accepting this layout. No production CATIA change.
 - **CAD-12 — V5R21 socket:** the current Pocket closes a chain of
