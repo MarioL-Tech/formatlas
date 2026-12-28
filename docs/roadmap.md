@@ -93,7 +93,9 @@ STEP assemblies (3,501 component rows and geometry only, respectively).
 At #182 only the latter changed: 4,501 rows with the same 1,116,000
 triangles and original measurement source.
 At #183 all 122 results held and the compression button opened with
-2,750 triangles and no measurement source. Of 123 jobs, 63 returned indexed meshes
+2,750 triangles and no measurement source. At #184 all 123 results held.
+The first clutch shoe opened with 13,178 triangles and no measurement
+source; the second was refused. Of 125 jobs, 64 returned indexed meshes
 including the paired-pattern IAM, eleven
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
@@ -102,8 +104,8 @@ space. All eight supplied controls returned 3D geometry. Only native STEP,
 IGES and BREP indexed outputs had a CAD measurement source. Checked
 FreeCAD, Fusion, Alibre, SolidCraft, Inventor, SOLIDWORKS, CATIA, NX,
 STL, OBJ, 3MF, GLB and embedded glTF alongside those native readers.
-Source hashes were unchanged. The 37 refusals comprise 23 invalid-file
-controls and 14 unsupported cases: Tibia, FTC-08 CATPart, NX CTC-04,
+Source hashes were unchanged. The 38 refusals comprise 23 invalid-file
+controls and 15 unsupported cases: Tibia, clutch shoe 4, FTC-08 CATPart, NX CTC-04,
 panel CATProduct, multi-component Fusion, stale SolidCraft, required
 3MF extensions, the CATIA spur gear, robot part 3
 and NX MTC plate and box, plus the panel CATPart
@@ -2377,7 +2379,7 @@ passed 103 Rust, 20 Python and 23 native tests.
     429 package tests and 112 file jobs passed. Only the sensor changed
     among 68 public IPTs (24 now open); six of 11 NIST parts and the
     supplied part still open. No GUI testing during recovery.
-- **CAD-12 — Inventor clutch shoes 3 and 4 (still refused):** join
+- **CAD-12 — Inventor clutch shoes 3 and 4 (initial findings):** join
   the seven states by ordinal, not array position. Text IDs sort
   1, 11, 13, 3, 5, 7, 9. Both saves bind their seven feature records
   to increasing states 154 through 168, ending at the active delta.
@@ -2484,7 +2486,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   all 104 face graphics boxes, including the twelve previous mismatches.
   This explains the saved bounds, not the underlying intersection
   geometry. Two curves per part still have unknown definitions and
-  case 43 still fails two transferred face areas. Neither is admitted.
+  case 43 still fails two transferred face areas.
   - **Clutch shoe intersections (offline).** The four construction
     supports omitted from the case 42 transfer duplicate their incident
     face carriers exactly. Rejected 198 distinct support substitutions.
@@ -2511,9 +2513,20 @@ passed 103 Rust, 20 Python and 23 native tests.
     vertices at the ends gave errors below 0.00000024 mm. Two fitted
     endpoints themselves miss the native vertices by more than
     0.000001 mm. These checks do not authorize a blanket tolerance
-    change. Case 42 still needs bounded reader checks of the history
-    through the trailing work axis, geometry and transfer. No new
-    production preview or GUI acceptance.
+    change.
+- **[Inventor clutch shoe](inventor.md#clutch-shoe-with-fitted-fillet-edges)
+  (#184).** Case 42 now opens. Check all seven named states through
+  the trailing hidden axis, the four fit certificates, 180 keyed
+  graphics records and the original face and solid properties. Verify
+  the packed patches and shared seams before releasing the unchanged
+  mesh. Rejected 134 source and diagnostic changes, 1,980 graphics
+  edits and 107 packed position or winding changes. Checked 216 area
+  limits against independently integrated transfer areas, six
+  truncations and cancellation. The package passed 232 Rust and 273
+  Python tests. Only case 42 changed among 68 public IPTs (27 open).
+  Six of eleven NIST parts and the supplied part still open. Case 43
+  also has two different cylinder intersections and remains refused.
+  No graphical verification during recovery.
 - **[Inventor slide boot](inventor.md#slide-boot-with-circular-folds)
   (#172).** In cadmpeg 0.7.11,
   `region/periodic.rs` tests apex membership using the face allowance
