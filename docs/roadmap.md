@@ -2485,6 +2485,35 @@ passed 103 Rust, 20 Python and 23 native tests.
   This explains the saved bounds, not the underlying intersection
   geometry. Two curves per part still have unknown definitions and
   case 43 still fails two transferred face areas. Neither is admitted.
+  - **Clutch shoe intersections (offline).** The four construction
+    supports omitted from the case 42 transfer duplicate their incident
+    face carriers exactly. Rejected 198 distinct support substitutions.
+    All four fitted edges there, and both unknown curves in case 43,
+    join a vertical cylinder and a parallel-axis torus with
+    offset centers. The native endpoints select a quarter turn on one
+    branch of the intersection. Comparing points at equal torus angles
+    exceeded the saved fit tolerance on several edges near tangency.
+    Instead use the sine of half the angle from tangency, matching each
+    cubic to successive intervals on the analytic branch. Bound each
+    interval by its larger endpoint discrepancy plus the two chord
+    errors (second derivative bound times interval length squared / 8).
+    In this parameter the square root at tangency factors into the
+    parameter times a smooth positive factor. The diagnostic covered
+    1,538 intervals across six curves below 97% of the respective
+    recorded tolerances, both with the stored fits and separately with
+    their terminal controls replaced by native vertices. All 207
+    single-coordinate 0.001 mm interior control changes failed.
+  - The isolated case 42 transfer produced 13,178 triangles, 54
+    connected index patches and 39,534 reverse-paired directed edges.
+    All 33 patch vertices more than 0.000001 mm from their surfaces
+    belonged to four shared chains of 17, 14, 13 and 12 stations.
+    Comparison to the actual fitted curves in the interior and native
+    vertices at the ends gave errors below 0.00000024 mm. Two fitted
+    endpoints themselves miss the native vertices by more than
+    0.000001 mm. These checks do not authorize a blanket tolerance
+    change. Case 42 still needs bounded reader checks of the history
+    through the trailing work axis, geometry and transfer. No new
+    production preview or GUI acceptance.
 - **[Inventor slide boot](inventor.md#slide-boot-with-circular-folds)
   (#172).** In cadmpeg 0.7.11,
   `region/periodic.rs` tests apex membership using the face allowance
