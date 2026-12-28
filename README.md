@@ -101,8 +101,11 @@ measurements, printing or exports.
 
 Click empty space to clear the highlight. While measuring, clicks go
 to the measurement tool. **Hide**, **Show** and **Isolate** affect that
-occurrence, not other copies of the part. **Exit isolation** restores the
-visibility you had before the first **Isolate**, even if you isolated
+occurrence, not other copies of the part. **Isolate** shows the entire
+selected group, including hidden parts. If the group is partly hidden
+and other parts are visible outside it, **Isolate visible** hides those
+other parts without revealing hidden children.
+**Exit isolation** restores the view from before either action, even if you isolated
 several parts in succession. **Show all** instead reveals the whole model.
 Changing visibility with **Hide** or **Show**, using **Show all** or choosing
 a saved display state ends isolation. Closing the panel keeps the filter.
