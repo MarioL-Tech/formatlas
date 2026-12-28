@@ -216,6 +216,15 @@ Keep measurement pins temporary and tab-local by default.
   across 24 assemblies. A 4,096-row tree with identical names matched
   another 12,289 lookups, including 2,050 copies in one group. Live
   typing, labels and scrolling still await isolated desktop tests.
+- **CAD-12 — Find all copies (#189):** Structure → Parts now links a
+  repeated part to its saved group across branches in Tree. The selected
+  copy stays selected; the initial search includes hidden and suppressed
+  references. Tree also accepts `part#3` directly. Compared 732 direct
+  and contextual result lists against independent XML expansion for
+  122 groups in 24 assemblies. Two 4,096-row tests covered 2,050
+  same-name copies together and split across configurations (1,026
+  and 1,024). Saved CSV unchanged. All 125 background loader results
+  held. Button layout and live scrolling still await desktop recovery.
 - **CAD-12 — BALL-E saved graphics remain blocked.** All 52 binary
   placements agree with the XML within 8e-17. The display has 1,168
   face tables, including all 11 from the separate servo arm in order.
@@ -1567,6 +1576,15 @@ passed 103 Rust, 20 Python and 23 native tests.
   - Comparison controls distinguished 520 single-byte scene changes,
     144 duplicate face substitutions, 222 station omissions and 150
     midpoint shifts. No production admission or geometry change.
+- **CAD-12 — NX FTC-10 corner discrepancy (offline):** every original
+  partition vertex has a display point within 0.000008 mm somewhere
+  in the mesh, but not necessarily on each incident face. Point 226
+  matches plane group 213 and cylinder group 199. The remaining plane
+  group 25 at X = 141.5 mm has a boundary corner 0.0001143 mm from
+  that vertex, with a different Z from both neighbors. The edge with
+  recorded tolerance 0.000254 mm (2074) joins 213 to 199, **not** to
+  25. Edges 2039 and 2043 on face 828 have no such reported allowance.
+  Do not transfer a neighbor's tolerance or weld the display points.
 - **CAD-12 — NX extra geometry accounting (0.7.17, offline):**
   all 1,752 STEP geometric-set members match the CADIR carriers unused
   by face and edge topology, in order (272, 2, 412, 1,066 respectively).
