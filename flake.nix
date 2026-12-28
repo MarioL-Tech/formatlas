@@ -83,6 +83,10 @@
             ${p.python3}/bin/python3 -I tests/inventor_boot.py
             ${p.python3}/bin/python3 -I tests/inventor_button.py
             ${p.python3}/bin/python3 -I tests/inventor_button_history.py
+            ${p.python3}/bin/python3 -I tests/inventor_shoe.py
+            ${p.python3}/bin/python3 -I tests/inventor_shoe_fit.py
+            ${p.python3}/bin/python3 -I tests/inventor_shoe_history.py
+            ${p.python3}/bin/python3 -I tests/inventor_shoe_mesh.py
             ${p.python3}/bin/python3 -I tests/inventor_meridian.py
             ${p.python3}/bin/python3 -I tests/inventor_revolve.py
             ${p.python3}/bin/python3 -I tests/catia_visibility.py

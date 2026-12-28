@@ -681,6 +681,8 @@ def wrapper_candidate(report):
 
 def wrapper_states(step):
     # Distinct candidate profiles, not a general rule for Inventor history.
+    if step.get("TOROIDAL_SURFACE") == 20 and step.get("ADVANCED_FACE") == 54:
+        return 7
     if step.get("TOROIDAL_SURFACE") == 18 or step.get("CONICAL_SURFACE") == 4:
         return 5
     if step.get("CONICAL_SURFACE") == 1 and step.get("VERTEX_LOOP") == 1:
@@ -941,7 +943,20 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             codes = [l["code"]["value"]["code"] for l in decode_losses]
             states = wrapper_states(step)
             decode_policy = INVENTOR_WRAPPER
-            if states == 9:
+            if states == 7:
+                if (any(step.get(k) != n for k, n in {
+                        "PLANE": 7, "CYLINDRICAL_SURFACE": 21, "CIRCLE": 82, "LINE": 34,
+                        "B_SPLINE_CURVE_WITH_KNOTS": 4,
+                    }.items()) or step.get("CONICAL_SURFACE") or step.get("VERTEX_LOOP")
+                        or any(model.get(k) != n for k, n in {
+                            "faces": 54, "edges": 126, "vertices": 76, "loops": 60, "coedges": 252,
+                            "surfaces": 52, "curves": 120, "points": 76, "pcurves": 0,
+                            "procedural_curves": 4, "procedural_surfaces": 0,
+                            "native.inventor.feature_history_states": 7, "native.inventor.history_states": 7,
+                            "native.inventor.pm_graphics_faces": 180,
+                        }.items())):
+                    return False
+            elif states == 9:
                 if (any(step.get(k) != n for k, n in {
                         "PLANE": 5, "CYLINDRICAL_SURFACE": 9, "CIRCLE": 24, "LINE": 8,
                     }.items()) or step.get("TOROIDAL_SURFACE") or step.get("VERTEX_LOOP")
@@ -1198,6 +1213,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
+    shoe_fits = None
     volume_formats = {"sldprt": "sldprt", "ad_prt": "alibre", "ipt": "inventor"}
     if extension in volume_formats:
         measured = legacy_body if legacy else measure(report, extension)
@@ -1243,6 +1259,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
                     sys.exit(UNSUPPORTED)
                 doc = inventor_blends.read_geometry(result)
                 version = 24
+                shoe_bounds = None
                 if ring:
                     if not repeated_moment(measured["measure"]["document"], body):
                         sys.exit(UNSUPPORTED)
@@ -1260,7 +1277,10 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
                         data = inventor_meridian.preview(doc, result, measured["measure"], faces, tight_bounds)
                         sys.stdout.buffer.write(data)
                         return
-                    if states == 9:
+                    if states == 7:
+                        import inventor_shoe
+                        shoe_bounds, shoe_fits = inventor_shoe.verify(doc, result, faces, tight_bounds)
+                    elif states == 9:
                         import inventor_button
                         inventor_button.verify(doc, result, body, faces)
                     else:
@@ -1274,7 +1294,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
                         sys.exit(UNSUPPORTED)
                     version = 23
                 inventor_blends.verify_scale(doc, result, measured["measure"], faces, tight_bounds,
-                                             version=version, states=states)
+                                             version=version, states=states, shoe_bounds=shoe_bounds)
                 if twin:
                     inventor_blends.verify_twin(doc, body, faces)
             if imported:
@@ -1287,7 +1307,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
             cover = states == 5 and normalized_inventor(result)
             rod = states == 5 and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 4
             intake = states == 5 and not (cover or rod)
-            rounded = cover or (states in (2, 4) and not two_cones)
+            rounded = cover or states == 7 or (states in (2, 4) and not two_cones)
             args.append(face_checks(entities, result, body["body"], {}, chamfer or rounded,
                                     shared_planes=legacy or (bool(relations) and not rod) or intake,
                                     shared_cylinders=extension == "ipt",
@@ -1309,12 +1329,16 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
                 body = measured["measure"]["bodies"][0]["body"]
                 args.append(inventor_face_checks(measure(report, extension, "--faces"), result, body))
     # Do not mix partial mesh bytes with a display-check reply on failure.
+    capture = sketch or chamfer or imported or shoe_fits is not None
     output = subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE if sketch or chamfer or imported else None)
+                            stdout=subprocess.PIPE if capture else None)
+    if shoe_fits is not None:
+        import inventor_shoe_mesh
+        inventor_shoe_mesh.verify(output.stdout, doc["geometry"], faces, shoe_fits)
     if imported:
         import solidworks_contacts
         solidworks_contacts.verify(doc, faces["faces"], tight_bounds, output.stdout)
-    if sketch or chamfer or imported:
+    if capture:
         sys.stdout.buffer.write(output.stdout)
 
 
@@ -1367,6 +1391,8 @@ def sandbox(source, flags, check_display, legacy):
             if extension == "ipt":
                 for module in ("inventor_blends.py", "inventor_pitch.py", "inventor_boot.py",
                                "inventor_button.py", "inventor_button_history.py",
+                               "inventor_shoe.py", "inventor_shoe_history.py",
+                               "inventor_shoe_fit.py", "inventor_shoe_mesh.py",
                                "inventor_meridian.py", "inventor_revolve.py"):
                     args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
     for name, dest in programs:

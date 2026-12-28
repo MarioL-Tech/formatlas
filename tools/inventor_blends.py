@@ -304,7 +304,7 @@ def wrapper_link(native, count, *, twin=False):
     version = active["segment_version_major"]
     token = active["segment_token"]
     owner = root["segment_token"]
-    require(count in (1, 2, 3, 4, 5, 9))
+    require(count in (1, 2, 3, 4, 5, 7, 9))
     ordinal = count+3
     if count == 4:
         require(version == 23 and active["schema"] == 42)
@@ -1006,6 +1006,30 @@ def analytic_curve(curve, interval):
     return lambda t: [x+a*math.cos(t)*y+b*math.sin(t)*z for x, y, z in zip(xyz(curve["center"]), u, v)]
 
 
+def check_edge_boxes(native, faces, edges, boxes):
+    """Match the second graphics parent by type and unique trimmed edge box."""
+    require(len(boxes) == edges)
+    face_keys = indexed(native["face_native_keys"], "asm_face_key")
+    rows = indexed(native["pm_graphics_faces"], "key")
+    key, = native["body_native_keys"]
+    first = key["asm_body_key"]+1
+    require(sorted(face_keys) == list(range(first, first+faces))
+            and sorted(rows) == list(range(first, first+faces+edges)))
+    base = rows[first]
+    for i in range(faces, faces+edges):
+        row = rows[first+i]
+        require(row["segment_token"] == base["segment_token"] and row["segment_version_major"] == 24
+                and row["parent_reference"] == base["parent_reference"]+1
+                and row["parent_reference_qualified"] is True and row["surface_reference"] == 0
+                and row["surface_reference_qualified"] is False
+                and row["record_ordinal"] == base["record_ordinal"]+i+1
+                and row["state"] == row["visibility_state"] == 0 and len(row["bounds"]) == 6)
+        match, = (j for j, (flags, box) in enumerate(boxes) if flags == row["flags"]
+                  and all(abs(10*x-y) <= 1e-6 for x, y in zip(row["bounds"], box)))
+        boxes.pop(match)
+    require(not boxes)
+
+
 def check_intake(geometry, faces, surfaces):
     values = {k: s["geometry"]["value"] for k, s in surfaces.items()}
     shared, = (s for s in values if sum(f["surface"] == s for f in faces.values()) == 2)
@@ -1032,7 +1056,7 @@ def check_intake(geometry, faces, surfaces):
     check_boundaries(geometry, faces, values, curves, special, cone)
 
 
-def check_boundaries(geometry, faces, values, curves, special, cone=None, *, rod=False):
+def check_boundaries(geometry, faces, values, curves, special, cone=None, *, rod=False, check_edge=None):
     vertices, points, loops, uses = (indexed(geometry[k]) for k in ("vertices", "points", "loops", "coedges"))
     edges = indexed(geometry["edges"])
     require(curves.keys() == {e["carrier"]["curve"] for e in edges.values()})
@@ -1064,6 +1088,10 @@ def check_boundaries(geometry, faces, values, curves, special, cone=None, *, rod
         sides = incident[edge["id"]]
         curve = curves[key]["geometry"]["value"]
         kind = curve["kind"]
+        if check_edge is not None:
+            check_edge(edge, curve, ends, sides)
+            if kind == "nurbs":
+                continue
         if kind not in special:
             interval = edge["carrier"]["param_range"]
             point = analytic_curve(curve, interval)
@@ -1192,7 +1220,7 @@ def check_cover(geometry, faces, surfaces, entities):
 
 
 def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, states=0, ring=False,
-                 meridian_bounds=None):
+                 meridian_bounds=None, shoe_bounds=None):
     """Match the selected ASM trims (mm) to their saved PmGraphics boxes (cm)."""
     body, = measured["bodies"]
     summary = measured["document"]
@@ -1231,6 +1259,13 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
     elif ring:
         require(version == 24 and not states)
         kinds = {"torus": 1279262720}
+    elif states == 7:
+        require(version == 24 and faces.keys() == shoe_bounds.keys())
+        # Four construction copies were checked against the actual faces.
+        used = {face["surface"] for face in faces.values()}
+        require(len(surfaces) == 52 and len(used) == 48)
+        surfaces = {key: surfaces[key] for key in used}
+        kinds["torus"] = 1279262720
     elif cover:
         require(version == 24)
         kinds["torus"] = 1279262720
@@ -1242,6 +1277,7 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
         kinds["torus"] = 1279262720
     elif version == 23 or states == 3:
         kinds["cone"] = 1212153856
+    saved_bounds = shoe_bounds if states == 7 else meridian_bounds
     for face in entities["faces"]:
         name, carrier = face["face"], face["carrier"]
         g = graphics[links[name]["asm_face_key"]]
@@ -1253,8 +1289,7 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
                 and g["segment_version_major"] == version and g["parent_reference_qualified"] is True
                 and g["parent_reference"] > 0 and g["surface_reference"] > 0
                 and g["state"] == g["visibility_state"] == 0 and g["flags"] == kinds[carrier["kind"]])
-        bounds = (tight_bounds(face["measures"]["bbox"]) if meridian_bounds is None
-                  else meridian_bounds[name])
+        bounds = saved_bounds[name] if saved_bounds is not None else tight_bounds(face["measures"]["bbox"])
         require(len(g["bounds"]) == 6 and all(abs(10*x-y) <= 1e-6 for x, y in zip(g["bounds"], bounds)))
     # Two distinct trimmed faces can occupy the same cylinder. Count the
     # source carriers, then let OCCT verify each of the trims individually.

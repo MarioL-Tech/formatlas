@@ -894,6 +894,30 @@ class ConversionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(support, circles, 5*math.tau**2)
 
+    def test_clutch_shoe_candidate_requires_all_four_fits_and_seven_states(self):
+        self.inventor()
+        self.step.update(PLANE=7, CYLINDRICAL_SURFACE=21, TOROIDAL_SURFACE=20, CIRCLE=82, LINE=34,
+                         B_SPLINE_CURVE_WITH_KNOTS=4, ADVANCED_FACE=54, EDGE_LOOP=60, EDGE_CURVE=126,
+                         ORIENTED_EDGE=252, VERTEX_POINT=76)
+        self.model.update(faces=54, edges=126, vertices=76, loops=60, coedges=252, surfaces=52,
+                          curves=120, points=76, pcurves=0, procedural_curves=4, procedural_surfaces=0)
+        self.model.update({"native.inventor.feature_history_states": 7, "native.inventor.history_states": 7,
+                           "native.inventor.pm_graphics_faces": 180})
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_WRAPPER"]:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.extend([item]*(7 if name == "feature.result-body-assumed" else 1))
+        self.source["losses"] = warnings
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(self.source, dict(losses=warnings[:-1])), (self.step, dict(CIRCLE=81)),
+                               (self.step, dict(B_SPLINE_CURVE_WITH_KNOTS=3)),
+                               (self.model, dict(procedural_curves=5)), (self.model, dict(surfaces=48)),
+                               (self.model, {"native.inventor.history_states": 6}),
+                               (self.model, {"native.inventor.pm_graphics_faces": 179})]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
     def test_meridian_needs_two_historical_results_and_six_signed_rounds(self):
         self.inventor()
         self.step.update(CYLINDRICAL_SURFACE=1, CONICAL_SURFACE=22, TOROIDAL_SURFACE=13, CIRCLE=36,
