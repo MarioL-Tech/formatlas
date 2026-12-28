@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `3a10b52` (#187), the package passed 237 Rust and 273 Python
+At `5eb7b00` (#188), the package passed 238 Rust and 273 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -551,6 +551,15 @@ Keep measurement pins temporary and tab-local by default.
   before exiting isolation and after restoring, plus component CSV
   restoration. All 125 background loader outcomes unchanged. No live
   button or wrapping checks during desktop recovery.
+- **CAD-11 — Show matches (#188):** restore a nonempty proper subset
+  of hidden leaves from Hidden only results across the loaded tree.
+  Ignore context groups and preserve the query and folds. Compared 306
+  restores and 846 no-ops on 16 loaded trees with independent masks.
+  Checked 24 nested STEP edits against component CSV and original
+  area and volume. An extracted state test covered 2,550 cases up to
+  5,119 rows and caught three broken variants. All 125 background
+  loader outcomes unchanged. Button layout and interaction still need
+  a desktop check after recovery.
 - **CAD-11 — Hidden only (#180):** filter loaded Components to hidden
   leaves with their ancestors, combining name or CSV row with visibility.
   Showing a copy updates the matches, not the visibility of its siblings.
