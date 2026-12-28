@@ -328,6 +328,15 @@ Keep measurement pins temporary and tab-local by default.
   extents and single-solid properties, plus four SOLIDWORKS state transitions
   through Structure on a synthetic pair of masks. Button interaction and
   narrow wrapping still need a safely isolated display after recovery.
+- **CAD-11 — Most triangles (#173):** group details link to the visible
+  descendant with the most display triangles, first in tree order on
+  ties. Search and folds do not narrow the comparison. Clear a filter
+  only if it would hide the chosen row. Tested 272,445 scopes in 250
+  generated trees against an independent path comparison. Successively
+  hiding each winner matched a stable sort of the raw component counts
+  for all 3,551 placements in three IAMs and a generated STEP assembly.
+  445 package tests passed; all 113 loader outcomes unchanged. No physical-size or frame-time
+  implication. Button interaction and wrapping await desktop recovery.
 - **CAD-11 — Parent navigation (#141):** jump to the selected
   occurrence's containing group by row number. Preserve search and
   visibility, cancel outstanding picks and count visible triangles
@@ -1274,6 +1283,11 @@ passed 103 Rust, 20 Python and 23 native tests.
     CTC-04 and 29 on the supported CTC-03 control. Retain the current
     area check. The neighboring-chord comparison explains 89 of 95
     outliers on FTC-08.
+  - Keeping display order within each face but computing cross products
+    and lengths in binary32 metres from each of the three triangle
+    corners still missed by 8–9 ULPs on CTC-04, 10 on FTC-09 and
+    10–11 on FTC-11. CTC-03 stayed within one. Arithmetic precision
+    alone did not explain these discrepancies.
   - **FTC-08, remaining six:** cylinders 188 and 200 divide a 45°
     boundary into three chords each. Tori 217 and 222 use four in
     reverse order. Projecting each interior torus station orthogonally
