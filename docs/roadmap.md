@@ -1954,8 +1954,33 @@ passed 103 Rust, 20 Python and 23 native tests.
     center spacing 0.6 mm within 2e-15 mm. The outer cylinders each
     use their own seam twice; the central cylinder joins two patches.
     Do not weld those contacts or infer a manifold mesh from the solid
-    checks. Full state and contact handling remain open. No new reader
-    admission or change to assembly revision checks.
+    checks.
+  - **Contact topology:** assigned all 35 indexed conversion patches
+    uniquely using native surfaces, oriented normals, bounds and
+    one-to-one elimination. Pairing opposite directed uses by matching
+    normal at each tangent line gives the native face pairs (2,3) on
+    the central cylinder and (4,4) or (34,34) on the outer seams.
+    In both meshes all 75 distinct adjacent face pairs agree. Traced
+    431 saved and 1,007 converted segments along 80 connected native
+    edge paths with matching endpoints, excluding four generated
+    periodic seams. Maximum station-to-carrier error below 0.000001 mm.
+    No mesh edits; near-zero coordinates below 1e-12 mm were compared
+    as zero.
+  - **Why Euler alone fails:** each of the four possible contact
+    pairings gives one connected surface with Euler characteristic −2
+    (407 saved or 980 converted vertex fans). Only the pairing above
+    reproduces all 53 native vertex multiplicities. At each contact
+    the free end needs two separate fans and the other end one.
+    Switching either or both pairings reverses those counts and
+    introduces incorrect face pairs.
+  - **Face state references:** the eight framed identifiers after
+    ResolvedFeatures face lists match the corresponding native face
+    attributes and VisualStates table. Reconstructed the table's
+    object numbers in visual list order, not resolved list order.
+    Rejected 624 single-byte changes to the visual table and 608 to
+    the resolved identifiers. The full state grammar and production
+    contact checks remain open. No new reader admission or change to
+    assembly revision checks.
 
 - **CAD-12 — [saved chamfer history](solidworks.md#saved-solids-with-incomplete-sketch-history)
   (#123).** The standalone version-11000 ArmRobot3DOF link opens as
