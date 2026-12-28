@@ -2,7 +2,7 @@
 
 import math
 
-from inventor_blends import analytic_curve, check_boundaries, indexed, require, wrapper_link
+from inventor_blends import analytic_curve, check_boundaries, check_edge_boxes, indexed, require, wrapper_link
 from inventor_button_history import history
 
 
@@ -295,33 +295,13 @@ def edge_box(curve, interval):
 
 
 def graphics(native, geometry, curves):
-    # The second graphics parent has no surface references. Account for
-    # every record by its curve type and unique trimmed model-space box.
-    face_keys = indexed(native["face_native_keys"], "asm_face_key")
-    rows = indexed(native["pm_graphics_faces"], "key")
-    key, = native["body_native_keys"]
-    first = key["asm_body_key"] + 1
-    require(sorted(face_keys) == list(range(first, first+19))
-            and sorted(rows) == list(range(first, first+57)))
-    base = rows[first]
     remaining = []
     for edge in geometry["edges"]:
         carrier = edge["carrier"]
         curve = curves[carrier["curve"]]["geometry"]["value"]
         flags = {"circle": 1375731712, "line": 1358954496}[curve["kind"]]
         remaining.append((flags, edge_box(curve, carrier["param_range"])))
-    for i in range(19, 57):
-        row = rows[first+i]
-        require(row["segment_token"] == base["segment_token"] and row["segment_version_major"] == 24
-                and row["parent_reference"] == base["parent_reference"]+1
-                and row["parent_reference_qualified"] is True and row["surface_reference"] == 0
-                and row["surface_reference_qualified"] is False
-                and row["record_ordinal"] == base["record_ordinal"]+i+1
-                and row["state"] == row["visibility_state"] == 0 and len(row["bounds"]) == 6)
-        match, = (j for j, (flags, box) in enumerate(remaining) if flags == row["flags"]
-                  and all(abs(10*x-y) <= 1e-6 for x, y in zip(row["bounds"], box)))
-        remaining.pop(match)
-    require(not remaining)
+    check_edge_boxes(native, 19, 38, remaining)
 
 
 def verify(doc, report, body, entities):

@@ -36,6 +36,22 @@ compares cone half-angles and sphere radii within 0.001%. Missing or
 ambiguous measurements block the preview. These checks are internal,
 not dimensions available in the viewer.
 
+### Clutch shoe with fitted fillet edges
+
+For one version-24 layout, Formatlas checks the current solid through
+the final hidden work axis. The saved edge fits include two whose
+construction recipes are unavailable. Each of the four fitted curves
+must agree over its full trimmed length with the intersection of its
+two original surfaces. The reader checks both the saved spline and
+the endpoint adjustment used for the graphics bounds.
+
+The preview also checks the converted triangles against all 54 faces.
+Only interior points along those four shared edges can use the local
+fit tolerance, and they must still lie within 0.000001 mm of the
+original fitted curve. Native endpoints are checked separately. No
+vertices are moved. This does not enable general spline reconstruction,
+feature replay or measurements.
+
 ### Compression button with four holes
 
 One version-24 layout can show the saved flange, stepped bore and four
