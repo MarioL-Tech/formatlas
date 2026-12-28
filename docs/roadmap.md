@@ -1542,6 +1542,31 @@ passed 103 Rust, 20 Python and 23 native tests.
     the separate disk's face 1460911 and FastLoad key 1460913.
     Membership cannot justify dropping the disk. This checks stored
     relationships, not scene precedence, polygon counts or area.
+- **CAD-12 — NX FTC-06 (offline, still refused):** the three indexed
+  DisplayJT entries are not three meshes. The first two 456-byte
+  documents each have a partition and childless range LOD, no shape
+  segment and zero polygons. Their four-byte list records point to
+  owner slots 308 and 317. The corresponding FastLoad lists are **not**
+  empty: of twelve non-placeholder entries, eight also occur in the
+  third display's list, two are absent from the object ID table and
+  two lack the ordinary face-kind marker. Do not copy those meshes.
+  - The third entry (91,877 bytes) joins owner 301 and FastLoad key
+    2125. Its 144 group IDs match the FastLoad face set, and all 227
+    partition vertices match within 0.000009 mm. Candidate assignment
+    by endpoints then smallest worst carrier error gives 144 distinct
+    groups with matching surface kinds. The scene declares 10,719
+    polygons for 9,829 decoded triangles despite area agreement to
+    one face-ordered float ULP (12.03 ppm in wide arithmetic).
+  - Of 272 group points over 0.00004 mm from their assigned surfaces,
+    222 lie along 218 unique opposing chords with reverse chains.
+    The other 50 are midpoints of the cylinders' **own** chords within
+    0.000009 mm. Both circular interfaces have 25 chords split into
+    50 versus 27 on the torus. A cylinder station is 0.11599 mm from
+    the nearest point of the opposite polyline on each interface.
+    Explaining the midpoints does not close either gap.
+  - Comparison controls distinguished 520 single-byte scene changes,
+    144 duplicate face substitutions, 222 station omissions and 150
+    midpoint shifts. No production admission or geometry change.
 - **CAD-12 — NX extra geometry accounting (0.7.17, offline):**
   all 1,752 STEP geometric-set members match the CADIR carriers unused
   by face and edge topology, in order (272, 2, 412, 1,066 respectively).
