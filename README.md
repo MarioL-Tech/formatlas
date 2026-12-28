@@ -90,6 +90,10 @@ Search includes hidden parts and shows the parents of matches.
 **Prev** and **Next** cycle through matching rows in tree order, skipping
 parents shown only for context. Selecting a hidden result does not show
 its geometry. The counter shows your position among direct matches.
+When a search matches several but not all parts, **Isolate matches**
+shows just those parts across branches, including hidden copies.
+A matching group name does not include unrelated children. The button
+is absent if those parts are already isolated or **Hidden only** is on.
 When parts are hidden, **Hidden only** limits matches to those parts.
 Combine it with a name or row number, then select **Show** to restore
 one copy. When only some hidden parts match, **Show matches** restores
@@ -108,7 +112,7 @@ occurrence, not other copies of the part. **Isolate** shows the entire
 selected group, including hidden parts. If the group is partly hidden
 and other parts are visible outside it, **Isolate visible** hides those
 other parts without revealing hidden children.
-**Exit isolation** restores the view from before either action, even if you isolated
+**Exit isolation** restores the view from before the first isolation, even if you isolated
 several parts in succession. **Show all** instead reveals the whole model.
 Changing visibility with **Hide** or **Show**, using **Show all** or choosing
 a saved display state ends isolation. Closing the panel keeps the filter.
