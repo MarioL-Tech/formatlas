@@ -1997,9 +1997,28 @@ passed 103 Rust, 20 Python and 23 native tests.
   other ordered endpoint pairs. All 46 native corner parameter sets
   agree with incident edges, covering 141 distinct parameter records.
   Three pairs of edge ends therefore share parameters; do not assume
-  a unique parameter per end. Still need carrier and trim checks
-  (including nested joints), the extra scene branch 164 → 356,
-  feature selection and visibility. No reader change.
+  a unique parameter per end. No reader change.
+
+  The root selects tool 9, whose result is Thread 810 → Solid 811.
+  BRP owner 46524 binds 811 to the sole listed allocation with 31
+  matching face locators (29 inherited). The visible scene branch
+  164 → 356 contains no mesh. In the feature graph both tools belong
+  to the root: Intersect 404 takes 356's result in 164, then Remove
+  407 takes 164's result in 9. The offline probe rejected 26 changes
+  to selection, visibility, operands, scene or allocation links.
+
+  All 31 surface packets passed face checks. The native shell senses
+  agree with display signs. On eight plane/cone joints, 36 station
+  uses (34 handles) round exactly from the plane quintic at knots or
+  span midpoints. The paired cone chart, not the rounded XYZ angle,
+  supplies their normals. The maximum separation sampled at tenths
+  reproduces each recorded deviation within 1e-14 mm; two midpoints
+  exceed it. Combining those chart normals with carrier normals and
+  axial/radial torus limits reproduced all 442 tags and 736 signed
+  words with three encoding passes. All 1,178 individual tag/word
+  edits failed comparison. Still need whole-trim bounds, nested
+  joint and procedural support checks, complete graph and archive
+  validation before admitting this profile.
 - **CAD-12 — V5R21 spur gear remains blocked:** the second apparent
   face marker is inside a packet. Starting after the packed normal
   table gives 334 faces. Both edge tables (844 and 152 entries),
