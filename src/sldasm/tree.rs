@@ -113,6 +113,9 @@ impl Tree {
     pub fn matching_rows(&self, query: &str, filter: Filter) -> crate::component_tree::SearchRows {
         let query = query.trim().to_lowercase();
         let number = crate::component_tree::csv_number(&query);
+        let group = query
+            .strip_prefix("part")
+            .and_then(crate::component_tree::csv_number);
         crate::component_tree::matching_rows(
             &self.rows,
             |row| row.depth,
@@ -120,6 +123,11 @@ impl Tree {
                 filter.matches(row)
                     && if let Some(target) = number {
                         target == i + 1
+                    } else if let Some(group) = group {
+                        group
+                            .checked_sub(1)
+                            .and_then(|n| self.parts.get(n))
+                            .is_some_and(|part| part.copies.binary_search(&i).is_ok())
                     } else {
                         query.is_empty()
                             || row.name.to_lowercase().contains(&query)
@@ -926,6 +934,38 @@ mod tests {
         assert_eq!(tree.matching_parts("#3"), [(2, 1)]);
         assert!(tree.matching_parts("#4").is_empty());
         assert_eq!(tree.matching_rows("#3", Filter::All).direct, [2]);
+        assert_eq!(tree.matching_rows("part#2", Filter::All).direct, [0]);
+        assert_eq!(tree.matching_rows("part#3", Filter::All).direct, [1]);
+    }
+
+    #[test]
+    fn saved_group_search_follows_copies_across_folded_branches() {
+        let mut tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        tree.rows[0].name = "Part#1 bracket".into();
+        let mut browse = crate::sldasm::Browse::default();
+        browse.collapsed.extend([0, 2]);
+        let folded = browse.indices(&tree);
+        browse.filter = Filter::Suppressed;
+        browse.show_group(0);
+        browse.reveal(&tree, 3);
+        assert_eq!(browse.query, "part#1");
+        assert_eq!(browse.search(&tree).direct, [1, 3, 4]);
+        assert_eq!(&*browse.indices(&tree), [0, 1, 2, 3, 4]);
+        browse.filter = Filter::Hidden;
+        assert_eq!(browse.search(&tree).direct, [1, 4]);
+        browse.filter = Filter::Suppressed;
+        assert_eq!(browse.search(&tree).direct, [1]);
+        browse.filter = Filter::All;
+        browse.query.clear();
+        assert!(std::sync::Arc::ptr_eq(&folded, &browse.indices(&tree)));
+        assert_eq!(
+            tree.matching_rows(" PART#01 ", Filter::All).direct,
+            [1, 3, 4]
+        );
+        assert_eq!(tree.matching_rows("part#1 br", Filter::All).direct, [0]);
+        for query in ["part#0", "part#2", "part#18446744073709551616"] {
+            assert!(tree.matching_rows(query, Filter::All).visible.is_empty());
+        }
     }
 
     #[test]

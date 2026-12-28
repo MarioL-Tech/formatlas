@@ -3,9 +3,19 @@
 use super::tree::{Part, Tree};
 use eframe::egui;
 
-fn details(ui: &mut egui::Ui, tree: &Tree, part: &Part, index: usize) -> (Option<usize>, bool) {
+enum Jump {
+    Copy,
+    Group,
+}
+
+fn details(
+    ui: &mut egui::Ui,
+    tree: &Tree,
+    part: &Part,
+    index: usize,
+) -> (Option<usize>, Option<Jump>) {
     let mut selected = Some(part.copies[index]);
-    let mut jump = false;
+    let mut jump = None;
     ui.group(|ui| {
         let count = part.copies.len();
         ui.horizontal_wrapped(|ui| {
@@ -29,7 +39,14 @@ fn details(ui: &mut egui::Ui, tree: &Tree, part: &Part, index: usize) -> (Option
                     selected = Some(part.copies[(index + 1) % count]);
                 }
             }
-            jump = ui.small_button("Show in tree").clicked();
+            if ui.small_button("Show in tree").clicked() {
+                jump = Some(Jump::Copy);
+            }
+            if count > 1 && ui.small_button("Find all copies")
+                .on_hover_text("Search the saved tree for this group, including hidden and suppressed copies.")
+                .clicked() {
+                jump = Some(Jump::Group);
+            }
         });
         let i = part.copies[index];
         let row = &tree.rows[i];
@@ -90,10 +107,14 @@ pub(super) fn show(
     let height = ui.spacing().interact_size.y;
     let mut scroll = egui::ScrollArea::vertical().id_salt("parts");
     if let Some((pos, index)) = current {
-        let part = &tree.parts[hits[pos].0];
+        let group = hits[pos].0;
+        let part = &tree.parts[group];
         let (copy, jump) = details(ui, tree, part, index);
         *selected = copy;
-        if jump {
+        if let Some(jump) = jump {
+            if matches!(jump, Jump::Group) {
+                browse.show_group(group);
+            }
             return copy;
         }
         if reveal {

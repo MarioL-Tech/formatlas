@@ -135,6 +135,11 @@ impl Browse {
         Some(i)
     }
 
+    fn show_group(&mut self, group: usize) {
+        self.query = format!("part#{}", group + 1);
+        self.filter = tree::Filter::All;
+    }
+
     fn filtering(&self) -> bool {
         self.filter != tree::Filter::All || !self.query.trim().is_empty()
     }
@@ -385,11 +390,11 @@ fn components(
     if ui
         .add(
             egui::TextEdit::singleline(&mut browse.query)
-                .hint_text("Name, file or #row")
+                .hint_text("Name, file, #row or part#3")
                 .char_limit(256)
                 .desired_width(f32::INFINITY),
         )
-        .on_hover_text("Use #12 for row 12 of this assembly’s saved tree CSV.")
+        .on_hover_text("Use #12 for saved tree row 12 or part#3 for all copies of Parts group 3.")
         .changed()
     {
         *selected = None;

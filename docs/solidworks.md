@@ -62,6 +62,12 @@ In **Parts**, search by filename, instance or configuration. A match keeps the
 whole group's count. Select a part and use **◀** and **▶** to step
 through its copies. The path identifies the owning subassembly; hover
 to read long names. **Show in tree** reveals that exact occurrence.
+For repeated parts, **Find all copies** keeps the selected copy and
+searches the tree for its entire saved group, resetting the status to
+**All**. You can also type **part#3** in Tree for saved Parts group 3.
+Use **Hidden** or **Suppressed** to narrow the results. Parent rows
+provide context; **Prev** and **Next** visit only matching copies.
+The search does not change 3D visibility or exported quantities.
 If a 3D mesh is available, choosing a display state transfers the
 selection without forcing a hidden copy to become visible.
 
