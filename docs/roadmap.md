@@ -1520,9 +1520,28 @@ passed 103 Rust, 20 Python and 23 native tests.
   - CTC-04 has separate 405-face and single-plane sets. The latter
     shares ID 1460911 with the FastLoad list for key 1460913. The
     display lists occur two index slots later than a direct key
-    lookup predicts here. The offset convention, ownership and
-    effective visibility still need independent verification. Do
-    not discard the second display or load FastLoad as a substitute.
+    lookup predicts here. The offset convention and effective
+    visibility remain unresolved. Do not discard the second display
+    or load FastLoad as a substitute.
+- **CAD-12 — NX face owner references (offline):** the reference after
+  the face kind in the `93 8c` records agrees with a separate reference
+  after `c4 01 6a a1` in each of 32 FastLoad lists across the same ten
+  parts. With zero-based object-table positions, 2,254 face references
+  use a two-byte big-endian value minus 0x8000; 128 use the face
+  position plus one byte minus 64. The latter bias also follows
+  independently from the absolute FastLoad references in FTC-07
+  through FTC-11. All 37,088 single-bit changes to the decoded fields
+  failed the join. Scanning for lists by membership rather than
+  assuming a slot shift, all 11 display lists end with the same owner
+  reference as their respective faces.
+  - Compared against the 0.7.17 RMFastLoad physical table in CTC-03/04
+    and FTC-08/09/11. For the six matching lists, the owner ID, FastLoad
+    key and face IDs each occur once (971 checks); none of the 69
+    corresponding IDs from the other twelve lists occur. In particular
+    **both** CTC-04 owners (34949 and 1460910) are present, including
+    the separate disk's face 1460911 and FastLoad key 1460913.
+    Membership cannot justify dropping the disk. This checks stored
+    relationships, not scene precedence, polygon counts or area.
 - **CAD-12 — NX extra geometry accounting (0.7.17, offline):**
   all 1,752 STEP geometric-set members match the CADIR carriers unused
   by face and edge topology, in order (272, 2, 412, 1,066 respectively).
