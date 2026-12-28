@@ -248,6 +248,25 @@ Keep measurement pins temporary and tab-local by default.
     match a configuration-manager copy, but later values differ. Neither
     the shared prefix nor reference agreement establishes active display
     state. No external scene paths were opened.
+  - **Saved visibility cross-check (offline):** the single XML display
+    state has 52 distinct occurrence IDs, all shown. Walking all 10,821
+    VisualStates bytes found 52 unique context chains matching the XML
+    names, IDs and assembly creation stamp. All reuse the same
+    `(1,1,6,0,1)` visual attribute and child display label. Occurrence
+    125 has a separate appearance, not a separate visibility attribute;
+    its 513-byte appearance payload matches DisplayLists. Four trailing
+    feature records (IDs 6 through 3) are not additional occurrences.
+  - The 52 CMgr child-state labels independently lead to the same IDs,
+    names, opaque ID-adjacent bytes and extension values. Every status
+    tuple has zero in slot 5 (zero-based), including the two with second
+    word 2 rather than 1 (100 and 443). Occurrence 35 has extension
+    type 503 and an empty first configuration string but the second
+    names Default. Do not equate these differences with suppression.
+    In-memory checks rejected a low-bit change in each of 2,080 status
+    bytes, 260 ID/adjacent bytes, 304 attribute-reference bytes and
+    20 shared visual-attribute bytes. CMgr here was located by label,
+    not parsed end to end. A bounded configuration walk and reconciliation
+    of these exceptions with the active configuration are still needed.
 - **CAD-12 — nested SOLIDWORKS saved meshes:** the version-14000
   [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
   has 13 saved occurrence paths, including two copies of the front
