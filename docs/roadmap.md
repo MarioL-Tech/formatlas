@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `778c047` (#179), the package passed 227 Rust and 251 Python
+At `d134b18` (#180), the package passed 228 Rust and 251 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -86,6 +86,7 @@ and the slide boot opened. At #176 the rebuilt loader retained all
 retained all 114 outcomes. At #178 the same test loader with the new
 helper retained those outcomes and opened the positive-axis sleeve.
 At #179 all 115 results held and the split ring opened with 664 triangles.
+The rebuilt #180 loader retained all 116 results.
 Of 116 jobs, 58 returned indexed meshes
 including the paired-pattern IAM, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
@@ -476,6 +477,13 @@ Keep measurement pins temporary and tab-local by default.
   extents and single-solid properties, plus four SOLIDWORKS state transitions
   through Structure on a synthetic pair of masks. Button interaction and
   narrow wrapping still need a safely isolated display after recovery.
+- **CAD-11 — Hidden only (#180):** filter loaded Components to hidden
+  leaves with their ancestors, combining name or CSV row with visibility.
+  Showing a copy updates the matches, not the visibility of its siblings.
+  Checked 654 searches and 218 individual restores across 14 loaded
+  assemblies with synthetic masks. A 4,096-row repeated-name tree
+  matched 49,952 jumps and 32 isolation round trips. Live checkbox
+  layout and scrolling still await desktop recovery.
 - **CAD-11 — Most triangles (#173):** group details link to the visible
   descendant with the most display triangles, first in tree order on
   ties. Search and folds do not narrow the comparison. Clear a filter
