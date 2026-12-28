@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `d134b18` (#180), the package passed 228 Rust and 251 Python
+At `a006989` (#181), the package passed 230 Rust and 251 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -87,8 +87,11 @@ retained all 114 outcomes. At #178 the same test loader with the new
 helper retained those outcomes and opened the positive-axis sleeve.
 At #179 all 115 results held and the split ring opened with 664 triangles.
 The rebuilt #180 loader retained all 116 results.
-Of 116 jobs, 58 returned indexed meshes
-including the paired-pattern IAM, nine
+At #181 all 116 results held. Both builds also opened two 3MF metadata
+variants, STEP wedge and hole fixtures, and 3,500- and 4,500-cylinder
+STEP assemblies (3,501 component rows and geometry only, respectively).
+Of 122 jobs, 62 returned indexed meshes
+including the paired-pattern IAM, eleven
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
 two Creo cases returned galleries, and one DXF returned measurable model
@@ -592,6 +595,17 @@ Keep measurement pins temporary and tab-local by default.
   inputs and 4,800 changes or truncations matched the previous decoder.
   Another 41,152 checks covered optional section boundaries, bit changes,
   mismatched lengths and short reads. Cache version unchanged.
+- **CAD-10 — shared mesh validation (#181):** check all six vertex
+  values in overlapping four-lane loads, then check the largest index
+  before looking up colors. Malformed arrays can now be scanned to the
+  end before refusal. Compared 100,000 vertex cases, 123,840 index
+  cases and 5,448 changes or truncations across 12 mesh packets against
+  the old decoder, including exact display bound bits. Eight alternating
+  warm-cache pairs per fixture (11 reads per variant per pair) gave
+  median read/decode times of 74.0 → 69.9 ms for three million plain
+  triangles and 99.4 → 90.7 ms for 2.16 million colored triangles.
+  Concurrent builds affected timing; an earlier run gave 67.6 → 63.3 ms
+  on the colored fixture. No change to STEP transfer or cache format.
 - **CAD-11 — first-pick bounds (#174):** accumulate four lanes from
   each indexed vertex, discarding the normal lane before caching XYZ.
   Matched 16,640 synthetic boxes to the previous implementation.
