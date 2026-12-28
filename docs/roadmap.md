@@ -1984,6 +1984,22 @@ passed 103 Rust, 20 Python and 23 native tests.
   alterations, 2,491 socket alterations and 182 earlier damaged inputs.
   All 346 package tests passed. GUI verification remains pending.
   The CATProduct remains a structure inventory, not a 3D assembly.
+- **CAD-12 — V5R21 PBL 484_01 (offline only):** the larger companion
+  of the chamfered washer uses a three-byte selected allocation,
+  a record start at 72 and a B5 address step. With that diagnostic
+  framing, walked 1,373 allocations. Slot 1477922 leads to a roster
+  of 31 faces. The 34 native loops identify 72 two-sided edges and
+  46 corners. All 800 display triangles (442 handles, 402 positions)
+  have reverse partners for each directed side. Both edge tables
+  consume every inter-face segment, with the original edge ID, both
+  face owners and both ordered endpoint IDs agreeing with the native
+  topology. Rejected 72 endpoint reversals and 5,112 redirects to
+  other ordered endpoint pairs. All 46 native corner parameter sets
+  agree with incident edges, covering 141 distinct parameter records.
+  Three pairs of edge ends therefore share parameters; do not assume
+  a unique parameter per end. Still need carrier and trim checks
+  (including nested joints), the extra scene branch 164 → 356,
+  feature selection and visibility. No reader change.
 - **CAD-12 — V5R21 spur gear remains blocked:** the second apparent
   face marker is inside a packet. Starting after the packed normal
   table gives 334 faces. Both edge tables (844 and 152 entries),
