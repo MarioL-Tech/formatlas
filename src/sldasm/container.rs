@@ -49,6 +49,7 @@ pub(super) enum PartLayout {
     Legacy(u32),
     Sketch(u32),
     Chamfer11000,
+    Imported10000,
 }
 
 type PartCheck = fn(&[u8]) -> Option<PartStamp>;

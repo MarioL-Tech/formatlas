@@ -490,7 +490,19 @@ def chamfer_history(losses):
             "of a chamfer: " + match[1])
 
 
-def display_properties(result, *, legacy_solid=False, sketch=False, chamfer=False):
+def imported_notes(losses, *, measure=False):
+    expected = ["feature.archive-layout-assumed"]
+    if not measure:
+        expected.append("feature.imported-options-unread")
+    return (len(losses) == len(expected)
+            and all(loss["severity"] == "warning" and loss["code"] == {
+                "kind": "namespaced", "value": {"namespace": "sldprt", "code": code,
+                                                 "kind": "feature_history_retained"}}
+                    for loss, code in zip(losses, expected))
+            and losses[0]["message"] == "moBaseBody_c: assume feature block tail length 64")
+
+
+def display_properties(result, *, legacy_solid=False, sketch=False, chamfer=False, imported=False):
     """Verify the original B-rep independently of the untrusted display mesh."""
     source = result["decode_report"]
     identity = source["identity"]
@@ -514,17 +526,19 @@ def display_properties(result, *, legacy_solid=False, sketch=False, chamfer=Fals
             and coverage["object_stream_class_map_configuration_count"] == 1
             and coverage["object_stream_class_map_reconciled_configuration_count"] == 1
             and source["transfer"]["kind"] == "geometry" and source["transfer"]["geometry_transferred"] is True
-            and display_losses(source["losses"], version, legacy_solid=legacy_solid)
+            and (version == "10000" and imported_notes(source["losses"], measure=True)
+                 if imported else display_losses(source["losses"], version, legacy_solid=legacy_solid))
             and measured["caveats"] == [] and doc["work"]["exhausted"] is False
             and doc["surfaces"] == 0 and doc["bodies"] == len(measured["bodies"]) == 1):
         raise ValueError(UNSUPPORTED)
 
     body = measured["bodies"][0]
-    if sketch or chamfer:
+    if sketch or chamfer or imported:
         axes = body["principal_axes"]
         moments = body["principal_moments"]
         if not (legacy_solid and version in SKETCH_SOLID_DECODE and doc["unavailable"] == {}
-                and allowed(source["losses"], SKETCH_SOLID_DECODE[version], match_kind=True)
+                and (imported or allowed(source["losses"], SKETCH_SOLID_DECODE[version], match_kind=True))
+                and (not imported or body["surface_kinds"] == {"plane": 25, "cylinder": 10})
                 and (version == "11000" and body["surface_kinds"] == CHAMFER_FACES
                      if chamfer else body["surface_kinds"].keys() <= {"plane", "cylinder"})
                 and len(axes) == len(moments) == 3
@@ -835,7 +849,8 @@ def ring_report(model, step, losses):
             and {l["code"]["value"]["code"] for l in losses} == {x[1] for x in INVENTOR_RING})
 
 
-def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=False, chamfer=False):
+def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=False, chamfer=False,
+              imported=False):
     source = report["decode_report"]
     primary = source["identity"]["dialects"]["primary"]
     check = report["check_report"]
@@ -861,6 +876,19 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             version = primary["declared"]["sw_version"]
             decode_policy = (SKETCH_SOLID_DECODE[version] if sketch else
                              LEGACY_SKETCH if version == "10000" else LEGACY_SOLID_DECODE)
+            if imported:
+                # Only a candidate: the exact warning target, native modifier,
+                # configuration, display and both meshes are checked below.
+                if (version != "10000" or not imported_notes(decode_losses)
+                        or any(model[k] != count for k, count in {
+                            "faces": 35, "surfaces": 35, "edges": 84, "curves": 84,
+                            "vertices": 53, "points": 53, "loops": 41, "coedges": 168,
+                            "pcurves": 168, "procedural_curves": 0, "procedural_surfaces": 0,
+                            "design.features": 5, "native.sldprt.features": 24,
+                        }.items())):
+                    return False
+                decode_policy = {("sldprt", code, "warning", "feature_history_retained")
+                                 for code in ("feature.archive-layout-assumed", "feature.imported-options-unread")}
             if chamfer:
                 if version != "11000" or not chamfer_history(decode_losses):
                     return False
@@ -1125,7 +1153,7 @@ def chamfer_carriers(faces, report):
             raise ValueError(UNSUPPORTED)
 
 
-def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
+def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, imported=False):
     # Only CFB3 Inventor parts are supported. The converter can otherwise
     # accept a truncated last sector when the missing bytes are padding.
     if extension == "ipt" and Path("/input.ipt").stat().st_size % 512:
@@ -1145,7 +1173,8 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
         sys.exit(UNSUPPORTED)
     result = json.loads(report.read_bytes())
     legacy = legacy_body is not None
-    if not supported(result, extension, cache_app, legacy=legacy, sketch=sketch, chamfer=chamfer):
+    if not supported(result, extension, cache_app, legacy=legacy, sketch=sketch, chamfer=chamfer,
+                     imported=imported):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
@@ -1222,6 +1251,10 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                                              version=version, states=states)
                 if twin:
                     inventor_blends.verify_twin(doc, body, faces)
+            if imported:
+                sys.path.insert(0, "/reader")
+                import solidworks_import
+                doc = solidworks_import.read(result)
             if chamfer:
                 chamfer_carriers(faces["faces"], result)
             args.append(body_checks([body]))
@@ -1251,8 +1284,11 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False):
                 args.append(inventor_face_checks(measure(report, extension, "--faces"), result, body))
     # Do not mix partial mesh bytes with a display-check reply on failure.
     output = subprocess.run([*args, step], check=True, timeout=60, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE if sketch or chamfer else None)
-    if sketch or chamfer:
+                            stdout=subprocess.PIPE if sketch or chamfer or imported else None)
+    if imported:
+        import solidworks_contacts
+        solidworks_contacts.verify(doc, faces["faces"], tight_bounds, output.stdout)
+    if sketch or chamfer or imported:
         sys.stdout.buffer.write(output.stdout)
 
 
@@ -1296,8 +1332,12 @@ def sandbox(source, flags, check_display, legacy):
                        if extension == "iam" else ("nx_display.py",))
             for module in modules:
                 args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
-        elif not check_display and (not legacy or shutil.which("formatlas-step-mesh")):
+        elif not check_display and (not legacy or "--imported-part=10000" in flags
+                                    or shutil.which("formatlas-step-mesh")):
             programs.append(("formatlas-step-mesh", "/mesh"))
+            if extension == "sldprt" and "--imported-part=10000" in flags:
+                for module in ("solidworks_import.py", "solidworks_visual.py", "solidworks_contacts.py"):
+                    args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
             if extension == "ipt":
                 for module in ("inventor_blends.py", "inventor_pitch.py", "inventor_boot.py",
                                "inventor_meridian.py", "inventor_revolve.py"):
@@ -1326,7 +1366,8 @@ def main(args):
     flag = mode[0] if len(mode) == 1 else None
     sketch = SKETCH_VERSIONS.get(flag)
     chamfer = flag == "--chamfer-part=11000"
-    legacy = "11000" if chamfer else sketch or LEGACY_VERSIONS.get(flag)
+    imported = flag == "--imported-part=10000"
+    legacy = "10000" if imported else "11000" if chamfer else sketch or LEGACY_VERSIONS.get(flag)
     if mode and not (check_display or legacy):
         sys.exit(UNSUPPORTED)
     if __file__ != "/preview.py":
@@ -1390,7 +1431,10 @@ def main(args):
                     sys.exit(UNSUPPORTED)
             # Keep the existing 11000 paths independent. A failed conversion
             # can only request the original display checks, not approve a mesh.
-            if (sketch or chamfer) and (legacy == "10000" or not measured["measure"]["document"]["unavailable"]):
+            if imported:
+                display_properties(measured, legacy_solid=True, imported=True)
+                preview(operand, legacy_body=measured, imported=True)
+            elif (sketch or chamfer) and (legacy == "10000" or not measured["measure"]["document"]["unavailable"]):
                 route = {"chamfer": True} if chamfer else {"sketch": True}
                 try:
                     display_properties(measured, legacy_solid=True, **route)
@@ -1415,5 +1459,5 @@ if __name__ == "__main__":
     except subprocess.TimeoutExpired:
         sys.exit("CAD preview timed out.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError,
-            zipfile.BadZipFile, RuntimeError, struct.error, subprocess.CalledProcessError):
+            zipfile.BadZipFile, RuntimeError, struct.error, zlib.error, subprocess.CalledProcessError):
         sys.exit(UNSUPPORTED)

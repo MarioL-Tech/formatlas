@@ -223,6 +223,28 @@ not enough:
   count, volume (within 0.001%) and tight bounds (within 0.001 mm).
   These are import checks, not a guarantee of surface accuracy.
 
+### Imported version-10000 part with tangent contacts
+
+One additional standalone layout opens as a read-only 3D preview.
+It has a single imported feature after the reference planes and origin,
+a single Default configuration and a saved local body with 25 planar
+and ten cylindrical faces. The example is a BALL-E part. This does
+not enable the containing assembly or substitute a standalone revision.
+
+The converter cannot replay the import options and assumes a feature
+record length. Formatlas accepts only those specific history diagnostics
+after checking the end of the timeline, last body modifier, current body,
+local archive and saved visual state. Each stored face key must match
+its native attribute even if the converter could match by geometry.
+The eight visual face references use a different identifier.
+
+Both the saved strips and converted mesh must match native face trims
+and connectivity. At two tangent lines four triangles meet in pairs.
+Their normals, face owners and the separate vertex connections at each
+end must agree with the original edges. Formatlas does not weld the
+contacts. It displays the checked conversion, not the coarser strips.
+No native dimensions, appearance reconstruction or external files.
+
 ### Symmetric version-10000 and version-11000 parts
 
 Some older parts have two equal principal moments of inertia. Their
