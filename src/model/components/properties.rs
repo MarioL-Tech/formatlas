@@ -10,6 +10,7 @@ pub(super) struct Selection {
     pub(super) leaves: usize,
     pub(super) shown: usize,
     visible_triangles: usize,
+    most_triangles: Option<(usize, usize)>,
     pub(super) outside: bool,
 }
 
@@ -19,6 +20,7 @@ impl Selection {
         let mut leaves = 0;
         let mut shown = 0;
         let mut visible_triangles = 0;
+        let mut most_triangles = None;
         let mut outside = false;
         for (i, row) in rows.iter().enumerate() {
             if is_group(rows, i) {
@@ -31,7 +33,12 @@ impl Selection {
             leaves += usize::from(member);
             shown += usize::from(visible);
             if visible {
-                visible_triangles += row.indices.len() / 3;
+                let count = row.indices.len() / 3;
+                visible_triangles += count;
+                // Skip a selected leaf itself. Keep the first occurrence on ties.
+                if i != index && most_triangles.is_none_or(|(_, best)| count > best) {
+                    most_triangles = Some((i, count));
+                }
             }
             mask.push(if visible { '1' } else { '0' });
         }
@@ -57,6 +64,7 @@ impl Selection {
             leaves,
             shown,
             visible_triangles,
+            most_triangles,
             outside,
         }
     }
@@ -142,6 +150,20 @@ impl Properties {
                         .on_hover_text(
                             "Component visibility only, before clipping. Not a CAD face count.",
                         );
+                        if let Some((i, count)) = s.most_triangles {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("Most triangles:");
+                                if ui.small_button(format!("#{} · {count}", i + 1))
+                                    .on_hover_text(format!(
+                                        "Select {}. Includes visible parts outside the search. Clears the search if needed to show the row.",
+                                        rows[i].name
+                                    ))
+                                    .clicked()
+                                {
+                                    jump = Some(i);
+                                }
+                            });
+                        }
                         if model.measure_source.is_some() && s.shown > 0 {
                             self.measure(ui, model, s, dimensions);
                         }
@@ -223,6 +245,37 @@ mod tests {
         let root = Selection::new(&rows, 0, &hidden);
         assert_eq!(root.mask, "011");
         assert!(!root.outside);
+    }
+
+    #[test]
+    fn most_triangles_follows_visible_occurrences_not_names_or_search_hits() {
+        use super::super::Panel;
+
+        let rows = rows();
+        let mut panel = Panel {
+            query: "#1".into(),
+            ..Default::default()
+        };
+        panel.filter_changed(&rows);
+        panel.reveal(&rows, 0);
+        panel.refresh_selection(&rows);
+        let (target, count) = panel.selection.as_ref().unwrap().most_triangles.unwrap();
+        assert_eq!((target, count), (2, 3));
+        panel.reveal(&rows, target);
+        assert!(panel.query.is_empty());
+        panel.refresh_selection(&rows);
+        assert_eq!(panel.selection.as_ref().unwrap().most_triangles, None);
+
+        panel.apply_saved_visibility(&rows, &[false, true, true]);
+        for (index, expected) in [(0, Some((5, 3))), (1, Some((3, 1))), (4, Some((5, 3)))] {
+            panel.reveal(&rows, index);
+            panel.refresh_selection(&rows);
+            assert_eq!(panel.selection.as_ref().unwrap().most_triangles, expected);
+        }
+        panel.apply_saved_visibility(&rows, &[false, false, true]);
+        panel.reveal(&rows, 1);
+        panel.refresh_selection(&rows);
+        assert_eq!(panel.selection.as_ref().unwrap().most_triangles, None);
     }
 
     #[test]
