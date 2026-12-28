@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `5461c26` (#178), the package passed 227 Rust and 240 Python
+At `778c047` (#179), the package passed 227 Rust and 251 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -85,7 +85,8 @@ and the slide boot opened. At #176 the rebuilt loader retained all
 113 outcomes and added the imported SOLIDWORKS part. The #177 rebuild
 retained all 114 outcomes. At #178 the same test loader with the new
 helper retained those outcomes and opened the positive-axis sleeve.
-Of 115 jobs, 57 returned indexed meshes
+At #179 all 115 results held and the split ring opened with 664 triangles.
+Of 116 jobs, 58 returned indexed meshes
 including the paired-pattern IAM, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
@@ -1752,7 +1753,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   flips and 791 targeted changes. Across 28 public CATParts only the
   new sleeve changed; 15 earlier meshes stayed byte-identical. Six
   truncations and closed cancellation pipe returned no geometry.
-- **CAD-12 — second direct Solid (offline only):** PBL
+- **CAD-12 — second direct Solid (#179):** PBL
   `43/432/432_03.CATPart` has 26 face locators in reverse shell order.
   The diagnostic caught 8,528 locator bit flips. Native cylinder trim
   limits reproduced all 326 curved handles across 362 face uses, with
@@ -1761,8 +1762,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   All 584 minor words match two passes; 910 word/tag edits failed.
   Rational Bernstein checks on decoded plane coordinates put 61
   quintic spans on 20 trims within their individual radial tolerances
-  and confirmed clockwise traversal. Still need complete ownership,
-  visibility, endpoint, joint and loop checks. Not a loader result.
+  and confirmed clockwise traversal. The reader checks the active
+  Solid and material links, 30 loops, 72 joints and 144 endpoint
+  records. Twelve seams have three charts. The packed preview had
+  330 single-cycle vertex fans, 1,992 paired directed segments and
+  two holes per cap. Neither cap had crossing edges in 108,216
+  nonincident pair checks. Of 1,880 altered native records or fields,
+  1,875 failed and five tiny changes produced identical packets.
+  All 643 tested 0.001 mm coordinate shifts failed. Of 28 public
+  CATParts, 16 earlier packets were identical, 11 refusals held and
+  only this part changed. Saved geometry only, not dimensions.
 - **CAD-12 — mixed 17-face PBL part (#165):** 778 triangles
   with 2,334 paired directed segments. Four binary32 encoding passes
   match all but four curved samples using rounded positions. On the
