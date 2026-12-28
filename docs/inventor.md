@@ -36,6 +36,20 @@ compares cone half-angles and sphere radii within 0.001%. Missing or
 ambiguous measurements block the preview. These checks are internal,
 not dimensions available in the viewer.
 
+### Compression button with four holes
+
+One version-24 layout can show the saved flange, stepped bore and four
+holes. Formatlas checks the current body after the circular pattern,
+including the chain of earlier evaluations. The seed sketch, axis and
+hole size must agree with the four cuts in the solid. Each cut crosses
+the underside recess, so the checks include the shorter wall inside the
+recess as well as the longer wall outside it. All 19 face areas, the
+volume and the saved face and edge bounds must agree.
+
+The preview does not replay the unresolved chamfer selection or pattern
+mode. It shows the original smooth bore surfaces, not inferred thread
+teeth or specifications. The unverified face color is not applied.
+
 ### Slide boot with circular folds
 
 For one version-24 layout, Formatlas samples the saved surfaces directly

@@ -304,7 +304,7 @@ def wrapper_link(native, count, *, twin=False):
     version = active["segment_version_major"]
     token = active["segment_token"]
     owner = root["segment_token"]
-    require(count in (1, 2, 3, 4, 5))
+    require(count in (1, 2, 3, 4, 5, 9))
     ordinal = count+3
     if count == 4:
         require(version == 23 and active["schema"] == 42)
@@ -315,7 +315,7 @@ def wrapper_link(native, count, *, twin=False):
             and root["brep_segment"] == segment["display_name"] == "PmBRepSegment"
             and segment["id"] == f"inventor:rse:segment-meta#{token}"
             and active["header_state"] == 0 and active["record_ordinal"] == ordinal
-            and active["history_reference"] == active["selected_key"] + 1
+            and active["history_reference"] == active["selected_key"] + (2 if count == 9 else 1)
             and not native["property_set_issues"])
 
     # The unqualified wrapper reference crosses into the root's BRep
@@ -1234,7 +1234,7 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
     elif cover:
         require(version == 24)
         kinds["torus"] = 1279262720
-    elif pin or states == 5:
+    elif pin or states in (5, 9):
         require(version == 24)
         kinds["cone"] = 1212153856
     elif states in (2, 4):
