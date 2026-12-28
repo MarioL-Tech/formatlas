@@ -2019,6 +2019,28 @@ passed 103 Rust, 20 Python and 23 native tests.
     radius ≈71.357 mm gave 60 residuals of 1.1070–1.1073 times that
     field. This is not a certified global minimum or proof that
     the field encodes a maximum. Do not waive the discrepancy.
+  - **Knot-driven gear stations and separation (offline).** The
+    120 plane/flank joints have 60 four-pair and 60 five-pair maps.
+    All 540 stored pairs meet the repeated fit value. Invert the
+    type-24 line and piecewise linear map at distinct profile knots
+    4 and 9 or 7 and 13 respectively (zero-based). This predicts
+    all 240 interior cap positions to their stored binary32 values,
+    without projecting display points back onto either surface.
+    The knot tangent also predicts the minor normal word. Checking
+    the stations alone missed 240 of 1,080 individual map edits;
+    requiring the paired sites too caught all 1,080.
+  - **The geometric gap is real.** Evaluate those quintic trim
+    stations in rational arithmetic on the stored binary64 inputs.
+    At knot 13 on all 60 five-pair joints, the plane point is
+    farther than the reported value **plus 0.0000018 mm** from
+    the entire quartic flank profile, not just its local projection.
+    Split by knot insertion, then recursively exclude the point's
+    disk from the control boxes of all 17 Bézier spans per profile
+    (1,020 exclusions). All 2,040 span midpoints across both layouts
+    matched separate de Boor evaluations within 0.0000000001 mm.
+    The joint field is therefore not a sufficient whole-curve bound.
+    In particular, do not transfer the split ring's affine
+    tenths rule to these sampled maps.
     Still need complete trim, shell, scene and active-state checks
     before accepting this layout. No production CATIA change.
 - **CAD-12 — V5R21 socket:** the current Pocket closes a chain of
