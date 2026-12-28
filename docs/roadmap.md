@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `5c3ebd0` (#185), the package passed 234 Rust and 273 Python
+At `81d9111` (#186), the package passed 235 Rust and 273 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -490,6 +490,17 @@ Keep measurement pins temporary and tab-local by default.
   extents and single-solid properties, plus four SOLIDWORKS state transitions
   through Structure on a synthetic pair of masks. Button interaction and
   narrow wrapping still need a safely isolated display after recovery.
+- **CAD-11 — Isolate visible (#186):** on a partially hidden group
+  with visible parts outside it, hide only the surrounding parts.
+  Ordinary Isolate still shows every selected child. Both share the
+  first isolation snapshot. Compared 1,194,552 action steps on 206
+  generated trees with a separate visibility model, including 253,479
+  calls to the new action. Checked all 1,782 applicable partial-group
+  masks on the SOLIDWORKS toy car against triangle ranges and restored
+  visibility. Twelve nested STEP cases checked original area and volume
+  before exiting isolation and after restoring, plus component CSV
+  restoration. All 125 background loader outcomes unchanged. No live
+  button or wrapping checks during desktop recovery.
 - **CAD-11 — Hidden only (#180):** filter loaded Components to hidden
   leaves with their ancestors, combining name or CSV row with visibility.
   Showing a copy updates the matches, not the visibility of its siblings.
