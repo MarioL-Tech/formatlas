@@ -81,6 +81,8 @@
             ${p.python3}/bin/python3 -I tests/solidworks_contacts.py
             ${p.python3}/bin/python3 -I tests/inventor_assembly.py
             ${p.python3}/bin/python3 -I tests/inventor_boot.py
+            ${p.python3}/bin/python3 -I tests/inventor_button.py
+            ${p.python3}/bin/python3 -I tests/inventor_button_history.py
             ${p.python3}/bin/python3 -I tests/inventor_meridian.py
             ${p.python3}/bin/python3 -I tests/inventor_revolve.py
             ${p.python3}/bin/python3 -I tests/catia_visibility.py

@@ -108,6 +108,12 @@ INVENTOR_COUPLING = INVENTOR_WRAPPER | {
 INVENTOR_ROD = INVENTOR_WRAPPER | {
     ("inventor", "sketch.design-constraint-native", "warning", "feature_history_retained"),
 }
+INVENTOR_BUTTON = INVENTOR_WRAPPER | {
+    ("inventor", "feature.edge-selection-native", "warning", "feature_history_retained"),
+    ("inventor", "feature.circular-pattern-mode-unread", "warning", "feature_history_retained"),
+    ("inventor", "feature.thread-definition-layout-native", "warning", "feature_history_retained"),
+    ("inventor", "appearance.face-override-unresolved", "warning", "material_not_transferred"),
+}
 INVENTOR_RING = INVENTOR_RSE | {
     ("inventor", name, "warning", "feature_history_retained")
     for name in ("feature.edge-inventory-unavailable", "feature.revolve-control-unresolved")
@@ -680,7 +686,7 @@ def wrapper_states(step):
     if step.get("CONICAL_SURFACE") == 1 and step.get("VERTEX_LOOP") == 1:
         return 5
     if step.get("CONICAL_SURFACE") == 2:
-        return 2
+        return 9 if step.get("ADVANCED_FACE") == 19 else 2
     if step.get("CONICAL_SURFACE"):
         return 3
     if step.get("TOROIDAL_SURFACE") == 4:
@@ -935,7 +941,20 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             codes = [l["code"]["value"]["code"] for l in decode_losses]
             states = wrapper_states(step)
             decode_policy = INVENTOR_WRAPPER
-            if states == 5 and step.get("CONICAL_SURFACE") == 4:
+            if states == 9:
+                if (any(step.get(k) != n for k, n in {
+                        "PLANE": 5, "CYLINDRICAL_SURFACE": 9, "CIRCLE": 24, "LINE": 8,
+                    }.items()) or step.get("TOROIDAL_SURFACE") or step.get("VERTEX_LOOP")
+                        or any(model.get(k) != n for k, n in {
+                            "faces": 19, "edges": 38, "vertices": 30, "loops": 38, "coedges": 76,
+                            "surfaces": 16, "curves": 32, "points": 30, "pcurves": 0,
+                            "procedural_curves": 0, "procedural_surfaces": 0,
+                            "native.inventor.feature_history_states": 8, "native.inventor.history_states": 9,
+                            "native.inventor.pm_dc_pattern_features": 1, "native.inventor.pm_graphics_faces": 57,
+                        }.items())):
+                    return False
+                decode_policy = INVENTOR_BUTTON
+            elif states == 5 and step.get("CONICAL_SURFACE") == 4:
                 if (any(step.get(k) != n for k, n in {
                         "PLANE": 18, "CYLINDRICAL_SURFACE": 6, "CIRCLE": 20, "LINE": 32, "ELLIPSE": 8,
                     }.items()) or step.get("TOROIDAL_SURFACE") or step.get("VERTEX_LOOP")
@@ -1011,9 +1030,10 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
                     return False
             elif step.get("PLANE", 0) + step.get("CYLINDRICAL_SURFACE", 0) != model["faces"]:
                 return False
+            assumed = 5 if states == 9 else states
             if (blends or not 1 <= model["faces"] <= FACE_LIMIT
-                    or len(codes) != len(decode_policy) + states - 1
-                    or codes.count("feature.result-body-assumed") != states
+                    or len(codes) != len(decode_policy) + assumed - 1
+                    or codes.count("feature.result-body-assumed") != assumed
                     or set(codes) != {x[1] for x in decode_policy}):
                 return False
         elif normalized_inventor(report):
@@ -1109,7 +1129,7 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         and allowed(decode_losses, decode_policy, match_kind=legacy or decode_policy is INVENTOR_RELATIONS
                     or decode_policy is INVENTOR_THREAD or decode_policy is INVENTOR_WRAPPER
                     or decode_policy is INVENTOR_COUPLING or decode_policy is INVENTOR_RING
-                    or decode_policy is INVENTOR_ROD)
+                    or decode_policy is INVENTOR_ROD or decode_policy is INVENTOR_BUTTON)
         and allowed(export_losses, export_policy)
     )
 
@@ -1186,7 +1206,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
         thread = extension == "ipt" and bool(thread_notes(result))
         wrapper = extension == "ipt" and wrapper_candidate(result)
         states = wrapper_states(result["export"]["census"]["counts"]) if wrapper else 0
-        pin = wrapper and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 2
+        two_cones = wrapper and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 2
         ring = extension == "ipt" and ring_candidate(model)
         twin = extension == "ipt" and formula_notes(result)
         if legacy or relations or thread or wrapper or ring or twin or (extension == "ipt" and parameter_units(result)):
@@ -1206,7 +1226,9 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
                 losses = entities["decode_report"]["losses"]
                 if wrapper or ring:
                     if losses != [l for l in result["decode_report"]["losses"]
-                                  if l["code"]["value"]["kind"] != "feature_history_retained"]:
+                                  if l["code"]["value"]["kind"] != "feature_history_retained"
+                                  or (states == 9 and l["code"]["value"]["code"] ==
+                                      "feature.thread-definition-layout-native")]:
                         sys.exit(UNSUPPORTED)
                 elif twin:
                     if losses != [l for l in result["decode_report"]["losses"] if l is not twin[0]]:
@@ -1238,7 +1260,11 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
                         data = inventor_meridian.preview(doc, result, measured["measure"], faces, tight_bounds)
                         sys.stdout.buffer.write(data)
                         return
-                    version = inventor_blends.verify_wrapper(doc, result, count=states)
+                    if states == 9:
+                        import inventor_button
+                        inventor_button.verify(doc, result, body, faces)
+                    else:
+                        version = inventor_blends.verify_wrapper(doc, result, count=states)
                 elif relations:
                     inventor_blends.verify_symmetry(doc, result, relations)
                     version = 22
@@ -1261,11 +1287,11 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
             cover = states == 5 and normalized_inventor(result)
             rod = states == 5 and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 4
             intake = states == 5 and not (cover or rod)
-            rounded = cover or (states in (2, 4) and not pin)
+            rounded = cover or (states in (2, 4) and not two_cones)
             args.append(face_checks(entities, result, body["body"], {}, chamfer or rounded,
                                     shared_planes=legacy or (bool(relations) and not rod) or intake,
                                     shared_cylinders=extension == "ipt",
-                                    expected_cones=4 if rod else 2 if pin else int(thread or states == 3 or intake)))
+                                    expected_cones=4 if rod else 2 if two_cones else int(thread or states == 3 or intake)))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends
@@ -1340,6 +1366,7 @@ def sandbox(source, flags, check_display, legacy):
                     args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
             if extension == "ipt":
                 for module in ("inventor_blends.py", "inventor_pitch.py", "inventor_boot.py",
+                               "inventor_button.py", "inventor_button_history.py",
                                "inventor_meridian.py", "inventor_revolve.py"):
                     args.extend(["--ro-bind", str(Path(__file__).resolve().with_name(module)), f"/reader/{module}"])
     for name, dest in programs:
