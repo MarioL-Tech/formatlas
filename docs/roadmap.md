@@ -289,6 +289,32 @@ Keep measurement pins temporary and tab-local by default.
     other contexts. Both walks start at known section offsets. Manager
     header and view selection, the extra record's role and the differing
     state fields remain open. No production reader change.
+  - **Manager and views follow-up:** the offline walk now consumes
+    CMgr from its configuration-manager declaration through byte 30,109
+    (EOF), including repeated Default properties, 52 occurrences, eleven
+    file records, two named 3D views and two scenes. Both view frames
+    have right-handed orthonormal axes, unit scale and the same explicit
+    Display State-1 label as the sole XML state. Choosing between these
+    cameras is unnecessary for that label. This does not establish a
+    general active-camera rule or resolve the differing occurrence fields.
+  - Both scenes have the **same name**. The final reference pairs
+    1→491 and 2→486 resolve to the second and first scene objects,
+    respectively. Comparing the second scene's 3,253-byte payload with
+    the DisplayLists tail gives exactly one byte difference: the
+    `moVisualProperties_c` class token is 0x80e9 in CMgr and 0x8033 in
+    DisplayLists. After accounting for the token the first scene still
+    differs at 149 bytes. No external paths opened or appearance applied.
+    Low-bit edits to all 3,253 second-payload bytes, 124 view label
+    and trailer bytes, 26 final reference bytes and 36 header/count
+    bytes failed, as did truncation, appended data, substituting the
+    first payload and swapping the scene references.
+  - Config-0 repeats all 20,401 Header2 bytes after its 22-byte prefix
+    except 581 two-slot shifts across six reference values. Reverting
+    any one shift failed comparison. ModelStamps, Header2 and CMgr agree
+    on root stamp 101; the display update and model modification stamps
+    are both 675. These are sample diagnostics, not loader acceptance.
+    The DisplayLists tail was addressed by known length, several scene
+    fields remain opaque and the extra file's role still needs checking.
 - **CAD-12 — nested SOLIDWORKS saved meshes:** the version-14000
   [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
   has 13 saved occurrence paths, including two copies of the front
