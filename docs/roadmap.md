@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `a006989` (#181), the package passed 230 Rust and 251 Python
+At `b6f1369` (#182), the package passed 232 Rust and 251 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -90,6 +90,8 @@ The rebuilt #180 loader retained all 116 results.
 At #181 all 116 results held. Both builds also opened two 3MF metadata
 variants, STEP wedge and hole fixtures, and 3,500- and 4,500-cylinder
 STEP assemblies (3,501 component rows and geometry only, respectively).
+At #182 only the latter changed: 4,501 rows with the same 1,116,000
+triangles and original measurement source.
 Of 122 jobs, 62 returned indexed meshes
 including the paired-pattern IAM, eleven
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
@@ -347,7 +349,12 @@ Keep measurement pins temporary and tab-local by default.
     But the existing version-10000 display-driven expansion predicts
     89.320670 mm, and including every child sphere in order misses
     the center by 7.824 mm. The version-14000 farthest-center seed
-    does not reproduce it either. Do not waive the enclosure check.
+    does not reproduce it either. Header creation times agree with
+    display order; log order matches the already checked manager
+    order. Testing placed local or world box corners as expansion
+    triggers still misses the center by more than 7 mm. A second
+    child-sphere pass after mesh-based expansion misses by 5.66 mm.
+    Do not waive the enclosure check.
   - The 240 Header2 log records contain all 52 occurrence IDs with
     matching names and only a Created entry each. None of the 33 Deleted
     entries identifies the surplus file. Its respective 16-bit object
@@ -579,6 +586,16 @@ Keep measurement pins temporary and tab-local by default.
   without a helper. No change to OCCT transfer, repair or tessellation.
   All 39 native tests, 415 package tests and 110 loader jobs passed.
   No GPU or GUI timing.
+- **CAD-10 — larger STEP trees (#182):** 5,120 rows including the root
+  and groups, still within 2 MiB even with maximum label lengths.
+  Compared 4,095, 4,096, 4,500, 5,119 and 5,120 cylinder placements.
+  All previous geometry bytes held. Checked all 17,810 leaf placements
+  in the first four trees. The last still opens without a partial tree.
+  At 4,500 and 5,119 leaves, verified old geometry-only cache replacement,
+  v8 reuse, ten pick/hide/CSV/restore sequences, ten original analytic
+  area and volume sums and eight invalid mask refusals. The cache key
+  change requires one reimport. All 39 native tests passed. No live UI
+  or rendering performance claim.
 - **CAD-10 — reopening cached STEP assemblies (#127):** read vertices
   and indices directly into their final buffers. In an 11-read synthetic
   benchmark with 1,000 leaf rows and three million triangles, peak RSS
