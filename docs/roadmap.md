@@ -201,9 +201,33 @@ Keep measurement pins temporary and tab-local by default.
   face tables, including all 11 from the separate servo arm in order.
   The base and board have different revisions (512 vs 690 and 171
   vs 215), with 566 vs 583 and 40 vs 44 face tables. Never substitute
-  those standalone parts. Two exact edge segments in the 35-face
-  servo prototype have four incident triangles each. Their ownership
-  needs resolving before treating this as a closed display.
+  those standalone parts.
+  - **Strip edges (offline, after #176):** the fourth array in each
+    assembly face table has a leading 1 per strip, then the edge from
+    vertex 0 to 1, then two words per new vertex k (to k−2 and k−1).
+    Zero pairs uses within a face, nonzero joins two different faces.
+    All 260,058 directed triangle segments across the ten prototypes
+    have a unique reverse with the same word. Across 1,168 tables,
+    19,565 interface segments form 2,680 connected paths when grouped
+    by word and face pair. Key by body, not by prototype alone.
+  - **Servo contacts resolved for comparison:** the assembly's first
+    five arrays and 35 native face keys match the standalone part;
+    its sixth array is zero throughout, unlike the part. All 78
+    nonzero edge groups match distinct original inter-face trims.
+    Words 532 and 529 pair faces 2 and 3 along native edges 72 and
+    77. The coincident reverse pairs on faces 4 and 34 each carry
+    zero. This pairing gives 407 vertex fans, two doubled stations,
+    Euler −2, matching #176 without welding. Ten changed contact
+    labels failed. No external geometry is needed to read the words.
+  - **Multiple bodies:** the lens has four connected face sets
+    (2, 7, 2, 2 faces); the bearing has three (8, 11, 4). All 36
+    face tables and native keys match standalone controls, and the
+    keyed B-rep body memberships match those seven sets exactly.
+    Lens word 44 labels two different closed rings in separate bodies.
+    Three lens positions each belong to multiple bodies; none has
+    multiple fans within one body. Keep each occurrence selectable as
+    a whole. Production assembly state, reuse and placement checks
+    are still needed; this is not 3D admission or revision substitution.
 - **CAD-12 — nested SOLIDWORKS saved meshes:** the version-14000
   [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
   has 13 saved occurrence paths, including two copies of the front
