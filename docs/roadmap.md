@@ -315,6 +315,30 @@ Keep measurement pins temporary and tab-local by default.
     are both 675. These are sample diagnostics, not loader acceptance.
     The DisplayLists tail was addressed by known length, several scene
     fields remain opaque and the extra file's role still needs checking.
+  - **Placement and packing follow-up:** all 52 Config-0 transform stamps
+    agree with XML, including the two occurrences sharing one stamp.
+    All local box centers, limits and half-diagonals agree within
+    1.2e−17 m in the ten-value comparison. Rejected 1,664 stamp bit
+    changes and 520 one-micrometre changes. The transformed box union
+    agrees with XML within 7e−18 m. A Python simulation of the viewer's
+    placement and binary32 packing preserved all 148,387 occurrence-local
+    position classes across 372,904 vertex slots without splits or
+    merges. All 296,938 triangles still face their three stored normals.
+    This was not a Rust loader or rendering test.
+  - **Remaining enclosure discrepancy:** the root center, limits and
+    radius match byte for byte in Header2, Config-0, LWData and both
+    DisplayLists records (400 single-byte changes detected). The
+    93.753183 mm sphere contains every placed child sphere to rounding.
+    But the existing version-10000 display-driven expansion predicts
+    89.320670 mm, and including every child sphere in order misses
+    the center by 7.824 mm. The version-14000 farthest-center seed
+    does not reproduce it either. Do not waive the enclosure check.
+  - The 240 Header2 log records contain all 52 occurrence IDs with
+    matching names and only a Created entry each. None of the 33 Deleted
+    entries identifies the surplus file. Its respective 16-bit object
+    tokens 579 and 581 do not occur anywhere in Header2 and Config-0,
+    respectively. That excludes a direct token reference in those
+    streams, not other forms of ownership or selection.
 - **CAD-12 — nested SOLIDWORKS saved meshes:** the version-14000
   [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
   has 13 saved occurrence paths, including two copies of the front
