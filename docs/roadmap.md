@@ -2048,6 +2048,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   and radial error below 0.00000015 mm about the 1.6 mm circle;
   108 control-coordinate perturbations failed. Radial agreement does
   not establish endpoint correspondence. No clamping or admission.
+
+  Independent endpoint check: the four torus seams each have two
+  meridian charts. At 65 stations per seam their lifted traces agree
+  within 4e-15 mm. Across eight corners the 16 endpoint comparisons
+  pass within 1e-7 mm; 48 single-coordinate changes fail. For both
+  ends of 1476431 and the adjoining arc 1476465, both meridian
+  charts and the torus parallel limits agree within 1e-14 mm.
+  Their Y/Z values round exactly to the saved corner coordinates;
+  X is zero on the incident plane. This corroborates the displayed
+  corners, not the out-of-range parameter values on the other chart.
 - **CAD-12 — V5R21 spur gear remains blocked:** the second apparent
   face marker is inside a packet. Starting after the packed normal
   table gives 334 faces. Both edge tables (844 and 152 entries),
