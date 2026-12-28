@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `7ca56bc` (#177), the package passed 227 Rust and 235 Python
+At `5461c26` (#178), the package passed 227 Rust and 240 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -52,7 +52,7 @@ source bytes. No window is created. The desktop gate is still open.
 | Deliverable | Evidence checked | Remaining gate |
 | --- | --- | --- |
 | Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/solidworks_import.py`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: the standalone imported part loaded 1,964 triangles; the toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles; the load-cell contact loaded six leaves and 6,292 triangles. | The BALL-E assembly still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
-| Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06, #129 stepped support (348 triangles), #165 direct Solid (778 triangles) and #168 one-sided Pad (12 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
+| Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06, #129 stepped support (348 triangles), #165 direct Solid (778), #168 one-sided Pad (12) and #178 positive-axis sleeve (232); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
 | Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`, `src/sldasm/inventory.rs`. Checked measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume, loaded and saved trees and grouped CSV. | Check export dialogs, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
 | Faster assembly loading and interaction | `src/step.rs`, `src/model/pick.rs` and `src/cad_renderer/edges.rs`: #126–127, #150, #167 and #169 benchmarks below. Checked clipped and displaced picks, exact stream length and per-occurrence line ranges. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness, including interleaved meshes and exploded wireframes. |
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
@@ -83,8 +83,9 @@ and the one-sided Pad opened. At #171 all 111 previous outcomes held
 and the twin-pin sensor opened. At #172 all 112 previous outcomes held
 and the slide boot opened. At #176 the rebuilt loader retained all
 113 outcomes and added the imported SOLIDWORKS part. The #177 rebuild
-retained all 114 outcomes. Of 114 jobs,
-56 returned indexed meshes
+retained all 114 outcomes. At #178 the same test loader with the new
+helper retained those outcomes and opened the positive-axis sleeve.
+Of 115 jobs, 57 returned indexed meshes
 including the paired-pattern IAM, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
@@ -1740,6 +1741,28 @@ passed 103 Rust, 20 Python and 23 native tests.
   mesh bytes. All 286 further history, parameter and secondary-key trials
   were refused. Six truncations and closed cancellation pipe returned no
   mesh. No inferred thread teeth, native dimensions or new GUI checks.
+- **CAD-12 — positive-axis sleeve (#178):** PBL `43/43_01.CATPart`
+  opened with 232 saved triangles. The 96-row graph links Shaft 101
+  through Threads 114 and 170. Verified 32 outer and 26 inner stations
+  per end, two-pass packed normals, opposite face and shell senses,
+  696 paired directed segments and polygonal area and volume against
+  independent ring formulas. Two altered support-list fields initially
+  passed. The reader now checks both intermediate limit and support
+  groups on both sleeve layouts. It rejected 1,296 individual list bit
+  flips and 791 targeted changes. Across 28 public CATParts only the
+  new sleeve changed; 15 earlier meshes stayed byte-identical. Six
+  truncations and closed cancellation pipe returned no geometry.
+- **CAD-12 — second direct Solid (offline only):** PBL
+  `43/432/432_03.CATPart` has 26 face locators in reverse shell order.
+  The diagnostic caught 8,528 locator bit flips. Native cylinder trim
+  limits reproduced all 326 curved handles across 362 face uses, with
+  projected XY discrepancies below 6e−13 mm. Comparing dominant axes
+  after binary32 rounding resolves the two equal-magnitude ties.
+  All 584 minor words match two passes; 910 word/tag edits failed.
+  Rational Bernstein checks on decoded plane coordinates put 61
+  quintic spans on 20 trims within their individual radial tolerances
+  and confirmed clockwise traversal. Still need complete ownership,
+  visibility, endpoint, joint and loop checks. Not a loader result.
 - **CAD-12 — mixed 17-face PBL part (#165):** 778 triangles
   with 2,334 paired directed segments. Four binary32 encoding passes
   match all but four curved samples using rounded positions. On the
