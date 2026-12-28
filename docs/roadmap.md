@@ -513,6 +513,22 @@ Keep measurement pins temporary and tab-local by default.
   dropping any one segment failed. The saved Master view and absence
   of typed visibility-off rows do not establish effective visibility.
   Both parts remain refused. No external files were followed.
+- **Saved part boundary ownership (offline only):** across ten
+  HaptHexa IPTs, the `506a679a` graphics records join 13 body nodes
+  to PmDc source indices and list 3,582 face/edge key pairs. For all
+  727 faces the multiset of triangle boundary segments equals the
+  combined saved edge polylines (14,939 segment uses). Each of the
+  842,704 possible single-edge substitutions within its body would
+  change that multiset. For the two derived parts above, all 392 pairs
+  follow face-key order and reverse the flattened native loop and
+  coedge order. That independent check caught 1,547 within-face swaps
+  that leave the boundary multiset unchanged.
+  Eleven solid wrappers, including the second solid at node 26, have
+  two uses per edge. The two surface sets at node 19 have 90 and two
+  single-use edges respectively. Both have the same graphics bytes
+  19/10 at offsets 23/24 and complete boundaries, even though only
+  the latter appears in the nested assembly scene. Neither graphics
+  completeness nor those bytes resolve the visibility difference.
 
 - **CAD-11 — Exit isolation (#144):** keep one tab-local return point
   across successive Isolate actions. Restore the earlier visible ranges
