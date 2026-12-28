@@ -54,18 +54,20 @@ fn bounds(model: &Geometry, mut cancelled: impl FnMut() -> bool) -> Option<Vec<B
         {
             continue;
         }
-        let mut lo = Vec3::splat(f32::INFINITY);
-        let mut hi = Vec3::splat(f32::NEG_INFINITY);
+        // As in picking, reduce four lanes together and discard the normal lane.
+        let mut lo = Vec4::splat(f32::INFINITY);
+        let mut hi = Vec4::splat(f32::NEG_INFINITY);
         for block in model.indices[row.indices.clone()].chunks(8192) {
             if cancelled() {
                 return None;
             }
             for &idx in block {
-                let point = Vec3::from_slice(&model.vertices[idx as usize]);
+                let point = Vec4::from_slice(&model.vertices[idx as usize]);
                 lo = lo.min(point);
                 hi = hi.max(point);
             }
         }
+        let (lo, hi) = (lo.truncate(), hi.truncate());
         parts.push(Bounds {
             indices: row.indices.clone(),
             center: (lo + hi) * 0.5,
@@ -227,7 +229,7 @@ mod tests {
     fn closing_during_a_large_leaf_discards_even_completed_leaves() {
         use crate::step::{Component, LengthUnit};
         let mut model = Geometry {
-            vertices: vec![[0.; 6], [1.; 6]],
+            vertices: vec![[0., 0., 0., 1., 0., 0.], [1., 1., 1., -1., 0., 0.]],
             indices: vec![0; 9003],
             components: [0..3, 3..9003]
                 .into_iter()
@@ -256,7 +258,10 @@ mod tests {
         assert_eq!(checks, 3);
         let complete = bounds(&model, || false).unwrap();
         assert_eq!(complete.len(), 2);
+        assert_eq!(complete[0].center, Vec3::ZERO);
+        assert_eq!(complete[0].half, Vec3::ZERO);
         assert_eq!(complete[1].center, Vec3::splat(0.5));
+        assert_eq!(complete[1].half, Vec3::splat(0.5));
     }
 
     fn parts() -> [Bounds; 3] {
