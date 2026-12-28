@@ -39,6 +39,7 @@ enum Action {
     Hide,
     Show,
     Isolate,
+    IsolateVisible,
     ExitIsolation,
     All,
 }
@@ -163,6 +164,7 @@ impl Panel {
                 Action::Hide => member || self.hidden.contains(&i),
                 Action::Show => !member && self.hidden.contains(&i),
                 Action::Isolate => !member,
+                Action::IsolateVisible => !member || self.hidden.contains(&i),
                 Action::ExitIsolation => unreachable!(),
                 Action::All => false,
             };
@@ -176,7 +178,7 @@ impl Panel {
             return None;
         }
         // Moving between isolated parts should not lose the original view.
-        if let Action::Isolate = action {
+        if let Action::Isolate | Action::IsolateVisible = action {
             self.before_isolation
                 .get_or_insert_with(|| std::mem::take(&mut self.hidden));
         } else {
@@ -263,14 +265,27 @@ impl Panel {
                 if s.shown < s.leaves && ui.button("Show").clicked() {
                     action = Some(Action::Show);
                 }
-                if self.selected != Some(0) && ui.button("Isolate").clicked() {
+                if self.selected != Some(0)
+                    && ui
+                        .button("Isolate")
+                        .on_hover_text("Show the entire selection, including hidden parts. Hide everything else.")
+                        .clicked()
+                {
                     action = Some(Action::Isolate);
+                }
+                if s.outside && s.shown > 0 && s.shown < s.leaves
+                    && ui
+                        .button("Isolate visible")
+                        .on_hover_text("Hide everything outside this group. Keep hidden parts hidden.")
+                        .clicked()
+                {
+                    action = Some(Action::IsolateVisible);
                 }
             }
             if self.before_isolation.is_some()
                 && ui
                     .button("Exit isolation")
-                    .on_hover_text("Restore visibility from before the first Isolate.")
+                    .on_hover_text("Restore visibility from before the first isolation.")
                     .clicked()
             {
                 action = Some(Action::ExitIsolation);
@@ -752,6 +767,48 @@ mod tests {
         assert_eq!(panel.visible.as_deref(), Some(&[][..]));
         assert_eq!(panel.apply(&rows, Action::All).as_deref(), Some(""));
         assert!(panel.visible.is_none());
+    }
+
+    #[test]
+    fn isolate_visible_keeps_hidden_children_and_restores_the_original_view() {
+        let rows = [
+            (0, 0..12),
+            (1, 0..9),
+            (2, 0..6),
+            (3, 0..3),
+            (3, 3..6),
+            (2, 6..9),
+            (1, 9..12),
+        ]
+        .map(|(depth, indices)| Component {
+            depth,
+            indices,
+            name: "Copy".into(),
+        });
+        let mut panel = Panel::default();
+        panel.apply_saved_visibility(&rows, &[true, false, true, true]);
+        panel.query = "#2".into();
+        panel.filter_changed(&rows);
+        panel.selected = Some(1);
+        assert_eq!(
+            panel.apply(&rows, Action::IsolateVisible).as_deref(),
+            Some("1010")
+        );
+        assert_eq!(panel.visible.as_deref().unwrap(), [0..3, 6..9]);
+        assert_eq!(panel.query, "#2");
+        panel.selected = Some(2);
+        assert_eq!(
+            panel.apply(&rows, Action::IsolateVisible).as_deref(),
+            Some("1000")
+        );
+        panel.selected = Some(4);
+        assert_eq!(panel.apply(&rows, Action::IsolateVisible), None);
+        assert_eq!(panel.apply(&rows, Action::Isolate).as_deref(), Some("0100"));
+        assert_eq!(
+            panel.apply(&rows, Action::ExitIsolation).as_deref(),
+            Some("1011")
+        );
+        assert_eq!(panel.hidden, HashSet::from([4]));
     }
 
     #[test]
