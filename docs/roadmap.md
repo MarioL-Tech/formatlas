@@ -651,6 +651,17 @@ STEP reader and matches local placements against the original transfer.
   partial results. A complete scan took about 20 or 147 ms respectively;
   this avoids obsolete work, not a speedup for completed layouts.
   Package: 208 Rust and 170 Python tests. No window interaction tested.
+- **CAD-14 — faster Explode bounds (#175):** discard the fourth lane
+  of packed vertex extrema before computing centers and half sizes.
+  Verified 9,166 generated leaves and 42,612 bit-identical placement
+  transforms across three IAMs and a 3,500-placement STEP, including
+  radial and XYZ layouts at 1%, 60% and 100% and filtered ranges.
+  Seven cancellation points through the last block returned no partial
+  bounds. In two 11-pair runs on three million synthetic triangles in
+  3,000 leaves, median bounds time fell from 24.8 to 18.8 and 27.0 to
+  20.5 ms sequentially; 168 to 102 and 199 to 110 ms with strided
+  indices. CPU only. All 446 package tests passed and 113 loader
+  outcomes were unchanged. GUI verification remains open.
 - **CAD-13 — [STEP placement colors](https://github.com/MarioL-Tech/formatlas/pull/114):**
   Support two-sided opaque RGB fills linked to an individual single-solid
   placement. Explicit face colors win over placement colors. Compared
@@ -1411,6 +1422,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   not exercise the tab loader. Feature 79 has zero current and backup
   layer IDs. DispDataTable remains unreadable. Do not infer visibility
   from the active body or from agreement with the saved properties.
+- **CAD-12 — Creo 9 default body cross-check:** in the five candidates,
+  the VisibGeom body ID matches both user and current defaults in
+  Geomlists, the NeuPrtSld type-98 entry, the MdlStatus sorted body
+  and four ID positions in feature 79's MdlRefInfo body reference.
+  Used the local ref_info_arr selector, not a fixed schema number.
+  The diagnostic caught 135 single-byte changes across these nine
+  ID fields. The three-protrusion control shares all those joins but
+  also has a body reference under feature 116. The default body and
+  feature 79 reference alone establish neither the final shape nor
+  effective visibility. No new Creo 3D admission.
 - **CAD-12 — Creo 9 layer rules:** in each bar's 14-layer array the
   three feature-type selectors for COPY_GEOMETRY, CURVE and SURFACE
   contain 1084, 949 and 942. PTC's
