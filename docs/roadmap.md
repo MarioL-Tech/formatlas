@@ -1474,6 +1474,24 @@ passed 103 Rust, 20 Python and 23 native tests.
   mirrored save uses 300 instead of 1,026 triangles per spacer and
   different placements and styles. Two of its 346 fastener triangles
   disagree with saved normals. Keep it and the nested parents disabled.
+  - **Alternate servo (offline, after #192):** the 14 AmDc body boxes
+    and IDs match the scene. The first style/path pair is numbered
+    34/35 and names grey. The remaining styles are 9–20 and their
+    paths 22–33. In a separate diagnostic these records and the
+    137/145/153-byte AmGraphics layouts gave all 13 AmRx placement
+    joins. Rejected 904 style/path and 716 encoded pose byte edits.
+    The first 13 body validations passed, then the fastener failed.
+  - Its 1,038 directed sides pair exactly. Facets 223 and 224
+    (zero-based) cover 95 ppm of this part's mesh area but oppose all
+    three saved normals. At their shared slot 189, the only other
+    incident facet has cosine 0.045, far short of the independent
+    0.9 support test. A coincident slot has a different normal.
+    All 71 slots of the index-connected patch match positions and
+    outward normals on a 6.9 mm sphere from a separate screw IPT
+    within 0.00000025 mm. All 852 signed component edits failed.
+    Two well-supported slots independently reproduce that radius
+    within 0.0000002 mm. This explains the smooth normals, not
+    the folded triangles or external revision. No reader change.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,
