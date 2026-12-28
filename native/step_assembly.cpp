@@ -26,7 +26,10 @@
 namespace {
 using Definition = Handle(StepBasic_ProductDefinition);
 using Occurrence = Handle(StepRepr_NextAssemblyUsageOccurrence);
-constexpr int max_nodes = 4096;
+// Match src/step/components.rs. Even two 192-byte labels joined by
+// " / " plus depth, triangle count and delimiters fit the 2 MiB table.
+constexpr int max_nodes = 5120;
+static_assert(sizeof("formatlas-components-v1\n") + max_nodes * (387 + 2 + 7 + 3) <= 2 * 1024 * 1024);
 
 std::string label(const Handle(TCollection_HAsciiString)& value) {
     if (value.IsNull()) return {};

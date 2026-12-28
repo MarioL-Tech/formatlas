@@ -147,7 +147,8 @@ sequence or a change to the original file. It requires a 3D component
 tree with at least two leaf occurrences.
 
 The STEP tree requires one root and an unambiguous mapping from STEP occurrences
-to placed shapes (up to 4,096 rows and 32 levels below the root). Flattened
+to placed shapes (up to 5,120 rows including groups and the root, and
+32 levels below the root). Flattened
 models and ambiguous hierarchies can still open without a tree. Assemblies
 with detected missing references, external documents or saved invisibility
 are refused rather than silently showing a different assembly.
