@@ -120,6 +120,9 @@ class Shell:
                       and self.records[carrier][2][:24] == bytes(24))
             bevel = chamfer and self.records[carrier][1] == 0x3b
             expected = (-1 if bevel else 1) if chamfer else (1 if bottom else self.senses[face])
+            if sleeve:
+                # The +Z Shaft has opposite local and shell face senses.
+                expected = -self.axis*self.senses[face]
             require(1 <= len(members) <= self.max_loops and sense == struct.pack("<h", expected))
             self.carriers[face] = carrier
             for index, loop in enumerate(members):
@@ -133,7 +136,7 @@ class Shell:
                     require(face not in self.trims)
                     self.trims[face] = tail[6:]
                 elif sleeve and n == 4:
-                    require(tail == bytes((132, 193 if self.senses[face] < 0 else 65, 250, 5, 0, 0)))
+                    require(tail == bytes((132, 193 if expected < 0 else 65, 250, 5, 0, 0)))
                 else:
                     require(len(tail) == 4+(3*n+7)//8 and tail[0] == 128+n
                             and tail[1] == (0x50 if index else 0x41) and tail[-2:] == bytes(2))
@@ -201,12 +204,12 @@ def _float(x):
     return struct.unpack("<f", struct.pack("<f", x))[0]
 
 
-def sleeve_word(value):
-    # Six encodings. Dividing by 32767 instead of multiplying by its
+def sleeve_word(value, passes=6):
+    # Dividing by 32767 instead of multiplying by its
     # binary32 reciprocal changes four words near the Y axis.
     word = math.trunc(_float(value)*32767)
     inverse = _float(1/32767)
-    for _ in range(5):
+    for _ in range(passes-1):
         word = math.trunc(_float(word*inverse)*32767)
     return word
 
@@ -216,54 +219,74 @@ class Sleeve(Shell):
     faces, loop_count, edges, vertex_count = 6, 8, 12, 8
     max_loops, bottom_exception = 2, False
     outer, bore, height = 1.26, .7835, 4.5
+    axis, passes = -1, 6
+    counts = (26, 20)
+    history_bits = b"1\2\xff\xff"
 
     def __init__(self, data, allocations, slot):
         self.trims = defaultdict(list)
         super().__init__(data, allocations, slot)
         self.check_history(slot)
-        require(self.bounds == tuple(struct.iter_unpack("<ff", struct.pack(
-            "<6f", -1.36, 1.36, -1.36, 1.36, -.1, 4.6))))
+        limit = _float(self.outer+.1)
+        require(self.bounds == ((-limit, limit), (-limit, limit), (_float(-.1), _float(self.height+.1))))
         self.order = sorted(self.carriers)
         bottom, top, outer, other, bore, inner = (self.carriers[i] for i in self.order)
         require(len(set(self.carriers.values())) == 4 and outer == other and bore == inner
-                and [self.senses[i] for i in self.order] == [1, -1, 1, 1, -1, -1])
-        for key, y, z, span in ((bottom, self.outer, 0, 1.7365), (top, self.bore, self.height, self.outer)):
+                and [self.senses[i] for i in self.order] == [-self.axis, self.axis, 1, 1, -1, -1])
+        for key, y, z, span in ((bottom, self.outer, 0, 2*self.outer-self.bore),
+                                (top, self.bore, self.height, self.outer)):
             x, a, b, code, *values = struct.unpack("<3dB6d", self.record(key, 39))
             require(code == 110 and math.dist((x, a, b), (0, y, z)) < 1e-12
-                    and math.dist(values, (1, -1, -span, span, -span, span)) < 1e-12)
+                    and math.dist(values, (1, self.axis, -span, span, -span, span)) < 1e-12)
         self.stations = {}
         self.halves = {}
         self.bases = {}
-        for key, radius, count, sign in ((outer, self.outer, 26, 1), (bore, self.bore, 20, -1)):
+        half = self.height/2
+        phase = math.pi*(1-self.axis/2)+.5
+        for key, radius, count, sign in ((outer, self.outer, self.counts[0], 1),
+                                         (bore, self.bore, self.counts[1], -1)):
             x, y, z, code, u, v, r, start, end, lo, hi, flag = struct.unpack("<3dB7dB", self.record(key, 40))
-            require((x, y, code, u, v, r, flag) == (0, 0, 46, 1, -1, radius, 7)
-                    and math.dist((z, lo, hi), (2.25, -2.25, 2.25)) < 1e-12
-                    and abs(start/r-1.5*math.pi-.5) < 1e-12 and abs(end-start-r*math.tau) < 1e-12)
-            self.bases[key] = _float(z+lo if sign < 0 else z-hi)
+            require((x, y, code, u, v, r, flag) == (0, 0, 46, 1, self.axis, radius, 7)
+                    and math.dist((z, lo, hi), (half, -half, half)) < 1e-12
+                    and abs(start/r-phase) < 1e-12 and abs(end-start-r*math.tau) < 1e-12)
+            self.bases[key] = _float(z-hi if sign > 0 and self.axis < 0 else z+lo)
             for j in range(count):
-                angle = -start/r-math.tau*j/count
+                angle = self.axis*(start/r+math.tau*j/count)
                 a, b = math.cos(angle), math.sin(angle)
                 xy = (_float(r*a), _float(r*b))
                 self.stations[xy] = (sign*a, sign*b)
                 self.halves[xy] = (key, j, count)
-        require(len(self.stations) == 46)
+        require(len(self.stations) == sum(self.counts))
 
     def check_history(self, slot):
         # The two annotations replace first the outside and then the
         # bore face IDs without changing any carrier, loop or sense.
         regions = sorted(k for k, (_, kind, _) in self.records.items() if kind == 101)
         require(len(regions) == 3 and references(slot, self.record(slot, 91, 19))[0] == [regions[-1]])
-        stages = []
+        stages, rosters = [], []
         for region in regions:
             (shell,), tail = references(region, self.record(region, 101))
             require(tail == b"\1\0\0\0\3\0")
             (roster,), tail = references(shell, self.record(shell, 96))
             require(not tail)
             faces, bits = references(roster, self.record(roster, 97))
-            require(len(set(faces)) == len(faces) == 6 and bits == b"1\2\xff\xff")
+            require(len(set(faces)) == len(faces) == 6 and bits == self.history_bits)
             stages.append(faces)
-        for old, new, changed in zip(stages[:-1], stages[1:], ([2, 3], [0, 1]), strict=True):
+            rosters.append(roster)
+        for i, changed in enumerate(([2, 3], [0, 1])):
+            old, new = stages[i:i+2]
             require([j for j in range(6) if old[j] != new[j]] == changed)
+            # Each thread also stores a limit plane and the two support
+            # halves (in reverse order) between consecutive solid regions.
+            groups = sorted(k for k, (_, kind, _) in self.records.items()
+                            if kind == 97 and regions[i] < k < regions[i+1])
+            require(len(groups) == 3 and groups[0] == rosters[i])
+            _, limit, support = groups
+            limit_bits = 3 if self.axis > 0 else 19
+            require(references(limit, self.record(limit, 97)) ==
+                    ([old[5]], bytes((limit_bits, 255, 255)))
+                    and references(support, self.record(support, 97)) ==
+                    ([old[j] for j in reversed(changed)], bytes((3 if i == 0 else 51, 255, 255))))
             for j in changed:
                 a, b = old[j], new[j]
                 require(references(a, self.record(a, 95)) == references(b, self.record(b, 95)))
@@ -272,20 +295,20 @@ class Sleeve(Shell):
         a, b = self.stations[point[:2]]
         dominant = int(abs(b) > abs(a))
         require(tag == 2*dominant + ((a, b)[dominant] < 0) and decoded[2] == 0
-                and decoded[1-dominant] == sleeve_word((a, b)[1-dominant])/32767)
+                and decoded[1-dominant] == sleeve_word((a, b)[1-dominant], self.passes)/32767)
 
     def face(self, tag, frame, wall, samples, sense):
         i = self.order.index(tag)
         require(sense == self.senses[tag])
         if i < 2:
-            require(wall is None and frame == (0, 0, -sense) and len(samples) == 46
+            require(wall is None and frame == (0, 0, self.axis*sense) and len(samples) == sum(self.counts)
                     and {p[:2] for p in samples} == self.stations.keys())
             for x, y, z in samples:
                 # The bottom bore rim retains the rounded axial limit.
                 base = self.bases[self.halves[x, y][0]]
                 require(z == (self.height if i else base))
             return
-        require(frame is None and wall.origin == (0, 0, 2.25) and wall.axis == (0, 0, -1)
+        require(frame is None and wall.origin == (0, 0, self.height/2) and wall.axis == (0, 0, self.axis)
                 and wall.radius == _float(self.outer if i < 4 else self.bore))
         expected = {(xy, z) for xy, (key, j, n) in self.halves.items() if key == self.carriers[tag]
                     and (j >= n//2 or j == 0 if i % 2 else j <= n//2) for z in (0, self.height)}
@@ -298,6 +321,7 @@ class Sleeve(Shell):
         return b"!"
 
     def parameters(self, edge, first, last, a, b, support):
+        half = self.height/2
         curves = self.trims[edge]
         for curve, face in zip(curves, self.incidence[edge], strict=True):
             (owner,), _ = references(curve, self.record(curve, self.incidence[edge][face]), 1)
@@ -315,7 +339,7 @@ class Sleeve(Shell):
                 expected = mid if j else start if param == first else end
                 require(abs(t-expected) < 1e-12)
             else:
-                require(abs(point[2]-2.25-t*(1 if radius == self.outer else -1)) < 1e-12)
+                require(abs(point[2]-half-t*(1 if radius == self.outer else -1)) < 1e-12)
         # Both arcs use the same pair of curves. A generator at the
         # periodic seam has two chart values, the other only one.
         require(self.halves[a[:2]][0] == self.halves[b[:2]][0])
@@ -324,18 +348,26 @@ class Sleeve(Shell):
             line, = (c for c in curves if self.records[c][1] == 24)
             arc, = (c for c in curves if self.records[c][1] == 25)
             code, height, low, high = struct.unpack("<H3d", references(line, self.record(line, 24), 1)[1])
-            require(code == 2 and math.dist((height, low, high), (2.25-a[2], start, mid)) < 1e-12)
+            require(code == 2 and math.dist((height, low, high), (self.axis*(a[2]-half), start, mid)) < 1e-12)
             values = struct.unpack("<5dBd", references(arc, self.record(arc, 25), 1)[1])
-            require(math.dist(values, (0, self.bore if a[2] > 2 else self.outer,
+            require(math.dist(values, (0, -self.axis*(self.bore if a[2] > half else self.outer),
                                        radius, start, end, 1, start)) < 1e-12)
         else:
             require(a[:2] == b[:2])
             for c, value in zip(curves, (start, end) if j == 0 else (mid, mid)):
                 raw = references(c, self.record(c, 24), 1)[1]
-                if radius == self.outer:
-                    require(math.dist(struct.unpack("<H6d", raw), (0, value, 0, 0, -1, -2.25, 2.25)) < 1e-12)
+                if (radius == self.outer) == (self.axis < 0):
+                    require(math.dist(struct.unpack("<H6d", raw), (0, value, 0, 0, -1, -half, half)) < 1e-12)
                 else:
-                    require(math.dist(struct.unpack("<H3d", raw), (1, value, -2.25, 2.25)) < 1e-12)
+                    require(math.dist(struct.unpack("<H3d", raw), (1, value, -half, half)) < 1e-12)
+
+
+class ForwardSleeve(Sleeve):
+    """Positive axial basis and opposite face records, not a winding repair."""
+    outer, bore, height = 1.825, 1.22, 6.
+    axis, passes = 1, 2
+    counts = (32, 26)
+    history_bits = b"1\1\xff\xff"
 
 
 class ChamferRing(Shell):

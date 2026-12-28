@@ -1309,19 +1309,27 @@ def _chamfer_visibility(prt, rows, sources, graph, visual, catalog, ancestors, h
     _require(visual.at == visual.end)
 
 
-def _sleeve_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high):
+def _sleeve_visibility(prt, rows, sources, graph, visual, catalog, ancestors, high, short_graph):
     """R21 Shaft and two linked Thread outputs, with an empty GSM sibling."""
-    _require(ancestors == [2, 4, 164] and high == 205 and len(rows) == 120)
+    if short_graph:
+        sketch, shaft, first_thread, last_thread, table, material = 70, 101, 114, 170, 189, 201
+        extra, keyed, expected_size = (45, material), (45,), (201, 96)
+    else:
+        sketch, shaft, first_thread, last_thread, table, material = 16, 66, 89, 164, 183, 187
+        extra, keyed, expected_size = (44, 49, material, 193), (44, 49), (205, 120)
+    solid, profile, end, start, thin1, thin2, param1, param2 = range(shaft+1, shaft+9)
+    _require(ancestors == [2, 4, last_thread] and (high, len(rows)) == expected_size)
     entities = _unique_entities(rows)
     objects = [graph.frame(9) for _ in rows]
     kinds = {k: _class_name(prt, info, catalog) for k, info in entities.items()}
     active = ('MechanicalPart', 'GSMTool', 'MechanicalTool', 'PRTSketch', 'Shaft', 'Thread', 'Solid')
     _require(graph.at == graph.end and [(k, kind) for k, kind in kinds.items() if kind in active] ==
-             [(2, 'MechanicalPart'), (3, 'GSMTool'), (4, 'MechanicalTool'), (16, 'PRTSketch'),
-              (66, 'Shaft'), (67, 'Solid'), (89, 'Thread'), (90, 'Solid'), (164, 'Thread'), (165, 'Solid')])
-    _require(kinds[1] == 'CATCatalogManager' and kinds[5] == 'DefaultValuesBag'
-             and kinds[6] == 'MechanicalPartProperties' and kinds[68] == 'Profile'
-             and kinds[183] == 'DesignTable' and kinds[187] == 'String')
+             [(2, 'MechanicalPart'), (3, 'GSMTool'), (4, 'MechanicalTool'), (sketch, 'PRTSketch'),
+              (shaft, 'Shaft'), (solid, 'Solid'), (first_thread, 'Thread'), (first_thread+1, 'Solid'),
+              (last_thread, 'Thread'), (last_thread+1, 'Solid')])
+    _require(kinds.get(1) == 'CATCatalogManager' and kinds.get(5) == 'DefaultValuesBag'
+             and kinds.get(6) == 'MechanicalPartProperties' and kinds.get(profile) == 'Profile'
+             and kinds.get(table) == 'DesignTable' and kinds.get(material) == 'String')
     allowed = {
         'MechanicalPart': ('GSMTool', 'MechanicalTool', 'String', 'GSMPlane', 'MechanicalPartProperties',
                            'RelationSet', 'ParameterSet'),
@@ -1344,19 +1352,22 @@ def _sleeve_visibility(prt, rows, sources, graph, visual, catalog, ancestors, hi
         head = _Reader(prt, obj.at+3, obj.end)
         parent = None if k in (2, 5) else head.integer('feature')
         if parent is not None:
-            _require(kinds[k] in allowed.get(kinds[parent], ()))
+            _require(kinds[k] in allowed.get(kinds.get(parent), ()))
             children[parent].add(k)
         _owned_payload(prt, entities[k], sources[i], obj, parent,
                        styled=k == 2, sleeve_root=k == 2)
-        if k in (3, 4, 66, 68, 89, 164):
-            _require(prt[obj.at+4] == 0x83)
+        if k in (3, 4, shaft, profile, first_thread, last_thread):
+            # Profile 103's owner takes two bytes, moving the storage marker.
+            offset = 5 if short_graph and k == profile else 4
+            _require(prt[obj.at+offset] == 0x83)
 
     # The root/tool rosters and the Profile repeat a key from each
     # child definition. Reference-plane and operation lists use zero.
     secondary = {}
     for child in (*children[2], *children[4]):
         i, _, delimiter = entities[child]
-        offset = 18 if child == 187 else 6 + (child in (3, 4, 44, 49, 16, 66, 89, 164))
+        offset = (18 if not short_graph and child == material else
+                  6 + (child in (3, 4, *keyed, sketch, shaft, first_thread, last_thread)))
         pos = delimiter + 5 + offset
         _require(pos+5 <= sources[i].end and prt[pos] == 0x80)
         secondary[child] = unpack_from('<I', prt, pos+1)[0]
@@ -1368,25 +1379,43 @@ def _sleeve_visibility(prt, rows, sources, graph, visual, catalog, ancestors, hi
         if '_FtrList' in expected:
             _require(children[k] == set(expected['_FtrList']))
 
-    match(2, MainTool=4, CurrentFeature=164, MaterialLiteral=187, _PartProperties=6,
-          _FtrList=(10, 12, 14, 3, 4, 6, 44, 49, 187, 193), _DefaultValuesObject=5, _ReferencePlanes=(10, 12, 14))
+    planes = (10, 12, 14)
+    match(2, MainTool=4, CurrentFeature=last_thread, MaterialLiteral=material, _PartProperties=6,
+          _FtrList=(*planes, 3, 4, 6, *extra), _DefaultValuesObject=5, _ReferencePlanes=planes)
     match(3)
     _require(not children[3])
-    match(4, _FtrList=(16, 66, 89, 164), ResultOUT=_FieldOf(164, 'ResultOUT'))
+    match(4, _FtrList=(sketch, shaft, first_thread, last_thread), ResultOUT=_FieldOf(last_thread, 'ResultOUT'))
     match(6, _FtrList=(7, 9, 8), Volume=7, WetArea=8, Mass=9, ResultIN=_FieldOf(4, 'ResultOUT'))
-    match(66, StartAngle=70, ThickThin1=71, EndAngle=69, Profile=68, _FtrList=(67, 69, 70, 68, 71, 72, 73, 74),
-          ResultOUT=67, ThickThin2=72)
-    match(68, ProfileList=(16,))
-    for k, previous in ((89, 66), (164, 89)):
+    match(shaft, StartAngle=start, ThickThin1=thin1, EndAngle=end, Profile=profile, ResultOUT=solid, ThickThin2=thin2,
+          _FtrList=(solid, end, start, profile, thin1, thin2, param1, param2))
+    match(profile, ProfileList=(sketch,))
+    for k, previous in ((first_thread, shaft), (last_thread, first_thread)):
         names = ('ResultOUT', 'Diameter', 'Depth', 'Pitch', 'SupportDiameter', 'SupportDepth',
                  'ThreadDescription', 'StandardType', 'InternalDiameter', 'RotationSide', 'FaceSupport', 'FaceLimit')
         values = {name: k+j for j, name in zip((*range(1, 12), 14), names)}
-        if k == 164:
-            values['StandardTable'] = 183
+        if k == last_thread:
+            values['StandardTable'] = table
         match(k, ResultIN=_FieldOf(previous, 'ResultOUT'), _FtrList=tuple(k+j for j in (*range(1, 12), 14, 17, 18)),
               **values)
-    for k in (67, 90, 165):
+    for k in (solid, first_thread+1, last_thread+1):
         match(k)
+    if short_graph:
+        relation, = keyed
+        _require(kinds.get(relation) == 'RelationSet' and not children[relation])
+        match(relation)
+        # Bind the remaining owned rows, not just the operation rosters.
+        expected_children = {5: {table}, table: {190, 191, 192},
+                             sketch: {*range(71, 73), *range(76, 89), 91, 93, 95, 96, 97, 113},
+                             72: {73, 74, 75}, 91: {92}, 93: {94}, 113: {112}}
+        for k in planes:
+            expected_children[k] = {k+1}
+        for k in (first_thread, last_thread):
+            for offset in (11, 12, 14, 15):
+                expected_children[k+offset] = {k+offset+1}
+        nonleaves = {2, 4, 6, shaft, first_thread, last_thread, *expected_children}
+        _require(all(children.get(k) == refs for k, refs in expected_children.items())
+                 and all(not refs for k, refs in children.items() if k not in nonleaves)
+                 and all(kinds.get(k) == 'ConstraintDYS' for k in (91, 93, 113)))
 
     for k, kind in kinds.items():
         count = visual.integer('visual')-1
@@ -1400,14 +1429,18 @@ def _sleeve_visibility(prt, rows, sources, graph, visual, catalog, ancestors, hi
             fields[catalog[index]] = prt[start:visual.at]
         if k == 4:
             _require(fields == dict(VPMesh=bytes.fromhex('8eeb840183aad6')))
-        elif k == 16:
+        elif k == sketch:
             _require(fields == dict(VPLine=bytes.fromhex('8eeb8401ffffff'), VPGlobal=bytes.fromhex('8eea84cdff00')))
         elif kind == 'GSMPlane':
             _require(fields == dict(VPGlobal=bytes.fromhex('8ee9840900'), FromArtToShape=b'\x83\x82'))
         elif kind == 'RelationExpFct':
             _require(fields == dict(CATCkeRelationVersion=b'\x84\x82'))
         elif kind == 'ConstraintDYS':
-            _require(not fields or set(fields) == {'VPGlobal', 'vertical_offset', 'center_offset', 'vertical_callout_offset'})
+            offsets = {'vertical_offset', 'center_offset', 'vertical_callout_offset'}
+            if short_graph:
+                _require(set(fields) == (offsets if k in (91, 93, 113) else set()))
+            else:
+                _require(not fields or set(fields) == offsets | {'VPGlobal'})
         elif kind in ('2DPoint', '2DLine', 'SketchSupport', '2DAxis_Origin', '2DAxis_HDirection', '2DAxis_VDirection'):
             _require(count == 2 and 'VPGlobal' in fields and set(fields) <= {'VPGlobal', 'VPLine', 'VPPoint', 'FromArtToShape'})
         else:
@@ -1588,7 +1621,7 @@ def _linked_brp(data, layout, owner_keys):
 
 def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=None,
                      mixed=False, r21=False, socket=False, chamfer=False, compact=False, box=False,
-                     root_style=False, sleeve=False, linked=None, thin=False) -> None:
+                     root_style=False, sleeve=False, linked=None, thin=False, short_graph=False) -> None:
     """Return None for a visible PartBody, or raise ValueError.
 
     Pass the selected CATPrtCont stream and root-to-leaf BagRep identities.
@@ -1596,6 +1629,7 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     that the allocation slot appears in CATSeeBodyCont. For mixed=True, the
     caller must also verify the saved datum groups and axis triads. Use
     thin=True only for the R21 Thin Pad with the separate sketch sibling.
+    Use short_graph=True for the second R21 sleeve layout.
     For linked=(CATMFBRP bytes, Shell), the caller selects slot 191 and verifies
     the scene and display geometry separately.
     """
@@ -1603,6 +1637,9 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
     _require(isinstance(ancestors, list) and len(ancestors) == 3
              and all(type(i) is int and 0 < i < 1 << 32 for i in ancestors)
              and len(set(ancestors)) == 3, 'expected three distinct CATPrtCont ancestors')
+    if short_graph:
+        _require(r21 and sleeve and not any((mixed, socket, chamfer, compact, box, thin))
+                 and linked is None and datums is None and sibling is None, 'invalid short sleeve profile')
     if thin:
         _require(r21 and not any((mixed, socket, chamfer, compact, box, root_style, sleeve))
                  and linked is None and datums is None and type(sibling) is int and sibling == 3,
@@ -1659,7 +1696,7 @@ def check_visibility(prt: bytes, ancestors: list[int], *, sibling=None, datums=N
         if linked is not None:
             return _linked_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high, linked)
         if sleeve:
-            return _sleeve_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high)
+            return _sleeve_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high, short_graph)
         if chamfer:
             return _chamfer_visibility(prt, rows, entity_frames, graph, visual, catalog, ancestors, high,
                                        compact, root_style)

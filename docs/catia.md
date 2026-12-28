@@ -27,17 +27,20 @@ shoulder; it doesn't reconstruct an editable solid or apply face colors.
 
 ## Threaded sleeve display
 
-For one V5R21 Shaft layout, the two Thread features replace the outer
+For two V5R21 Shaft layouts, the two Thread features replace the outer
 and inner face references in turn. Their carriers and trims stay the
 same. Formatlas verifies the final scene, both annotation inputs, the
 six faces, eight loops and twelve edges. It shows the saved smooth
 walls, not modeled thread teeth. It neither evaluates the design table
 nor opens referenced files.
 
-The two cylindrical intervals determine 26 outside and 20 inside
-stations on each end. All stored normal words must match six encoding
-passes using a binary32 reciprocal. This rule is specific to the sleeve;
-there is no per-point choice of encoding or wider angle tolerance.
+The negative-axis layout has 26 outside and 20 inside stations per
+end. Its normal words must match six encoding passes using a binary32
+reciprocal. The positive-axis layout has 32 outside and 26 inside
+stations, two encoding passes and a different feature tree. Its local
+face senses are opposite to the shell senses. The reader checks the
+layout before decoding normals; it doesn't try both windings or pick
+an encoding per point.
 
 ## Saved assembly structure
 
