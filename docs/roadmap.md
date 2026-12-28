@@ -652,6 +652,18 @@ Keep measurement pins temporary and tab-local by default.
   before exiting isolation and after restoring, plus component CSV
   restoration. All 125 background loader outcomes unchanged. No live
   button or wrapping checks during desktop recovery.
+- **CAD-11 — Isolate matches (#191):** on a normal Components search,
+  isolate multiple matching parts across branches, including hidden
+  copies. Exclude groups and unrelated siblings. Keep the first restore
+  point even across different kinds of isolation. Verified 356 changes
+  and 1,684 unavailable actions on 17 loaded trees. The two large
+  repeated-cylinder trees exercised no-ops only. Separate synthetic
+  checks through 5,119 rows covered 2,032 isolations in 3,570 cases
+  and caught three broken variants. On nested STEP, 28 transitions
+  gave the two matching blocks' original summed area (184 mm²) and
+  volume (96 mm³) and restored the prior CSV exactly on exit. All
+  125 file-job outcomes held and 514 package tests passed. Live
+  button interaction and wrapping still await desktop recovery.
 - **CAD-11 — Show matches (#188):** restore a nonempty proper subset
   of hidden leaves from Hidden only results across the loaded tree.
   Ignore context groups and preserve the query and folds. Compared 306
