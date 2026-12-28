@@ -66,7 +66,7 @@ pub(super) fn occurrence(
     visible: Option<&[Range<usize>]>,
     (origin, direction): (Vec3, Vec3),
     plane: Vec4,
-    placements: Option<&[explode::Placement]>,
+    mut placements: Option<&[explode::Placement]>,
     mut cancelled: impl FnMut() -> bool,
 ) -> Option<usize> {
     if model.components.is_empty() {
@@ -83,7 +83,7 @@ pub(super) fn occurrence(
     let ranges = visible.unwrap_or(std::slice::from_ref(&all));
     for (range, transform) in ranges
         .iter()
-        .flat_map(|r| explode::pieces(r.clone(), placements))
+        .flat_map(|r| explode::pieces(r.clone(), &mut placements))
     {
         // A block can straddle leaves. Bound the full block but only
         // scan the requested slice, with this leaf's transform.

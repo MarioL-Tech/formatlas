@@ -538,8 +538,9 @@ impl CadRenderer {
                 CadMesh::Triangles(g) => g.triangles.len() * 3,
             };
             let ranges = || {
-                step_draw_ranges(count, selected, visible).flat_map(|(range, highlighted)| {
-                    explode::pieces(range, style.placements.as_deref())
+                let mut placements = style.placements.as_deref();
+                step_draw_ranges(count, selected, visible).flat_map(move |(range, highlighted)| {
+                    explode::pieces(range, &mut placements)
                         .map(move |(range, placement)| (range, highlighted, placement))
                 })
             };
