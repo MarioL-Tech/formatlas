@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `6c3977d` (#183), the package passed 232 Rust and 257 Python
+At `5c3ebd0` (#185), the package passed 234 Rust and 273 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -897,6 +897,19 @@ STEP reader and matches local placements against the original transfer.
   preparation on those meshes cost an extra 0.01–0.16 ms; shuffled
   triangle soup took 1,562 vs 1,536 ms in a paired stress run.
   All 361 package tests passed. No live tab or frame timing checks.
+- **CAD-13 — indexed assembly seams (#185):** try the bounded
+  position table on indexed meshes too. Require frequent non-adjacent
+  repeats in the first 8,192 slots. Counting adjacent matches alone
+  made a sorted grid with paired vertices much slower. With the new
+  fallback it took 170 vs 168 ms; a grid of unique vertices took
+  163 vs 156 ms. The 3,500-, 4,500- and 5,119-placement cylinder
+  assemblies fell from 468 to 341, 646 to 472 and 682 to 526 ms.
+  Seven paired CPU edge builds per fixture, medians under load, not
+  file-opening or frame times. Display lines can reverse direction or
+  use another slot at the same seam. Compared exact undirected XYZ
+  endpoint pairs across 263,416 visibility, selection and placement
+  scopes and 320 synthetic edge sets. All 125 loader outcomes held.
+  No graphical verification during recovery.
 - **CAD-13 — repeated display positions (#133):** large expanded
   triangle lists reuse the sort buffer to match exact positions.
   Sparse prefixes and excessive collisions revert to sorting. Verified
@@ -1986,6 +1999,21 @@ passed 103 Rust, 20 Python and 23 native tests.
   evaluation). At the projected parameters 160 flank normals differ
   by more than 0.0001 even allowing either sign. Do not silently use
   the STL, fit replacement teeth or weaken the shared normal check.
+  - **Two different parameter charts (offline).** For all 480 flank
+    handles on the two caps, evaluating the plane's type-32 quintic
+    trim gave positions that round to the saved binary32 coordinates.
+    Interpolate the type-37 joint's parameter pairs, then apply the
+    type-24 line on the other side to obtain the degree-four profile
+    parameter for the normal. Its clockwise perpendicular matches all
+    480 within 0.000077. All 840 in-domain shifts of ±0.05 in that
+    parameter failed the 0.0001 check. The remaining 120 positions
+    match the rounded profile endpoints and their normals agree within
+    0.000075. Two encoding passes reproduce the dominant tags and
+    both minor words on all 600 flank and 240 cone handles, including
+    the 16 previously discrepant cone normals. This is a station check,
+    not a bound on the separation between curves over a whole joint.
+    Still need complete trim, shell, scene and active-state checks
+    before accepting this layout. No production CATIA change.
 - **CAD-12 — V5R21 socket:** the current Pocket closes a chain of
   three Pads and two Pockets. Its visible allocation leads to 22 faces,
   24 loops, 66 two-sided edges and 44 vertices. All 640 oriented
