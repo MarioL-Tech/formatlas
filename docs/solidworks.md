@@ -52,7 +52,13 @@ Direct BOM exclusion applies only to that occurrence. These are saved
 reference flags, not the current 3D view. Row and group numbers are not
 stable identifiers across revisions.
 
-Search by filename, instance or configuration. A match keeps the
+To find an exported occurrence, enter **#12** in **Tree** for saved
+tree row 12. Choose **All** if a status filter hides it. In **Parts**,
+**#3** finds saved parts group 3. Use exports from the same open tab:
+these numbers are separate from the loaded 3D Components CSV. Only
+`#` followed entirely by digits selects a number.
+
+In **Parts**, search by filename, instance or configuration. A match keeps the
 whole group's count. Select a part and use **◀** and **▶** to step
 through its copies. The path identifies the owning subassembly; hover
 to read long names. **Show in tree** reveals that exact occurrence.

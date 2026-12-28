@@ -70,6 +70,12 @@ impl Tree {
     // The second index is the copy to focus when opening that search hit.
     pub fn matching_parts(&self, query: &str) -> Vec<(usize, usize)> {
         let query = query.trim().to_lowercase();
+        if let Some(group) = crate::component_tree::csv_number(&query) {
+            return match group.checked_sub(1) {
+                Some(i) if i < self.parts.len() => vec![(i, self.parts[i].copies[0])],
+                _ => Vec::new(),
+            };
+        }
         self.parts
             .iter()
             .enumerate()
@@ -106,14 +112,19 @@ impl Tree {
     // remain distinguishable. Rows are in depth-first order.
     pub fn matching_rows(&self, query: &str, filter: Filter) -> crate::component_tree::SearchRows {
         let query = query.trim().to_lowercase();
+        let number = crate::component_tree::csv_number(&query);
         crate::component_tree::matching_rows(
             &self.rows,
             |row| row.depth,
-            |_, row| {
+            |i, row| {
                 filter.matches(row)
-                    && (query.is_empty()
-                        || row.name.to_lowercase().contains(&query)
-                        || row.file.to_lowercase().contains(&query))
+                    && if let Some(target) = number {
+                        target == i + 1
+                    } else {
+                        query.is_empty()
+                            || row.name.to_lowercase().contains(&query)
+                            || row.file.to_lowercase().contains(&query)
+                    }
             },
         )
     }
@@ -911,6 +922,32 @@ mod tests {
         assert_eq!(tree.parts[0].copies, [3, 5, 6]);
         assert!(tree.rows[0].excluded);
         assert_eq!(tree.matching_parts("Bolt"), [(1, 0), (2, 1)]);
+        assert_eq!(tree.matching_parts(" #01 "), [(0, 3)]);
+        assert_eq!(tree.matching_parts("#3"), [(2, 1)]);
+        assert!(tree.matching_parts("#4").is_empty());
+        assert_eq!(tree.matching_rows("#3", Filter::All).direct, [2]);
+    }
+
+    #[test]
+    fn saved_csv_numbers_select_exact_copies_without_renumbering_filtered_rows() {
+        let mut tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
+        tree.rows[0].name = "#4 bracket".into();
+        let hits = tree.matching_rows(" #004 ", Filter::All);
+        assert_eq!(&*hits.visible, [2, 3]);
+        assert_eq!(hits.direct, [3]);
+        assert_eq!(tree.matching_rows("#4", Filter::All).direct, [3]);
+        assert_eq!(tree.matching_rows("#4 br", Filter::All).direct, [0]);
+        assert_eq!(tree.matching_rows("#2", Filter::Suppressed).direct, [1]);
+        assert!(
+            tree.matching_rows("#4", Filter::Suppressed)
+                .visible
+                .is_empty()
+        );
+        assert_eq!(tree.matching_rows("#5", Filter::Hidden).direct, [4]);
+        for query in ["#0", "#6", "#18446744073709551616"] {
+            assert!(tree.matching_rows(query, Filter::All).visible.is_empty());
+            assert!(tree.matching_parts(query).is_empty());
+        }
     }
 
     #[test]

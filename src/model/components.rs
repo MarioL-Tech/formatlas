@@ -284,16 +284,13 @@ impl Panel {
         // Don't lowercase every label again on each frame while orbiting.
         let query = self.query.trim().to_lowercase();
         self.filtered = (!query.is_empty()).then(|| {
-            let number = query
-                .strip_prefix('#')
-                .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-            let target = number.and_then(|s| s.parse::<usize>().ok());
+            let number = component_tree::csv_number(&query);
             component_tree::matching_rows(
                 rows,
                 |row| row.depth,
                 |i, row| {
-                    if number.is_some() {
-                        target == Some(i + 1)
+                    if let Some(target) = number {
+                        target == i + 1
                     } else {
                         row.name.to_lowercase().contains(&query)
                     }
