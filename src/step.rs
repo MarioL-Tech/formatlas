@@ -23,7 +23,8 @@ const MAX_CACHE_BYTES: u64 = (VERTEX_LIMIT * (VERTEX_BYTES + 4)
     + components::MAX_BYTES) as u64;
 const CACHE_BUDGET: u64 = 512 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 16;
-const CACHE_PREFIX: &str = "step-v7-";
+// v7 can omit the tree and occurrence colors above 4,096 rows.
+const CACHE_PREFIX: &str = "step-v8-";
 
 pub struct Geometry {
     pub vertices: Vec<[f32; 6]>,
@@ -291,6 +292,7 @@ fn evict_cache(dir: &Path, newest: &Path, budget: u64, limit: usize) -> std::io:
                 // Older meshes lack scale, assembly metadata or colors. Evict but never read them.
                 name == "step-v3.cache"
                     || (name.starts_with(CACHE_PREFIX)
+                        || name.starts_with("step-v7-")
                         || name.starts_with("step-v6-")
                         || name.starts_with("step-v5-")
                         || name.starts_with("step-v4-")
@@ -969,6 +971,32 @@ mod tests {
             assert!(cache_entry(cache, c).exists());
             assert_eq!(fs::read(cache.join("unrelated.cache")).unwrap(), b"keep");
         }
+    }
+
+    #[test]
+    fn pre_expansion_cache_cannot_mask_a_new_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("assembly.step");
+        fs::write(&source, "a").unwrap();
+        let stamp = source_stamp(&source).unwrap();
+        let key = stamp.trim_end().replace(' ', "-");
+        let old = dir.path().join(format!("step-v7-{key}.cache"));
+        fs::write(&old, [stamp.as_bytes(), &triangle()].concat()).unwrap();
+        assert!(read_cache(&old, &stamp).unwrap().components.is_empty());
+        let mut tree = triangle();
+        tree.extend(b"formatlas-components-v1\n0\t0\tRoot\n1\t1\tPart\n");
+        let fresh = open_with_cache(&source, Some(dir.path()), || Ok(tree)).unwrap();
+        assert_eq!(fresh.components.len(), 2);
+        let cached = open_with_cache(&source, Some(dir.path()), || panic!("cache miss")).unwrap();
+        assert_eq!(cached.components.len(), 2);
+        evict_cache(
+            dir.path(),
+            &cache_entry(dir.path(), &stamp),
+            CACHE_BUDGET,
+            1,
+        )
+        .unwrap();
+        assert!(!old.exists());
     }
 
     #[test]

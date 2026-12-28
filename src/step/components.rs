@@ -2,6 +2,7 @@ use crate::loaders::LoadResult;
 use std::ops::Range;
 
 pub(super) const MAX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ROWS: usize = 5120; // Includes root and groups; see native/step_assembly.cpp.
 const INVALID: &str = "Invalid STEP assembly table.";
 
 #[derive(Debug)]
@@ -38,7 +39,7 @@ pub(super) fn decode(bytes: &[u8], indices: usize) -> LoadResult<Vec<Component>>
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or(INVALID)?;
         let name = fields.next().ok_or(INVALID)?;
-        if components.len() >= 4096
+        if components.len() >= MAX_ROWS
             || depth > 32
             || depth > parents.len()
             || (depth == 0) != components.is_empty()
@@ -79,6 +80,21 @@ pub(super) fn decode(bytes: &[u8], indices: usize) -> LoadResult<Vec<Component>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maximum_tree_fits_even_with_full_occurrence_and_product_labels() {
+        let label = "A".repeat(192);
+        let leaf = format!("1\t1\t{label} / {label}\n");
+        let mut table = format!("formatlas-components-v1\n0\t0\t{label}\n");
+        table.push_str(&leaf.repeat(5119));
+        let rows = decode(table.as_bytes(), 5119 * 3).unwrap();
+        assert_eq!(rows.len(), 5120);
+        assert_eq!(rows[0].indices, 0..5119 * 3);
+        assert_eq!(rows[5119].indices, 5118 * 3..5119 * 3);
+        table.push_str(&leaf);
+        assert!(table.len() < MAX_BYTES);
+        assert!(decode(table.as_bytes(), 5120 * 3).is_err());
+    }
 
     #[test]
     fn only_accepts_complete_bounded_trees() {
