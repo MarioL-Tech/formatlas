@@ -1978,9 +1978,26 @@ passed 103 Rust, 20 Python and 23 native tests.
     attributes and VisualStates table. Reconstructed the table's
     object numbers in visual list order, not resolved list order.
     Rejected 624 single-byte changes to the visual table and 608 to
-    the resolved identifiers. The full state grammar and production
-    contact checks remain open. No new reader admission or change to
-    assembly revision checks.
+    the resolved identifiers.
+  - **Default display state (offline):** walked all 4,038 VisualStates
+    bytes: one holder, origin and three reference planes (5–2), then
+    eight face components, not eight more features. Matched their
+    leading face keys to the corresponding DisplayLists records and
+    the persistent face paths to ResolvedFeatures. All 35 strip tables
+    reproduce the decoded positions and normals in local ID order,
+    and the body property name matches the imported feature. The
+    2,212-byte document header reappears after the configuration's
+    part prefix with 54 object tokens shifted by two.
+  - In single-byte trials the probe rejected 3,443 visual changes;
+    595 inside appearance payloads and stored path text still passed.
+    No stored paths were followed. All 2,409 changes across the
+    resolved face block and 4,424 across the paired headers failed.
+    All 28 swaps among visual keys and 244 display-key swaps involving
+    a referenced face failed. The remaining 351 swaps among 27
+    unreferenced keys passed: these keys alone do not authenticate
+    the other face assignments. This is a sample-specific comparison,
+    not a general state decoder. Production state and contact checks
+    remain open. No new reader admission or assembly revision change.
 
 - **CAD-12 — [saved chamfer history](solidworks.md#saved-solids-with-incomplete-sketch-history)
   (#123).** The standalone version-11000 ArmRobot3DOF link opens as
