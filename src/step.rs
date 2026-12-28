@@ -434,19 +434,27 @@ fn decode_stream(mut input: impl BufRead, len: usize) -> LoadResult<Geometry> {
     }
     let components = components::decode(&table, triangles * 3)?;
     let vertices = vertex_data;
-    let mut low = glam::Vec3::splat(f32::INFINITY);
-    let mut high = glam::Vec3::splat(f32::NEG_INFINITY);
+    // Two overlapping four-lane loads cover all six position/normal
+    // values. Keep the validity mask packed until the end of the scan.
+    let mut valid = glam::BVec4A::TRUE;
+    let mut low = glam::Vec4::INFINITY;
+    let mut high = -low;
     for vertex in &vertices {
-        if !vertex.iter().all(|v| v.is_finite()) {
-            return Err("Invalid STEP mesh vertex.".into());
-        }
-        let point = glam::Vec3::from_slice(vertex);
+        let point = glam::Vec4::from_slice(vertex);
+        let tail = glam::Vec4::from_slice(&vertex[2..]);
+        valid &= point.is_finite_mask() & tail.is_finite_mask();
         low = low.min(point);
         high = high.max(point);
     }
+    if !valid.all() {
+        return Err("Invalid STEP mesh vertex.".into());
+    }
+    // Reduce once rather than branching on each index in a valid mesh.
     if indices
         .iter()
-        .any(|&index| index as usize >= vertices.len())
+        .copied()
+        .max()
+        .is_some_and(|index| index as usize >= vertices.len())
     {
         return Err("Invalid STEP mesh index.".into());
     }
@@ -461,7 +469,7 @@ fn decode_stream(mut input: impl BufRead, len: usize) -> LoadResult<Geometry> {
     Ok(Geometry {
         vertices,
         colors,
-        display_bounds: [low, high],
+        display_bounds: [low.truncate(), high.truncate()],
         indices,
         coarse,
         units_per_normalized,
@@ -749,6 +757,44 @@ mod tests {
                 decode(header.as_bytes()).err().unwrap(),
                 "This STEP mesh exceeds the viewer's mesh budget."
             );
+        }
+    }
+
+    #[test]
+    fn mesh_validation_checks_every_lane_but_bounds_only_use_xyz() {
+        let mut bytes = triangle();
+        for i in 0..18 {
+            let start = TEST_HEADER.len() + i * 4;
+            let old = bytes[start..start + 4].to_vec();
+            for bad in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+                bytes[start..start + 4].copy_from_slice(&bad.to_le_bytes());
+                assert_eq!(decode(&bytes).err().unwrap(), "Invalid STEP mesh vertex.");
+            }
+            if i % 6 >= 3 {
+                bytes[start..start + 4].copy_from_slice(&f32::MAX.to_le_bytes());
+            } else {
+                bytes[start..start + 4].copy_from_slice(&old);
+            }
+        }
+        let mesh = decode(&bytes).unwrap();
+        assert_eq!(mesh.display_bounds, [Vec3::ZERO, Vec3::new(1., 1., 0.)]);
+        assert_eq!(mesh.vertices[2][3..], [f32::MAX; 3]);
+    }
+
+    #[test]
+    fn mesh_index_limit_applies_to_every_corner_before_color_lookup() {
+        let mut bytes = triangle();
+        let indices = bytes.len() - 12;
+        bytes.extend(COLORS);
+        bytes.extend([12, 34, 56, 255].repeat(3));
+        for i in 0..3 {
+            let start = indices + i * 4;
+            for bad in [3_u32, 1 << 31, u32::MAX] {
+                bytes[start..start + 4].copy_from_slice(&bad.to_le_bytes());
+                assert_eq!(decode(&bytes).err().unwrap(), "Invalid STEP mesh index.");
+            }
+            bytes[start..start + 4].copy_from_slice(&2_u32.to_le_bytes());
+            assert!(decode(&bytes).is_ok());
         }
     }
 
