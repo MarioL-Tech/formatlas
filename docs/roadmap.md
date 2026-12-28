@@ -1286,9 +1286,23 @@ passed 103 Rust, 20 Python and 23 native tests.
     20 triple-owner points match native endpoints within 0.000002 mm.
     Of the others, 60 at Z 0.425 fit the cylinder but miss the plane
     by 0.005 mm; 30 at Z 0.430 fit the plane but miss the cylinder.
-    Neither these local tolerances nor the projection checks resolve
-    incomplete reverse paths, polygon counts or area. Both files
-    remain unsupported.
+    Four pairs of endpoints that differ in just one coordinate
+    (both values within 2e-13 mm of zero) explain the eight apparent
+    breaks in the 316 reverse paths. All 325 intermediate station
+    omissions failed the path check.
+  - **FTC-11 topology versus display:** after those path comparisons,
+    all 312 remaining unmatched segments trace native circles 53 and
+    1288 between plane 5 and tori 6 and 7. The opposing full turns have
+    80 vs 92 and 65 vs 75 stations. Removing or reversing each segment
+    failed all 624 controls. Comparing by angle on the original circles
+    and treating near-zero coordinates alike (14 pairs overall) gives
+    one connected surface with 3,730 vertex links, each a single cycle,
+    21,142 reverse-paired directed segments and 6,841 polygons. Euler
+    characteristic zero agrees with the native 72 vertices, 104 edges,
+    42 faces and 52 loops. This is **not** geometric closure: a saved
+    station lies 0.022101 mm from the opposite polyline. The declared
+    7,219 polygons and area still disagree. No welding or reader changes;
+    FTC-08 and FTC-11 remain unsupported.
 - **CAD-12 — NX MTC plate and box:** all 30 triangles in the plate's
   second JT document exactly repeat three complete primary groups
   (161, 165, 166) with matching winding. Three corner normals differ
