@@ -112,6 +112,29 @@ and NX MTC plate and box, plus the panel CATPart
 and both Creo 9 bars. A refusal checks
 the boundary, not format support.
 
+**NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
+from the 125 jobs above, opened all 69 archive parts via the background
+file loader under their original names and mixed-case aliases (138 jobs).
+These sets overlap; do not add them as unique files. Verified input bytes
+against the archive before and after the paired run.
+
+| Reader | 3D previews | Saved galleries | Refusals |
+| --- | ---: | ---: | ---: |
+| SOLIDWORKS | 2 | 0 | 9 |
+| Inventor | 6 | 0 | 5 |
+| CATIA | 6 | 0 | 8 |
+| NX | 4 | 0 | 7 |
+| Creo 4 and 10 | 0 | 22 | 0 |
+
+The 18 previews total 349,118 triangles counting each original once.
+Both names gave identical vertex and normal bits, indices, color arrays
+and scale. Verified metres for the two SOLIDWORKS displays, millimetres
+for the others and no native measurement source. For each numbered
+Creo part, a plain `.PrT` alias returned the same ordered picture sizes
+and pixels (104 pictures across originals). All 29 refusals retained
+the same STEP export guidance. This checks dispatch and consistency,
+not independent geometric accuracy, on-screen rendering or interaction.
+
 For exact-size binary STL, #143 reads up to 1,024 triangles at once.
 Median reader time including bounds over nine paired warm runs fell
 from 18.5 to 9.2 ms for 680,000 triangles and 121 to 77 ms for three
