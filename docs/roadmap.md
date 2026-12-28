@@ -2016,9 +2016,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   exceed it. Combining those chart normals with carrier normals and
   axial/radial torus limits reproduced all 442 tags and 736 signed
   words with three encoding passes. All 1,178 individual tag/word
-  edits failed comparison. Still need whole-trim bounds, nested
-  joint and procedural support checks, complete graph and archive
-  validation before admitting this profile.
+  edits failed comparison.
+
+  For those eight joints only, bounded the chart separation across
+  20 full quintic spans. Used Bézier first/second differences for
+  each chart, including the cone's changing radius and angular rate,
+  to bound deviation from the chord of the separation vector. With
+  a 1e-11 mm numerical margin, 20,590 subintervals stayed below
+  0.000008 mm; 60 translated-span controls failed. This diagnostic
+  ceiling is not a new reader tolerance or a claim that the recorded
+  sampled deviation bounds the curves. Remaining trims, nested joints,
+  procedural supports and complete graph/archive validation are open.
 - **CAD-12 — V5R21 spur gear remains blocked:** the second apparent
   face marker is inside a packet. Starting after the packed normal
   table gives 334 faces. Both edge tables (844 and 152 entries),
