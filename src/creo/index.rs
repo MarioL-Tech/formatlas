@@ -41,6 +41,8 @@ pub(super) fn images(data: &[u8]) -> Option<Vec<(&[u8], u32)>> {
     let banner = body.split(|&b| b == b'\n').next()?;
     let version = match revision {
         "2149" => "10.0",
+        "2063" => "9.0",
+        "1934" => "6.0",
         "1876" => "4.0",
         _ => return None,
     };
@@ -145,10 +147,15 @@ mod tests {
     use super::*;
 
     fn fixture(extra: &str) -> Vec<u8> {
+        part(extra, "2149", "10.0")
+    }
+
+    fn part(extra: &str, revision: &str, version: &str) -> Vec<u8> {
         let line = |s: &str| format!("{s:#<80}\n");
-        let header =
-            "#UGC:2 PART 2149 1860 800 1 1 15 4100 2023294 00000000\n#-END_OF_UGC_HEADER\n";
-        let banner = "#Creo  TM  10.0  test\n";
+        let header = format!(
+            "#UGC:2 PART {revision} 1860 800 1 1 15 4100 2023294 00000000\n#-END_OF_UGC_HEADER\n"
+        );
+        let banner = format!("#Creo  TM  {version}  test\n");
         let mut sections = Vec::new();
         let mut entry = |name: &str, marker: u8| {
             let start = banner.len() + 3 * 81 + sections.len();
@@ -161,7 +168,7 @@ mod tests {
             sections.extend_from_slice(&jpeg);
             sections.extend_from_slice(b"#\n");
             line(&format!(
-                "{name} {start:x} {size:x} e 2149 11 -1 {a:x} {b:x}"
+                "{name} {start:x} {size:x} e {revision} 11 -1 {a:x} {b:x}"
             ))
         };
         let first = entry(extra, 1);
@@ -171,10 +178,12 @@ mod tests {
             .replace("00000000", &format!("{:08x}", header.len()))
             .into_bytes();
         for item in [
-            banner,
+            banner.as_str(),
             &line("#UGC_TOC 2 2 81 17"),
             &first,
-            &line(&format!("NEXT_TOC_ENTRY {toc:x} f3 0 2149 1 -1 0000 0000")),
+            &line(&format!(
+                "NEXT_TOC_ENTRY {toc:x} f3 0 {revision} 1 -1 0000 0000"
+            )),
         ] {
             file.extend_from_slice(item.as_bytes());
         }
@@ -188,6 +197,37 @@ mod tests {
             file.extend_from_slice(item.as_bytes());
         }
         file
+    }
+
+    #[test]
+    fn gallery_revision_requires_matching_banner_link_and_picture() {
+        for (rev, version) in [
+            ("1876", "4.0"),
+            ("1934", "6.0"),
+            ("2063", "9.0"),
+            ("2149", "10.0"),
+        ] {
+            let data = part("THMB_IMG_VMCS_42_0", rev, version);
+            assert_eq!(images(&data).unwrap().len(), 2);
+            for other in ["4.0", "6.0", "9.0", "10.0"] {
+                if version != other {
+                    assert!(images(&part("THMB_IMG_ICON", rev, other)).is_none());
+                }
+            }
+            for token in [
+                format!("{rev} 1 -1"),
+                format!("{rev} 11 -1"),
+                "11 -1".to_owned(),
+            ] {
+                let mut bad = data.clone();
+                let i = bad
+                    .windows(token.len())
+                    .rposition(|w| w == token.as_bytes())
+                    .unwrap();
+                bad[i] = b'0';
+                assert!(images(&bad).is_none());
+            }
+        }
     }
 
     #[test]
