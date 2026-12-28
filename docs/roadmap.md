@@ -305,6 +305,24 @@ Keep measurement pins temporary and tab-local by default.
     match a configuration-manager copy, but later values differ. Neither
     the shared prefix nor reference agreement establishes active display
     state. No external scene paths were opened.
+  - **Contrasting display flags (offline, after #192):** matched the
+    identity records to 52 BALL-E and eight KUKA occurrences by name,
+    file, configuration, creation and modification stamps and ID. None
+    of 120 stamp bit edits or 524 alternative creation stamps matched.
+    All twelve BALL-E word-33 copies reference the imported servo.
+    However KUKA has word 33 only on ID 33. Its eight standalone peers
+    all have LocalBodies, including ID 24 with word 1 and matching
+    modification stamp. The other seven revisions differ. Neither
+    LocalBodies nor the XML configuration flags reliably predict 33.
+    In BALL-E no individual bit of the 140-byte Config-0 reference
+    prefix or 96-byte post-box block separates those twelve copies.
+  - KUKA's analogous eleven-word CMgr records have second word 2
+    only for IDs 24 and 25, both with display identity word 1.
+    BALL-E ID 100 instead has 2 and 33 while eleven copies of the
+    same model have 1 and 33. The other second-word exception, 443,
+    has a different Config-0 reference kind from 100. No paired save
+    establishes a fixed, floating or visibility meaning. Keep both
+    assemblies Structure-only.
   - **Saved visibility cross-check (offline):** the single XML display
     state has 52 distinct occurrence IDs, all shown. Walking all 10,821
     VisualStates bytes found 52 unique context chains matching the XML
@@ -1080,6 +1098,17 @@ STEP reader and matches local placements against the original transfer.
   preparation on those meshes cost an extra 0.01–0.16 ms; shuffled
   triangle soup took 1,562 vs 1,536 ms in a paired stress run.
   All 361 package tests passed. No live tab or frame timing checks.
+- **CAD-13 — picked component lookup (#192):** binary search the
+  ordered index starts after finding the closest visible triangle.
+  Parents sharing a start precede the leaf. Checked ownership for all
+  2,179,530 triangles in three IAM and two STEP packets and 1,927,383
+  triangles in 500 generated trees up to depth 32. Each of three
+  paired runs matched the earlier picker on 80,000 targeted hits and
+  30,000 mixed rays, including clipping and exploded views. CPU picks
+  hitting the isolated first cylinder of 5,119 without explosion took
+  4.56–4.73 µs instead of 6.58–6.87 µs. Last-part and mixed results
+  varied. All 125 background outcomes unchanged; 515 package tests
+  passed. Not an end-to-end click or frame-time measurement.
 - **CAD-13 — exploded placement traversal (#187):** consume sorted
   placement ranges once per draw pass or pick. Skip short gaps directly
   and binary-search larger ones. The original linear-only trial made
