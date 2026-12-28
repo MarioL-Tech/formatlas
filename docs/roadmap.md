@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `81d9111` (#186), the package passed 235 Rust and 273 Python
+At `3a10b52` (#187), the package passed 237 Rust and 273 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -908,6 +908,18 @@ STEP reader and matches local placements against the original transfer.
   preparation on those meshes cost an extra 0.01–0.16 ms; shuffled
   triangle soup took 1,562 vs 1,536 ms in a paired stress run.
   All 361 package tests passed. No live tab or frame timing checks.
+- **CAD-13 — exploded placement traversal (#187):** consume sorted
+  placement ranges once per draw pass or pick. Skip short gaps directly
+  and binary-search larger ones. The original linear-only trial made
+  single-leaf isolation slower. Compared 10,436,948 range, highlight
+  and placement outputs and 30,000 picks across three IAMs and two
+  STEP assemblies, including hidden leaves, section planes for picking,
+  radial and XYZ layouts. In three paired CPU runs, hiding every third
+  exploded cylinder reduced mean pick time from 113–128 to 78–85 µs
+  for 3,500 placements and from 171–182 to 111–120 µs for 5,119.
+  Other masks and smaller models had mixed results; isolated picks
+  could cost tens of nanoseconds more. All 125 background loader
+  outcomes unchanged. Not GPU, frame-time or file-opening results.
 - **CAD-13 — indexed assembly seams (#185):** try the bounded
   position table on indexed meshes too. Require frequent non-adjacent
   repeats in the first 8,192 slots. Counting adjacent matches alone
