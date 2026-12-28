@@ -386,12 +386,12 @@ impl Panel {
                 if let Some(action) = self.controls(ui, self.selection.as_ref()) {
                     change = self.apply(rows, action);
                 }
-                if let Some(parent) =
+                if let Some(target) =
                     self.properties
                         .show(ui, model, self.selection.as_ref(), dimensions)
                 {
                     self.cancel_pick();
-                    self.reveal(rows, parent);
+                    self.reveal(rows, target);
                 }
                 ui.separator();
                 let visible = self.visible_rows(rows);
