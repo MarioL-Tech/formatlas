@@ -1995,9 +1995,27 @@ passed 103 Rust, 20 Python and 23 native tests.
     All 28 swaps among visual keys and 244 display-key swaps involving
     a referenced face failed. The remaining 351 swaps among 27
     unreferenced keys passed: these keys alone do not authenticate
-    the other face assignments. This is a sample-specific comparison,
-    not a general state decoder. Production state and contact checks
-    remain open. No new reader admission or assembly revision change.
+    the other face assignments.
+  - **Two different identifiers:** the above visual references use
+    the word at offset 206 after the six display descriptors and
+    their arrays. The actual face key is at offset 100. All 35 of
+    those words match distinct native `SWEntUnchanged.field0` values
+    in `FACE_ID_2001` local order. In disposable repacked inputs,
+    cycling through 35 adjacent swaps (including last to first)
+    at offset 100 exchanged exactly the corresponding two cadmpeg
+    owners each time. At 206 none of the 35 swaps changed ownership.
+    Neither series changed decoded B-rep geometry.
+  - A complete converter owner list is **not** a substitute for the
+    raw join. With duplicate keys in adjacent records 26 of 35
+    conversions still assigned every face correctly. Zeroing all
+    keys, repeating the first, or using unrelated values each left
+    30 correct assignments and five unresolved. Pinned 0.7.11 tries
+    persistent references and surface matching after face keys.
+    The combined offline state and raw-key check rejected all 595
+    pair swaps, 595 duplicate substitutions and 1,120 single-bit
+    key changes. This is sample-specific; production state and
+    contact checks remain open. No new reader admission or assembly
+    revision change.
 
 - **CAD-12 — [saved chamfer history](solidworks.md#saved-solids-with-incomplete-sketch-history)
   (#123).** The standalone version-11000 ArmRobot3DOF link opens as
