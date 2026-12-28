@@ -1934,6 +1934,29 @@ passed 103 Rust, 20 Python and 23 native tests.
   unpaired shell edges despite measured area and volume. Keep it
   refused. Checked through the isolated Rust loader, not the GUI.
 
+- **CAD-12 — BALL-E imported part (diagnostic only):** version 10000,
+  one Default configuration, one unsuppressed Imported feature and
+  one named LocalBodies stream. Pinned cadmpeg only merges this site
+  into an empty partition model. The product body, all 35 faces and
+  all 35 display records join to it. FACE_ID_2001 names producer 26
+  with one timestamp and distinct local IDs 0–34. Eight ordered lists
+  of face references occur in both VisualStates and ResolvedFeatures,
+  in different list order. All 45 entries per copy match; the eight
+  first IDs correspond to the eight internal name attributes. Changing
+  each byte of the 90 producer/timestamp/local triples broke the match
+  (1,080 checks). This does not yet verify the full visual state.
+  - The isolated conversion passed original volume, bounds and 35
+    face checks (25 planes, ten cylinders); 245 area or bounds changes
+    failed. All 1,084 saved strip samples fit their carriers within
+    0.000001 mm. Both the 818 saved triangles and the 1,964 converted
+    triangles nevertheless have **two lines with four incident facets**.
+    Each pairs distinct native edges where 0.3 mm cylinders touch:
+    center spacing 0.6 mm within 2e-15 mm. The outer cylinders each
+    use their own seam twice; the central cylinder joins two patches.
+    Do not weld those contacts or infer a manifold mesh from the solid
+    checks. Full state and contact handling remain open. No new reader
+    admission or change to assembly revision checks.
+
 - **CAD-12 — [saved chamfer history](solidworks.md#saved-solids-with-incomplete-sketch-history)
   (#123).** The standalone version-11000 ArmRobot3DOF link opens as
   a checked conversion. The 5,304 converted triangles and the separate
