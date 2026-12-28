@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `b6de681` (#176), the package passed 226 Rust and 235 Python
+At `7ca56bc` (#177), the package passed 227 Rust and 235 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -82,7 +82,8 @@ from refusal to 778 triangles. At #168 all 110 previous outcomes held
 and the one-sided Pad opened. At #171 all 111 previous outcomes held
 and the twin-pin sensor opened. At #172 all 112 previous outcomes held
 and the slide boot opened. At #176 the rebuilt loader retained all
-113 outcomes and added the imported SOLIDWORKS part. Of 114 jobs,
+113 outcomes and added the imported SOLIDWORKS part. The #177 rebuild
+retained all 114 outcomes. Of 114 jobs,
 56 returned indexed meshes
 including the paired-pattern IAM, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
@@ -196,6 +197,14 @@ Keep measurement pins temporary and tab-local by default.
   trailing color property targets Cover-1, not a 53rd occurrence.
   Verified all 52 rows and the 35,241-byte PNG independently and
   rejected 116 altered inventories. No appearance or mesh inference.
+- **CAD-12 — saved CSV lookup (#177):** Structure → Tree accepts a
+  saved occurrence row such as `#12`, and Parts accepts a saved group
+  such as `#3`. Numbers refer to the unfiltered saved exports, not
+  loaded 3D components. Verified 375 rows under All, Hidden and
+  Suppressed plus 122 complete groups against XML and saved tree CSV
+  across 24 assemblies. A 4,096-row tree with identical names matched
+  another 12,289 lookups, including 2,050 copies in one group. Live
+  typing, labels and scrolling still await isolated desktop tests.
 - **CAD-12 — BALL-E saved graphics remain blocked.** All 52 binary
   placements agree with the XML within 8e-17. The display has 1,168
   face tables, including all 11 from the separate servo arm in order.
