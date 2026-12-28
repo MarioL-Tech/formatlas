@@ -267,6 +267,28 @@ Keep measurement pins temporary and tab-local by default.
     20 shared visual-attribute bytes. CMgr here was located by label,
     not parsed end to end. A bounded configuration walk and reconciliation
     of these exceptions with the active configuration are still needed.
+  - **Configuration follow-up:** a sequential diagnostic now walks from
+    the CMgr count of 53 (head plus 52 occurrences) to the file-roster
+    boundary without searching for labels. It joins IDs and names to
+    VisualStates, including 36 before 35 rather than XML order. The
+    513-byte appearance also matches CMgr. Low-bit changes at 8,424
+    positions across the occurrence prefixes, status tuples, labels
+    and following fields, and at all 513 appearance bytes, failed.
+  - **Eleven file records, ten placed models:** CMgr and Config-0
+    contain the same eleven basename, label and creation-time triples.
+    A separate walk of all 52 counted Config-0 references verified
+    both occurrence names and IDs, root creation stamp, child model
+    stamp, configuration, file-object reference and rigid placement
+    against XML. Maximum Euclidean difference over the twelve stored
+    transform coefficients was below 8e−17. The seventh file object
+    (581) is never selected by these records. Redirecting any reference
+    to it failed, as did 468 other file substitutions, 1,664 stamp
+    bit changes and 156 single-axis translation changes.
+    This distinguishes the reference table from the occurrence list;
+    it does not prove that the extra file is obsolete or absent from
+    other contexts. Both walks start at known section offsets. Manager
+    header and view selection, the extra record's role and the differing
+    state fields remain open. No production reader change.
 - **CAD-12 — nested SOLIDWORKS saved meshes:** the version-14000
   [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
   has 13 saved occurrence paths, including two copies of the front
