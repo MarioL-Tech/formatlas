@@ -92,7 +92,10 @@ parents shown only for context. Selecting a hidden result does not show
 its geometry. The counter shows your position among direct matches.
 When parts are hidden, **Hidden only** limits matches to those parts.
 Combine it with a name or row number, then select **Show** to restore
-one copy. Showing the last hidden part turns off **Hidden only** but
+one copy. When only some hidden parts match, **Show matches** restores
+all matching parts across the tree, not the other children of their
+parents. This ends isolation and keeps the filters, so the restored
+parts drop out of the results. Showing the last hidden part turns off **Hidden only** but
 keeps your text search. **×** clears both filters and restores the
 folded tree. Picking a part outside the results clears
 the search. Row numbers match the loaded component CSV, not SOLIDWORKS

@@ -38,6 +38,7 @@ pub(super) struct Panel {
 enum Action {
     Hide,
     Show,
+    ShowMatches,
     Isolate,
     IsolateVisible,
     ExitIsolation,
@@ -147,10 +148,26 @@ impl Panel {
             .map(|i| rows[i].indices.clone())
     }
 
+    // Hidden only makes direct hits hidden leaves, never context groups.
+    // If every hidden leaf matches, Show all already does the same job.
+    fn hidden_matches(&self) -> Option<&[usize]> {
+        let hits = &self.filtered.as_ref()?.direct;
+        (self.hidden_only && !hits.is_empty() && hits.len() < self.hidden.len()).then_some(hits)
+    }
+
     fn apply(&mut self, rows: &[Component], action: Action) -> Option<String> {
         if let Action::ExitIsolation = action {
             let previous = self.before_isolation.take()?;
             return Some(self.set_hidden(rows, previous));
+        }
+        if let Action::ShowMatches = action {
+            let hits = self.hidden_matches()?;
+            let mut hidden = self.hidden.clone();
+            for i in hits {
+                hidden.remove(i);
+            }
+            self.before_isolation = None;
+            return Some(self.set_hidden(rows, hidden));
         }
         let selection = &rows[self.selected.unwrap_or(0)].indices;
         let mut hidden = HashSet::new();
@@ -165,7 +182,7 @@ impl Panel {
                 Action::Show => !member && self.hidden.contains(&i),
                 Action::Isolate => !member,
                 Action::IsolateVisible => !member || self.hidden.contains(&i),
-                Action::ExitIsolation => unreachable!(),
+                Action::ExitIsolation | Action::ShowMatches => unreachable!(),
                 Action::All => false,
             };
             if hide {
@@ -292,6 +309,14 @@ impl Panel {
             }
             if !self.hidden.is_empty() && ui.button("Show all").clicked() {
                 action = Some(Action::All);
+            }
+            if let Some(hits) = self.hidden_matches()
+                && ui
+                    .button(format!("Show matches ({})", hits.len()))
+                    .on_hover_text("Show only the matching hidden parts. Keep other parts as they are. Ends isolation.")
+                    .clicked()
+            {
+                action = Some(Action::ShowMatches);
             }
         });
         action
@@ -519,6 +544,58 @@ mod tests {
         assert_eq!(&*panel.visible_rows(&rows), [0, 1, 2, 3]);
         assert_eq!(&*folded, [0, 1, 3]);
         assert_eq!(&*found, [0, 1, 2]);
+    }
+
+    #[test]
+    fn show_matches_restores_only_direct_hidden_hits_across_branches() {
+        let rows = [
+            (0, 0..15, "Root"),
+            (1, 0..9, "Bolt kit"),
+            (2, 0..3, "Bolt"),
+            (2, 3..6, "Nut"),
+            (2, 6..9, "Pin"),
+            (1, 9..12, "BOLT"),
+            (1, 12..15, "Nut"),
+        ]
+        .map(|(depth, indices, name)| Component {
+            depth,
+            indices,
+            name: name.into(),
+        });
+        let mut panel = Panel::default();
+        panel.collapsed.insert(1);
+        panel.selected = Some(4);
+        assert_eq!(
+            panel.apply(&rows, Action::Isolate).as_deref(),
+            Some("00100")
+        );
+        panel.query = "bolt".into();
+        panel.filter_changed(&rows);
+        assert!(panel.apply(&rows, Action::ShowMatches).is_none());
+        assert!(panel.before_isolation.is_some());
+        panel.hidden_only = true;
+        panel.filter_changed(&rows);
+        panel.reveal(&rows, 1);
+        assert_eq!(panel.hidden_matches().unwrap(), [2, 5]);
+        assert_eq!(
+            panel.apply(&rows, Action::ShowMatches).as_deref(),
+            Some("10110")
+        );
+        assert_eq!(panel.visible.as_deref().unwrap(), [0..3, 6..12]);
+        assert!(panel.before_isolation.is_none() && panel.selected.is_none());
+        assert!(panel.hidden_only && panel.visible_rows(&rows).is_empty());
+        assert_eq!(panel.query, "bolt");
+        assert!(panel.collapsed.contains(&1));
+        assert!(panel.apply(&rows, Action::ShowMatches).is_none());
+        panel.query = "nut".into();
+        panel.filter_changed(&rows);
+        assert!(panel.hidden_matches().is_none());
+        panel.query = "#4".into();
+        panel.filter_changed(&rows);
+        assert_eq!(
+            panel.apply(&rows, Action::ShowMatches).as_deref(),
+            Some("11110")
+        );
     }
 
     #[test]
