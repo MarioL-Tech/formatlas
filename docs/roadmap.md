@@ -377,7 +377,7 @@ Keep measurement pins temporary and tab-local by default.
     position classes across 372,904 vertex slots without splits or
     merges. All 296,938 triangles still face their three stored normals.
     This was not a Rust loader or rendering test.
-  - **Remaining enclosure discrepancy:** the root center, limits and
+  - **Enclosure in display order:** the root center, limits and
     radius match byte for byte in Header2, Config-0, LWData and both
     DisplayLists records (400 single-byte changes detected). The
     93.753183 mm sphere contains every placed child sphere to rounding.
@@ -390,6 +390,31 @@ Keep measurement pins temporary and tab-local by default.
     triggers still misses the center by more than 7 mm. A second
     child-sphere pass after mesh-based expansion misses by 5.66 mm.
     Do not waive the enclosure check.
+  - **A geometric enclosure witness (offline):** the saved sphere has
+    exactly one tangent child. Remove that child and shrink the radius
+    while moving the center equally far directly away from it. Stop at
+    first contact with any remaining child sphere. Repeating this gives
+    two simultaneous contacts; the enclosing sphere of that pair also
+    contains all 44 non-growing children. Replaying from IDs 77 and 78,
+    then including 79, 115, 125, 116, 114 and 113 reproduces both saved
+    center and radius within 1e−14 m. No permutation search. This
+    demonstrates a possible construction, **not** an independently
+    stored traversal or a general SOLIDWORKS ordering rule.
+  - Closed-form first contact and a separate Rust bisection with
+    forward replay using `Sphere::include` agree. The latter preserved
+    the witness under 104 cyclic and reversed child orders and rejected
+    56 center/radius shifts. Omitting any of the eight contributing
+    children broke the closed-form check; omitting any of the remaining
+    44 did not. The sphere cannot certify a complete occurrence list.
+  - **Rust placement diagnostic:** in a test copy only, exposed the
+    version-10000 XML to the flat layout check and supplied independently
+    located face offsets. The existing `face` reader consumed all 1,168
+    tables exactly. `place` returned a root and 52 distinct leaf ranges
+    with 372,904 vertices and 296,938 triangles. All index ranges matched
+    the corresponding prototype with its placement offset. Minimum
+    packed facet/vertex normal cosine 0.11737; no measurement source.
+    This does not validate archive traversal, state precedence or
+    rendering. The actual loader still offers Structure only.
   - The 240 Header2 log records contain all 52 occurrence IDs with
     matching names and only a Created entry each. None of the 33 Deleted
     entries identifies the surplus file. Its respective 16-bit object
