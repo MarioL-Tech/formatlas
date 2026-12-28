@@ -142,6 +142,15 @@ and under radial and X/Y/Z explosion at 60%. All 725 picks selected
 the expected leaf; clipping the entire model excluded every hit.
 This does not test occlusion by other leaves or live GPU rendering.
 
+An offline sweep of all 145 packed leaves found no transverse
+intersection of triangle interiors within a leaf. Used exact integer
+coordinates from the binary32 words and rational intervals along
+the planes' line of intersection. Bounds and shared-edge filtering
+left 1,136,239 candidate pairs. At one actual triangle per leaf,
+detected 290 deliberately crossing probes and excluded 290 separated
+controls. This does not cover coplanar overlap, boundary-only contact
+or intersections between occurrences. It is not a runtime test.
+
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
 file loader under their original names and mixed-case aliases (138 jobs).
@@ -1492,6 +1501,18 @@ passed 103 Rust, 20 Python and 23 native tests.
     Two well-supported slots independently reproduce that radius
     within 0.0000002 mm. This explains the smooth normals, not
     the folded triangles or external revision. No reader change.
+  - **Confirmed self-intersection:** the alternate fastener has seven
+    transversely intersecting triangle pairs. Exact plane intervals
+    and independent segment/triangle tests agree on all endpoints.
+    Five pairs share no vertex; two share one but cross beyond it.
+    Their intersections form one 0.712292 mm chain between the
+    positions of slots 187 and 190. Five involve facet 222 and
+    facets 292–296, all of which agree with their normals. The issue
+    therefore extends beyond the two reversed facets. A diagnostic
+    bypassing the fastener refusal reproduced the same seven pairs
+    after placement and binary32 packing. The supported servo's
+    1,944-triangle fastener had none. Checked 168 translated
+    disjoint controls. Do not flip, weld or omit these facets.
 - **CAD-04** [#46](https://github.com/MarioL-Tech/formatlas/pull/46):
   a single final SolidCraft body from selected 0.44.1 and 0.61.0 caches.
   Three of 17 cases rendered with expected volumes. Changed documents,
