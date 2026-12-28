@@ -2027,6 +2027,27 @@ passed 103 Rust, 20 Python and 23 native tests.
   ceiling is not a new reader tolerance or a claim that the recorded
   sampled deviation bounds the curves. Remaining trims, nested joints,
   procedural supports and complete graph/archive validation are open.
+
+  Further loop checks resolve the apparent nested joints: 16
+  parameter records repeat their own joint ID and value rather than
+  naming a second joint. Both ends of every edge name the same joint;
+  the 64 distinct joints reference the same 119 trim curves as the
+  loop uses. Reconstructed all 144 three-bit loop entries using the
+  displayed direction, shell and local face senses, sign of the
+  joint-to-chart map and parameter order. Six uses reverse chart
+  direction. All 34 chains close; all 432 individual bit edits failed.
+
+  Three endpoints lie outside recorded joint intervals. On edge
+  1476431 the knot-relative start equals half the full ten-station
+  spline domain, 0.0000138391 parameter units before the stored trim
+  limit. Subdivision from that start reproduces all 16 interior
+  binary32 positions and the final corner; using the trim limit
+  misses the first two interior points. Neither predicts the initial
+  corner: the half-domain point misses it by about 0.00001056 mm.
+  Bernstein checks on all nine quintic spans give clockwise travel
+  and radial error below 0.00000015 mm about the 1.6 mm circle;
+  108 control-coordinate perturbations failed. Radial agreement does
+  not establish endpoint correspondence. No clamping or admission.
 - **CAD-12 — V5R21 spur gear remains blocked:** the second apparent
   face marker is inside a packet. Starting after the packed normal
   table gives 334 faces. Both edge tables (844 and 152 entries),
