@@ -64,10 +64,11 @@ pub(super) fn show(
         .add(
             egui::TextEdit::singleline(&mut browse.part_query)
                 .id_salt("part-search")
-                .hint_text("Find part, instance or configuration")
+                .hint_text("Part, instance, config or #group")
                 .char_limit(256)
                 .desired_width(f32::INFINITY),
         )
+        .on_hover_text("Use #3 for group 3 of this assembly’s saved Parts CSV.")
         .changed();
     if changed {
         *selected = None;
@@ -108,7 +109,8 @@ pub(super) fn show(
             let part = &tree.parts[group];
             let row = &tree.rows[focus];
             let label = format!(
-                "{} ×  {}  ·  {}",
+                "#{}  ·  {} ×  {}  ·  {}",
+                group + 1,
                 part.copies.len(),
                 row.file,
                 row.configuration

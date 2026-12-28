@@ -20,6 +20,14 @@ pub fn visible_rows(depths: impl Iterator<Item = usize>, collapsed: &HashSet<usi
     visible
 }
 
+// Callers compare against one-based CSV numbers. Overflow, like #0,
+// matches nothing rather than falling back to a substring search.
+pub fn csv_number(query: &str) -> Option<usize> {
+    let digits = query.strip_prefix('#')?;
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| digits.parse().unwrap_or(0))
+}
+
 pub struct SearchRows {
     pub visible: Arc<[usize]>,
     pub direct: Vec<usize>,

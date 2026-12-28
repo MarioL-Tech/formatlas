@@ -385,10 +385,11 @@ fn components(
     if ui
         .add(
             egui::TextEdit::singleline(&mut browse.query)
-                .hint_text("Filter components")
+                .hint_text("Name, file or #row")
                 .char_limit(256)
                 .desired_width(f32::INFINITY),
         )
+        .on_hover_text("Use #12 for row 12 of this assembly’s saved tree CSV.")
         .changed()
     {
         *selected = None;
@@ -429,6 +430,7 @@ fn components(
                     *selected = None;
                 }
                 ui.strong(if row.assembly { "Subassembly" } else { "Part" });
+                ui.weak(format!("Row #{}", i + 1));
                 if let Some(parent) = row.parent
                     && ui
                         .small_button("Parent")
