@@ -117,6 +117,31 @@ picture each. The other 123 outcomes held, including all eight supplied
 3D controls. The 125 jobs now include four galleries and 36 refusals.
 The paired NIST check below also held, including all 104 pictures.
 
+**Inventor assembly checkpoint after #192 (non-graphical).** Loaded
+80 distinct public IAMs twice each, under their original names and a
+mixed-case alias. The 20 saved meshes matched the #163 helper output
+for vertex and normal bits, indices, scale, labels and component ranges.
+The 60 refusals gave matching STEP guidance. Source hashes held. These
+160 jobs overlap earlier checks and add no new reader layouts.
+
+Counting each preview once: 170,898 triangles, 160,886 vertex slots,
+166 tree rows and 145 selectable leaves. All 19 unindexed slots repeated
+drawn positions. The 19 narrow facets disagreeing with a smooth normal
+were on four leaves in two files. Each had independent normal support
+at every index; the largest combined share on any leaf was 307 ppm
+of its mesh area. No winding changes. Verified millimetres, no native
+measurement source, export draft eligibility and CSV contents under
+three masks per preview and filename. No export dialog or disk write
+tested. Agreement with an older helper checks consistency, not native
+geometry accuracy or current external part revisions.
+
+On those same packets, searched by row, isolated, highlighted,
+restored and hid each of the 145 leaves. Checked CPU draw ranges
+and targeted the largest triangle of each isolated leaf normally
+and under radial and X/Y/Z explosion at 60%. All 725 picks selected
+the expected leaf; clipping the entire model excluded every hit.
+This does not test occlusion by other leaves or live GPU rendering.
+
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
 file loader under their original names and mixed-case aliases (138 jobs).
