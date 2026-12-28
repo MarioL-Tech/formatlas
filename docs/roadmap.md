@@ -415,6 +415,24 @@ Keep measurement pins temporary and tab-local by default.
     packed facet/vertex normal cosine 0.11737; no measurement source.
     This does not validate archive traversal, state precedence or
     rendering. The actual loader still offers Structure only.
+  - **Sequential DisplayLists diagnostic:** a second offline Rust test
+    no longer needs the face offsets as input. It walks the 45,575-byte
+    environment, assembly, 52 placements, repeated model references,
+    ten prototypes, 15 bodies and final scene to EOF at byte 4,623,760.
+    All 1,168 model/start/end triples match the earlier independent
+    table list. Both named camera records (162 bytes each) match CMgr
+    exactly, including their transforms. Each precedes an 80×60 raster
+    with a 320-byte stride. Neither raster supplies model geometry.
+  - All 111,486 prototype vertex slots fit their own binary32 face boxes
+    with 1e−12 m allowance. Unions of double-precision face boxes match
+    part limits within 7.2e−18 m. The existing face-box reader failed
+    exact consumption or rejected 15,184 individual count, descriptor,
+    framing and nonfinite enclosure edits. Placement again produced
+    296,938 triangles. This test still uses sample-specific fields,
+    skips opaque property bytes and separates the appearance token from
+    the placement check. Full byte consumption does not settle visibility,
+    the extra file, or the independent sphere construction order. No
+    production reader change.
   - The 240 Header2 log records contain all 52 occurrence IDs with
     matching names and only a Created entry each. None of the 33 Deleted
     entries identifies the surplus file. Its respective 16-bit object
