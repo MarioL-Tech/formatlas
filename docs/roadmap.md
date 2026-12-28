@@ -480,6 +480,20 @@ Keep measurement pins temporary and tab-local by default.
   among 242,498 prototype triangles one opposes all three saved normals,
   and four other prototypes fail edge pairing.
 
+- **CAD-12 — Inventor derived parts with Tagging (offline only):**
+  two version-22 HaptHexa parts have only analytic faces and curves.
+  OCCT solid, count and volume checks produced 5,552 and 1,690
+  triangles (62 and 27 faces). Following cadmpeg 0.7.11's Inventor
+  notes §13.8, Tagging 30 selects collection 31, whose single member
+  is wrapper 7, also the result of derived feature 26. The external
+  reference joins kernel link 2, the selected carrier and native body
+  key zero. Detected 832 individual bit changes in decoded references,
+  keys and states. Both features bind to states 1/3 and 2/4, but
+  current states are 3/5 and 2/4 respectively. Neither decode supplies
+  design evaluation rows. Still need independent revision, topology
+  naming, current history, visibility, graphics and per-face checks.
+  No new admission or external file lookup.
+
 - **CAD-11 — Exit isolation (#144):** keep one tab-local return point
   across successive Isolate actions. Restore the earlier visible ranges
   and measurement mask, not necessarily every part. A visibility edit or
