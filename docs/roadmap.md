@@ -439,6 +439,27 @@ Keep measurement pins temporary and tab-local by default.
     tokens 579 and 581 do not occur anywhere in Header2 and Config-0,
     respectively. That excludes a direct token reference in those
     streams, not other forms of ownership or selection.
+  - **Independent active configuration map (offline):** walked all
+    42,780 bytes of `swdoccontentmgr/swdoccontentmgrinfo`. The one
+    Default configuration marked ACTIVE has a counted map of 53 nodes:
+    the assembly and 52 `moBCPartNode_c` records. The part order agrees
+    with Header2 and CMgr (36 before 35). IDs, names, configurations,
+    basenames and all rigid placements agree with the XML by ID, with
+    maximum coefficient-vector error below 8e−17. All ten placed models
+    occur; the seventh file-roster entry does not. Even 35, 100 and 443
+    share the other nodes' three post-ID words and final configuration
+    word. These are not established visibility flags. Rejected 2,652 ID
+    substitutions, 832 field edits, 606 transform changes, 52 truncations,
+    six ACTIVE changes and one appended byte.
+  - The map's 132 mate names and IDs match Header2 entries without a
+    deletion. Their labels reference all 52 occurrences (261 mentions),
+    plus Origin twice and Front Plane once. The counted Config-0 mates
+    stream independently has 132 matching name/ID pairs in that order;
+    264 individual name or ID changes failed comparison. This second
+    check searched framed labels, not a full constraint decode. Two
+    additional Concentric log entries (45 and 355) have no deletion yet
+    appear in neither mate list. History alone is not the active roster.
+    No mates solved, external files opened or display policy changed.
 - **CAD-12 — nested SOLIDWORKS saved meshes:** the version-14000
   [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
   has 13 saved occurrence paths, including two copies of the front
