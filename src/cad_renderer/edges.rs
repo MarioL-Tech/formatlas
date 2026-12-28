@@ -20,23 +20,29 @@ fn position_key(p: Vec3) -> [u32; 3] {
     p.to_array().map(|x| if x == 0. { 0 } else { x.to_bits() })
 }
 
-// Expanded triangle lists typically repeat each point several times.
+// Both expanded triangles and indexed CAD faces can repeat positions
+// at normal seams. The indices alone don't tell us how often.
 // Reuse the sort buffer as a table of original indices. Hashes choose
 // slots only: a match still requires identical coordinates.
 fn match_positions(
     slots: &mut [u32],
     ids: &mut [u32],
+    expanded: bool,
     point: impl Fn(u32) -> Vec3,
     cancelled: impl Fn() -> bool + Copy,
 ) -> LoadResult<bool> {
     use std::hash::{BuildHasher, RandomState};
     let hash = RandomState::new();
     let mut budget = slots.len();
-    let mut repeated = false;
+    let mut repeats = 0;
+    let mut previous = u32::MAX;
+    // Expanded lists usually repeat most points. For indexed meshes
+    // require frequent non-adjacent matches: mostly unique points can
+    // exhaust the probe budget, and sorted runs are cheap to sort.
+    let minimum = if expanded { 1 } else { POSITION_SAMPLE / 3 };
     for (i, id) in ids.iter_mut().enumerate() {
         checkpoint(i, cancelled)?;
-        // Avoid filling the table on meshes of disconnected triangles.
-        if i == POSITION_SAMPLE && !repeated {
+        if i == POSITION_SAMPLE && repeats < minimum {
             return Ok(false);
         }
         let p = point(i as u32);
@@ -51,10 +57,11 @@ fn match_positions(
         }
         if slots[slot] == u32::MAX {
             slots[slot] = i as u32;
-        } else {
-            repeated = true;
+        } else if expanded || previous != slots[slot] {
+            repeats += 1;
         }
         *id = slots[slot];
+        previous = *id;
     }
     Ok(true)
 }
@@ -74,9 +81,9 @@ fn position_ids(
     order.try_reserve_exact(count).map_err(|_| MEMORY)?;
     ids.try_reserve_exact(count).map_err(|_| MEMORY)?;
     ids.resize(count, 0);
-    if expanded && count > POSITION_SAMPLE {
+    if count > POSITION_SAMPLE {
         order.resize(count, u32::MAX);
-        if match_positions(&mut order, &mut ids, &point, cancelled)? {
+        if match_positions(&mut order, &mut ids, expanded, &point, cancelled)? {
             return Ok(ids);
         }
         order.clear();
@@ -396,11 +403,31 @@ mod tests {
     fn sparse_prefix_falls_back_without_losing_late_duplicates() {
         let count = POSITION_SAMPLE + 3;
         let point = |i: u32| Vec3::X * (i as usize % POSITION_SAMPLE) as f32;
-        let ids = position_ids(count, true, point, || false).unwrap();
-        assert_eq!(ids, position_ids(count, false, point, || false).unwrap());
-        assert_eq!(ids[..3], ids[POSITION_SAMPLE..]);
+        for expanded in [false, true] {
+            let ids = position_ids(count, expanded, point, || false).unwrap();
+            assert_eq!(ids[..3], ids[POSITION_SAMPLE..]);
+        }
         // Even a completely occupied table must stop probing.
-        assert!(!match_positions(&mut [0; 8], &mut [0; 8], point, || false).unwrap());
+        assert!(!match_positions(&mut [0; 8], &mut [0; 8], true, point, || false).unwrap());
+    }
+
+    #[test]
+    fn indexed_lookup_prefers_scattered_repeats_to_adjacent_runs() {
+        let n = POSITION_SAMPLE * 2;
+        for scattered in [false, true] {
+            // With just two keys even a hash collision cannot exhaust
+            // the probe budget on the scattered path.
+            let point = |i: u32| Vec3::X * (if scattered { i % 2 } else { i / 2 }) as f32;
+            let mut slots = vec![u32::MAX; n];
+            let mut ids = vec![0; n];
+            assert_eq!(
+                match_positions(&mut slots, &mut ids, false, point, || false).unwrap(),
+                scattered
+            );
+            if scattered {
+                assert!(ids.chunks_exact(2).all(|group| group == [0, 1]));
+            }
+        }
     }
 
     #[test]
@@ -542,6 +569,54 @@ mod tests {
                     .flat_map(|r| &edges.indices[r])
                     .all(|k| *k as usize / 4 == i)
             );
+        }
+    }
+
+    #[test]
+    fn large_indexed_copies_match_normal_seams_inside_each_leaf_only() {
+        let copies = POSITION_SAMPLE / 6 + 1;
+        let mut mesh = Geometry {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            display_bounds: [Vec3::ZERO, Vec3::ONE],
+            coarse: false,
+            units_per_normalized: 1.,
+            length_unit: LengthUnit::Millimeters,
+            measure_source: None,
+            colors: Vec::new(),
+            components: Vec::new(),
+        };
+        for i in 0..copies {
+            // Three triangles in a square. Two slots for the same
+            // boundary point, with different normals across the seam.
+            let points = [
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::Y,
+                Vec3::X + Vec3::Y,
+                Vec3::X,
+                Vec3::X * 0.5,
+            ];
+            mesh.vertices
+                .extend(points.map(|p| [p.x, p.y, p.z, 0., 0., 1.]));
+            mesh.vertices[6 * i + 4][3] = 0.5;
+            mesh.indices
+                .extend([0, 5, 2, 5, 1, 2, 2, 4, 3].map(|k| k + 6 * i as u32));
+            mesh.components.push(Component {
+                name: String::new(),
+                depth: 1,
+                indices: 9 * i..9 * (i + 1),
+            });
+        }
+        let edges = Edges::build(&CadMesh::Step(mesh), || false).unwrap();
+        for i in 0..copies {
+            for wire in [false, true] {
+                let mut lines = edges.ranges(9 * i..9 * (i + 1), wire);
+                let ids = &edges.indices[lines.next().unwrap()];
+                assert_eq!(ids.len(), 10);
+                assert!(ids.iter().all(|&id| id as usize / 6 == i));
+                assert!(lines.next().is_none());
+            }
         }
     }
 
