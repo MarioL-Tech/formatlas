@@ -436,6 +436,18 @@ Keep measurement pins temporary and tab-local by default.
   inputs and 4,800 changes or truncations matched the previous decoder.
   Another 41,152 checks covered optional section boundaries, bit changes,
   mismatched lengths and short reads. Cache version unchanged.
+- **CAD-11 — first-pick bounds (#174):** accumulate four lanes from
+  each indexed vertex, discarding the normal lane before caching XYZ.
+  Matched 16,640 synthetic boxes to the previous implementation.
+  On three IAM displays, 18,000 rays matched the earlier picker and
+  a scan without bounds. Forty 101-click bursts still selected
+  only the last hit or miss. In two paired CPU runs on 2.88 million
+  triangles (22 fresh-cache picks per variant, first timed separately),
+  ordered medians fell from 15.9 to 4.0 and 15.8 to 6.3 ms. Within-row
+  shuffles took 26.3 vs 11.6 and 33.6 vs 22.4 ms; global shuffles
+  159 vs 114 and 283 vs 184 ms. Load varied. This measures a cold
+  pick cache, not opening a file, warm picks or live interaction.
+  All 446 package tests passed and 113 loader outcomes were unchanged.
 - **CAD-11 — bounding boxes for component picks (#126):** for at least
   4,096 triangles, bound groups of 256 on demand in the pick worker.
   Compare the current ray with the transformed boxes, then test only
