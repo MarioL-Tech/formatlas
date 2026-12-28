@@ -121,12 +121,12 @@ pub(super) fn occurrence(
         }
     }
     let element = element?;
-    // Parents precede their children and contain their ranges, so the last
-    // containing row is the leaf occurrence, not an assembly group.
+    // Leaves partition the index buffer in tree order. A group shares
+    // its first leaf's start but precedes it, so take the last start <= hit.
     model
         .components
-        .iter()
-        .rposition(|row| row.indices.contains(&element))
+        .partition_point(|row| row.indices.start <= element)
+        .checked_sub(1)
 }
 
 #[cfg(test)]
@@ -283,6 +283,30 @@ mod tests {
         .into();
         assert_eq!(click(&model, -0.5, None, Vec4::ZERO), Some(2));
         assert_eq!(click(&model, 0.5, None, Vec4::ZERO), Some(4));
+    }
+
+    #[test]
+    fn picks_inside_a_leaf_and_at_the_next_nested_boundary() {
+        let mut model = geometry(&[triangle(0., 0.); 5]);
+        model.components = [
+            (0, 0..15),
+            (1, 0..12),
+            (2, 0..6),
+            (2, 6..12),
+            (3, 6..12),
+            (1, 12..15),
+        ]
+        .map(|(depth, indices)| Component {
+            depth,
+            name: "Repeated".into(),
+            indices,
+        })
+        .into();
+        for (i, owner) in [2, 2, 4, 4, 5].into_iter().enumerate() {
+            let range = i * 3..i * 3 + 3;
+            let visible = Some(std::slice::from_ref(&range));
+            assert_eq!(click(&model, 0., visible, Vec4::ZERO), Some(owner));
+        }
     }
 
     #[test]
