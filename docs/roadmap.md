@@ -228,6 +228,26 @@ Keep measurement pins temporary and tab-local by default.
     multiple fans within one body. Keep each occurrence selectable as
     a whole. Production assembly state, reuse and placement checks
     are still needed; this is not 3D admission or revision substitution.
+  - **Reuse references (assembly-only diagnostic):** counting serialized
+    objects from the root part class (55), empty part (56) and first
+    occurrence (57) gives first prototype 58. Count each occurrence,
+    new class, part, body, face, property and inline appearance once;
+    a reference does not allocate another object. All 42 repeated
+    placements reference the expected earlier prototype by XML model,
+    including four servo copies after another model intervenes. The
+    ten part footers list the same 15 body keys as their body records,
+    scoped to each part, not necessarily in draw order. Seven body
+    properties reuse the appearance defined on their first face.
+    Expanding the checked references would give 296,938 triangles.
+    The offline join rejected 378 other-prototype substitutions, 672
+    alias bit flips, 42 other appearance references and 480 body-list
+    bit flips. These are field checks, not whole-file loader tests.
+  - The servo copies carry identity word 33 where the other 40 rows
+    carry 1. The 3,396 bytes after the last occurrence include a named
+    scene and a `pwSceneData_c` record. Its first 1,152 payload bytes
+    match a configuration-manager copy, but later values differ. Neither
+    the shared prefix nor reference agreement establishes active display
+    state. No external scene paths were opened.
 - **CAD-12 — nested SOLIDWORKS saved meshes:** the version-14000
   [toy car](https://github.com/bharadwaj-chukkala/Toy-car-using-ros/tree/89fc13a4961abb47dab1b7f801dd900cd836c1e6)
   has 13 saved occurrence paths, including two copies of the front
