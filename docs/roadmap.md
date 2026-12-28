@@ -112,6 +112,11 @@ and NX MTC plate and box, plus the panel CATPart
 and both Creo 9 bars. A refusal checks
 the boundary, not format support.
 
+At #190 both Creo 9 bars changed from refusal to a single saved
+picture each. The other 123 outcomes held, including all eight supplied
+3D controls. The 125 jobs now include four galleries and 36 refusals.
+The paired NIST check below also held, including all 104 pictures.
+
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
 file loader under their original names and mixed-case aliases (138 jobs).
@@ -1545,6 +1550,20 @@ passed 103 Rust, 20 Python and 23 native tests.
   In 22 NIST parts, independently matched all 104 image offsets, lengths
   and dimensions. Rejected 312 damaged payloads. Numbered saves work
   without renaming; plain `.prt` still distinguishes NX from Creo.
+- **Creo 6 and 9 indexed pictures (#190):** added matching revision and
+  banner pairs 1934/6.0 and 2063/9.0. Across 14 public parts, plain
+  and numbered background jobs returned the same nonconstant 256 × 256
+  pixels for three fan parts and seven bars, and matching refusals for
+  four compressed pictures. Independently matched the ten indexed JPEG
+  payloads byte for byte; rejected 100 mutations and 60 truncation or
+  trailing-data controls. The package passed 240 Rust and 273 Python
+  tests. These are static images, not new 3D support or a GUI test.
+  - Offline only: gzip and an independent Unix compress decoder agreed
+    on all four type-12 main pictures and their declared expanded sizes.
+    Checksums cover the stored bytes. The three mode-1 fan JPEGs have
+    multiple colors, but the mode-2 bar JPEG decodes to one solid color.
+    Successful decompression alone would not ensure a useful preview.
+    This says nothing about the separate `DispDataTable` stream.
 - **CAD-12 — solid import still blocked:** cadmpeg 0.7.13 admitted
   417 of 651 candidate faces on Creo 10 CTC-02, up from 382. All 22
   parts still report incomplete geometry. Both gzip and a separate LZW
