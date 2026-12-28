@@ -89,8 +89,12 @@ In **Components**, type part of a name or a row number such as `#12`.
 Search includes hidden parts and shows the parents of matches.
 **Prev** and **Next** cycle through matching rows in tree order, skipping
 parents shown only for context. Selecting a hidden result does not show
-its geometry. The counter shows your position among direct matches. **×**
-restores the folded tree. Picking a part outside the results clears
+its geometry. The counter shows your position among direct matches.
+When parts are hidden, **Hidden only** limits matches to those parts.
+Combine it with a name or row number, then select **Show** to restore
+one copy. Showing the last hidden part turns off **Hidden only** but
+keeps your text search. **×** clears both filters and restores the
+folded tree. Picking a part outside the results clears
 the search. Row numbers match the loaded component CSV, not SOLIDWORKS
 Parts groups. Search does not hide geometry or restrict group actions,
 measurements, printing or exports.

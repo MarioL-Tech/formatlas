@@ -20,6 +20,7 @@ pub(super) struct Panel {
     scroll_to_selection: bool,
     collapsed: HashSet<usize>,
     query: String,
+    hidden_only: bool,
     folded: Option<Arc<[usize]>>,
     filtered: Option<component_tree::SearchRows>,
     pub(super) hidden: HashSet<usize>,
@@ -130,6 +131,7 @@ impl Panel {
             return;
         }
         self.query.clear();
+        self.hidden_only = false;
         self.filtered = None;
         let before = self.collapsed.len();
         component_tree::reveal(index, |i| rows[i].depth, &mut self.collapsed);
@@ -200,6 +202,10 @@ impl Panel {
         self.selected = None;
         self.selection = None;
         self.hidden = hidden;
+        if self.hidden_only {
+            self.hidden_only = !self.hidden.is_empty();
+            self.filter_changed(rows);
+        }
         if self.hidden.is_empty() {
             self.visible = None;
             return String::new();
@@ -283,13 +289,17 @@ impl Panel {
         // Labels and row numbers stay fixed for the lifetime of the model.
         // Don't lowercase every label again on each frame while orbiting.
         let query = self.query.trim().to_lowercase();
-        self.filtered = (!query.is_empty()).then(|| {
+        self.filtered = (self.hidden_only || !query.is_empty()).then(|| {
             let number = component_tree::csv_number(&query);
             component_tree::matching_rows(
                 rows,
                 |row| row.depth,
                 |i, row| {
-                    if let Some(target) = number {
+                    if self.hidden_only && !self.hidden.contains(&i) {
+                        false
+                    } else if query.is_empty() {
+                        true
+                    } else if let Some(target) = number {
                         target == i + 1
                     } else {
                         row.name.to_lowercase().contains(&query)
@@ -349,11 +359,12 @@ impl Panel {
                 let mut reset = false;
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(!self.query.is_empty(), egui::Button::new("×").small())
-                        .on_hover_text("Clear search")
+                        .add_enabled(self.hidden_only || !self.query.is_empty(), egui::Button::new("×").small())
+                        .on_hover_text("Clear search and Hidden only")
                         .clicked()
                     {
                         self.query.clear();
+                        self.hidden_only = false;
                         reset = true;
                     }
                     reset |= ui
@@ -369,6 +380,11 @@ impl Panel {
                         )
                         .changed();
                 });
+                if !self.hidden.is_empty() {
+                    reset |= ui.checkbox(&mut self.hidden_only, format!("Hidden only ({})", self.hidden.len()))
+                        .on_hover_text("Find hidden components without changing visibility. Groups are shown for context.")
+                        .changed();
+                }
                 if reset {
                     self.filter_changed(rows);
                 }
@@ -488,6 +504,45 @@ mod tests {
         assert_eq!(&*panel.visible_rows(&rows), [0, 1, 2, 3]);
         assert_eq!(&*folded, [0, 1, 3]);
         assert_eq!(&*found, [0, 1, 2]);
+    }
+
+    #[test]
+    fn hidden_search_tracks_occurrences_across_visibility_changes() {
+        let rows =
+            [(0, 0..9), (1, 0..6), (2, 0..3), (2, 3..6), (1, 6..9)].map(|(depth, indices)| {
+                Component {
+                    depth,
+                    indices,
+                    name: "Bolt".into(),
+                }
+            });
+        let mut panel = Panel::default();
+        panel.collapsed.insert(1);
+        panel.apply_saved_visibility(&rows, &[false, true, false]);
+        let before = panel.visible.clone();
+        panel.hidden_only = true;
+        panel.filter_changed(&rows);
+        assert_eq!(&*panel.visible_rows(&rows), [0, 1, 2, 4]);
+        panel.step_match(&rows, true);
+        assert_eq!(panel.selected, Some(2));
+        assert_eq!(panel.visible, before);
+        assert_eq!(panel.apply(&rows, Action::Show).as_deref(), Some("110"));
+        assert_eq!(&*panel.visible_rows(&rows), [0, 4]);
+        panel.query = "#4".into();
+        panel.filter_changed(&rows);
+        assert!(panel.visible_rows(&rows).is_empty());
+        panel.apply_saved_visibility(&rows, &[true, false, false]);
+        assert_eq!(&*panel.visible_rows(&rows), [0, 1, 3]);
+        panel.apply_saved_visibility(&rows, &[true; 3]);
+        assert!(!panel.hidden_only);
+        assert_eq!(panel.query, "#4");
+        assert_eq!(&*panel.visible_rows(&rows), [0, 1, 3]);
+        panel.apply_saved_visibility(&rows, &[true, false, true]);
+        panel.hidden_only = true;
+        panel.filter_changed(&rows);
+        panel.reveal(&rows, 4);
+        assert!(!panel.hidden_only && panel.query.is_empty());
+        assert_eq!(&*panel.visible_rows(&rows), [0, 1, 4]);
     }
 
     #[test]
