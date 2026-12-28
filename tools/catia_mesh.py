@@ -7,7 +7,7 @@ import math
 import re
 import struct
 
-from catia_cgm import (ChamferRing, CompactRing, RootRing, Shell, Sleeve, SmallRootRing, Socket, Support,
+from catia_cgm import (ChamferRing, CompactRing, ForwardSleeve, RootRing, Shell, Sleeve, SmallRootRing, Socket, Support,
                        check_normal, check_ring, references)
 from catia_visibility import check_visibility
 from catia_linked import LinkedSolid
@@ -466,8 +466,9 @@ def ring_directory(data, *, compact=False, thin=False):
 
 def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
     compact = profile is CompactRing
-    sleeve = profile is Sleeve
-    root_style = profile in (RootRing, SmallRootRing, Sleeve)
+    forward = profile is ForwardSleeve
+    sleeve = profile is Sleeve or forward
+    root_style = sleeve or profile in (RootRing, SmallRootRing)
     data = one(s for name, s in outer if name == "Data")
     part, geom, seen, graphics = [one(declarations(data, key)) for key in
                                   (b"CATPrtCont", b"CGMGeom", b"CATSeeBodyCont", b"CATCGRCont")]
@@ -490,7 +491,8 @@ def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
     if sleeve:
         tool, h = 252, 299
         sibling = FRAME[:-1] + struct.pack("<xxf16xI", 1., 3)
-        require(main[196:243] == b"\5\0\0\0\0\x62\0\0\4" + sibling + b"\xff\3\1\0\0\xff")
+        require(main[196:243] == bytes([3 if forward else 5]) + b"\0\0\0\0\x62\0\0\4"
+                + sibling + b"\xff\3\1\0\0\xff")
     ancestors = [le(main, p+28) for p in (9, tool, h)]
     require(main[6:9] == (b"\0\0\5" if profile is RootRing else b"\0\0\4")
             and all(main.startswith(sphere, p) for p in (9, tool, h, h+52))
@@ -513,10 +515,12 @@ def ring_scene(outer, display, main, surf, slot, *, profile=ChamferRing):
     end = h+45 + le(main, h+45)
     empty = b"\x62\0\0\x14" + FRAME[:-1] + struct.pack("<xxf20x", 1.) + b"\xff\xff\1\0\0\xff" + bytes(4)
     first = 0 if compact else 1
-    require(main[end:] == b"".join(bytes((1, i)) + empty for i in range(first, first+2+sleeve))
+    empty_count = 1 if forward else 2+sleeve
+    require(main[end:] == b"".join(bytes((1, i)) + empty for i in range(first, first+empty_count))
             + struct.pack("<f", 1.))
     check_visibility(content(outer, data, part, companion=not sleeve), ancestors, r21=True,
-                     chamfer=not sleeve, compact=compact, root_style=root_style, sleeve=sleeve)
+                     chamfer=not sleeve, compact=compact, root_style=root_style, sleeve=sleeve,
+                     short_graph=forward)
     return main[h+84:end], surf, layout, False
 
 
@@ -640,6 +644,8 @@ def representation(data):
             return linked_scene(outer, display, main, surf)
         if main[196:205] == b"\5\0\0\0\0\x62\0\0\4":
             return ring_scene(outer, display, main, surf, slots[0], profile=Sleeve)
+        if main[196:205] == b"\3\0\0\0\0\x62\0\0\4":
+            return ring_scene(outer, display, main, surf, slots[0], profile=ForwardSleeve)
         if main[41:48] == b"\xff\3\1\1\1\0\1":
             return ring_scene(outer, display, main, surf, slots[0], profile=SmallRootRing)
         return ring_scene(outer, display, main, surf, slots[0])
@@ -1693,8 +1699,9 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
         for axis, (a, b) in zip(zip(*points), layout.bounds):
             require(a <= min(axis) < max(axis) <= b)
     if sleeve:
-        require(width == 1 and len(set(points)) == len(points) == 92
-                and [len(cells) for cells, _ in faces] == [46, 46, 26, 26, 20, 20])
+        outer, bore = layout.counts
+        require(width == 1 and len(set(points)) == len(points) == 2*(outer+bore)
+                and [len(cells) for cells, _ in faces] == [outer+bore]*2 + [outer]*2 + [bore]*2)
     if linked:
         require(width == 2 and len(points) == 451 and len(set(points)) == 391 and len(normals) == 449
                 and [len(cells) for cells, _ in faces] ==

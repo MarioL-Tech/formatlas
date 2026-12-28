@@ -262,6 +262,59 @@ class SavedDisplay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sleeve.normal((1, 2, 0), tag, (word/32767, 1, 0))
 
+    def test_thread_support_uses_the_preceding_half_faces(self):
+        layout = object.__new__(cgm.ForwardSleeve)
+        layout.records = {}
+
+        def record(key, kind, targets, tail=b''):
+            links = bytes(4*(key-t)+1 if t < key else 4*(t-key-1)+3 for t in targets)
+            layout.records[key] = (19 if kind == 91 else 3, kind, bytes([128+len(targets)])+links+tail)
+
+        record(40, 91, [35])
+        for region, faces in [(15, [1, 2, 3, 4, 5, 6]), (25, [1, 2, 7, 8, 5, 6]), (35, [9, 10, 7, 8, 5, 6])]:
+            record(region, 101, [region+1], b'\1\0\0\0\3\0')
+            record(region+1, 96, [region+2])
+            record(region+2, 97, faces, layout.history_bits)
+        for tag in (1, 2, 3, 4, 7, 8, 9, 10):
+            record(tag, 95, [11, 12])
+        for tag in (18, 28):
+            record(tag, 97, [6], b'\3\xff\xff')
+        record(19, 97, [4, 3], b'\3\xff\xff')
+        record(29, 97, [2, 1], b'3\xff\xff')
+        layout.check_history(40)
+        for pair in ([1, 2], [4, 3], [10, 9]):
+            record(29, 97, pair, b'3\xff\xff')
+            with self.assertRaises(ValueError):
+                layout.check_history(40)
+
+    def test_forward_sleeve_does_not_try_both_normal_encodings(self):
+        x = math.cos(.5*math.pi+.5+math.tau*29/32)
+        sleeve = object.__new__(cgm.ForwardSleeve)
+        sleeve.stations = {(1, 2): (x, math.sqrt(1-x*x))}
+        word = 2913
+        self.assertEqual(cgm.sleeve_word(x, 2), word)
+        self.assertNotEqual(word, cgm.sleeve_word(x))
+        sleeve.normal((1, 2, 0), 2, (word/32767, 1, 0))
+        with self.assertRaises(ValueError):
+            sleeve.normal((1, 2, 0), 2, (cgm.sleeve_word(x)/32767, 1, 0))
+
+    def test_forward_sleeve_requires_positive_axis_and_exact_half(self):
+        sleeve = object.__new__(cgm.ForwardSleeve)
+        sleeve.order = [1, 2, 3, 4, 5, 6]
+        sleeve.senses = {3: 1, 4: 1}
+        sleeve.carriers = {3: 100, 4: 100}
+        sleeve.halves = {(i, i): (100, i, 32) for i in range(32)}
+        wall = object.__new__(reader.Revolution)
+        wall.axis, wall.origin = (0, 0, 1), (0, 0, 3)
+        wall.radius = struct.unpack('<f', pack('<f', sleeve.outer))[0]
+        points = {(i, i, z) for i in range(17) for z in (0, 6)}
+        sleeve.face(3, None, wall, points, 1)
+        with self.assertRaises(ValueError):
+            sleeve.face(4, None, wall, points, 1)
+        wall.axis = (0, 0, -1)
+        with self.assertRaises(ValueError):
+            sleeve.face(3, None, wall, points, 1)
+
     def test_ring_directory_partitions_unnamed_bytes_and_checks_both_parent_tables(self):
         data = bytearray(reader.MAGIC + bytes(8) + b"\xff"*8 + bytes(40))
         directory = bytearray(b"CATIA_V5 CB0001\0N\3\xe8\0\x40\0\x0c" + pack(">HH39x", 3, 4))

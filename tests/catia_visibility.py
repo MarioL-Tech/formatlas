@@ -65,6 +65,124 @@ def fixture(*, body='MechanicalTool', result='Solid', groups=None, names=NAMES,
             + terminator + catalog(names))
 
 
+def short_sleeve_fixture(*, result=170, profile_owner=101, profile_key=70, relation_fields=False,
+                         length_owner=91, styles=None):
+    nodes = {1: ('CATCatalogManager', None), 2: ('MechanicalPart', None), 3: ('GSMTool', 2),
+             4: ('MechanicalTool', 2), 5: ('DefaultValuesBag', None), 6: ('MechanicalPartProperties', 2),
+             45: ('RelationSet', 2), 70: ('PRTSketch', 4), 71: ('SolveManager', 70),
+             72: ('SketchSupport', 70), 91: ('ConstraintDYS', 70), 92: ('LENGTH', length_owner),
+             93: ('ConstraintDYS', 70), 94: ('LENGTH', 93), 95: ('2DLine', 70),
+             96: ('ConstraintDYS', 70), 97: ('2DPoint', 70), 112: ('LENGTH', 113),
+             113: ('ConstraintDYS', 70), 189: ('DesignTable', 5), 201: ('String', 2)}
+
+    def series(start, owner, *kinds):
+        nodes.update((i, (kind, owner)) for i, kind in enumerate(kinds, start))
+
+    series(7, 6, 'VOLUME', 'AREA', 'MASS')
+    for i in (10, 12, 14):
+        series(i, 2, 'GSMPlane')
+        series(i+1, i, 'GSMInternal')
+    series(73, 72, '2DAxis_Origin', '2DAxis_HDirection', '2DAxis_VDirection')
+    series(76, 70, '2DPoint', *['2DLine']*4, *['2DPoint']*3, *['ConstraintDYS']*5)
+    series(101, 4, 'Shaft')
+    series(102, 101, 'Solid', 'Profile', 'ANGLE', 'ANGLE', 'LENGTH', 'LENGTH', 'MFparameter', 'MFparameter')
+    nodes[103] = ('Profile', profile_owner)
+    series(190, 189, 'Integer', 'Boolean', 'DTTextSheet')
+    fields = {2: dict(MainTool=4, CurrentFeature=result, MaterialLiteral=201, _PartProperties=6,
+                      _FtrList=(10, 12, 14, 3, 4, 6, 45, 201), _DefaultValuesObject=5, _ReferencePlanes=(10, 12, 14)),
+              4: dict(_FtrList=(70, 101, 114, 170), ResultOUT=[170]),
+              6: dict(_FtrList=(7, 9, 8), Volume=7, WetArea=8, Mass=9, ResultIN=[4]),
+              101: dict(StartAngle=105, EndAngle=104, ThickThin1=106, ThickThin2=107, Profile=103,
+                        _FtrList=(102, 104, 105, 103, 106, 107, 108, 109), ResultOUT=102),
+              103: dict(ProfileList=(70,))}
+    if relation_fields:
+        fields[45] = dict(_FtrList=(201,))
+    for i, prior in ((114, 101), (170, 114)):
+        series(i, 4, 'Thread')
+        series(i+1, i, 'Solid', *['LENGTH']*5, 'String', 'String', 'LENGTH', 'Boolean')
+        for face in (i+11, i+14):
+            series(face, i, 'FeatureRSUR')
+            series(face+1, face, 'BrpRsur')
+            series(face+2, face+1, 'ShortBrpLocation')
+        series(i+17, i, 'MFparameter', 'MFparameter')
+        fields[i] = dict(zip(('ResultOUT', 'Diameter', 'Depth', 'Pitch', 'SupportDiameter', 'SupportDepth',
+                              'ThreadDescription', 'StandardType', 'InternalDiameter', 'RotationSide',
+                              'FaceSupport', 'FaceLimit'), (i+n for n in (*range(1, 12), 14))),
+                         ResultIN=[prior], _FtrList=tuple(i+n for n in (*range(1, 12), 14, 17, 18)))
+    fields[170]['StandardTable'] = 189
+    offsets = dict(vertical_offset=b'\x87\xe6'+bytes(8), center_offset=b'\x87\xe6'+bytes(8),
+                   vertical_callout_offset=b'\x87\xe8')
+    visuals = {4: dict(VPMesh=bytes.fromhex('8eeb840183aad6')),
+               70: dict(VPLine=bytes.fromhex('8eeb8401ffffff'), VPGlobal=bytes.fromhex('8eea84cdff00')),
+               **dict.fromkeys((91, 93, 113), offsets)}
+    for i, (kind, _) in nodes.items():
+        if kind == 'GSMPlane':
+            visuals[i] = dict(VPGlobal=bytes.fromhex('8ee9840900'), FromArtToShape=b'\x83\x82')
+        elif kind.startswith('2D') or kind == 'SketchSupport':
+            visuals[i] = dict(VPGlobal=bytes.fromhex('8eea84c4ff00'), FromArtToShape=b'\x83\x82')
+    for i, keys in (styles or {}).items():
+        visuals[i] = {key: (b'\x81' if key == 'VPGlobal' else offsets[key]) for key in keys}
+    names = tuple(dict.fromkeys((*NAMES, *(kind for kind, _ in nodes.values()),
+                                *(k for f in (*fields.values(), *visuals.values()) for k in f))))
+
+    def key(name):
+        return sel(name, wide=True, one_based=True, names=names)
+
+    def ref(i):
+        return bytes((0x81+i,)) if i < 80 else bytes((0xd1, i))
+
+    def storage(i):
+        return b'\x80' + word(0x12340000+i)
+
+    def value(owner, name, data):
+        if isinstance(data, tuple):
+            return ref(len(data)) + b'\x81' + b''.join(
+                ref(i) + (storage(profile_key if owner == 103 else i)
+                          if owner in (2, 4, 103) and name != '_ReferencePlanes' else ref(0)) for i in data)
+        if isinstance(data, list):
+            return b'\xfd' + ref(data[0]) + key('ResultOUT')
+        return ref(data)
+
+    entities, graph, visual = [], [], []
+    for i, (kind, owner) in sorted(nodes.items()):
+        extra_byte = i in (3, 4, 45, 70, 101, 114, 170)
+        suffix = bytes(6+extra_byte) + storage(i) + (b'\x03\x82\x3a\x82' if i == 2 else b'\x03\x82')
+        entities.append(entity(i, kind, suffix, wide=True, names=names))
+        if owner is None:
+            head = b'\x04\x01\x82'
+        elif i in (3, 4, 101, 103, 114, 170):
+            head = b'\x54\x01\x82' + ref(owner) + b'\x83'
+        else:
+            head = b'\x14\x01\x82' + ref(owner)
+        graph.append(frame(9, head + frame(10, b''.join(key(k)+value(i, k, v)
+                                                         for k, v in fields.get(i, {}).items()) + b'\xfe')))
+        style = visuals.get(i, {})
+        visual.append(ref(len(style)) + b''.join(key(k)+v for k, v in style.items()))
+    body = (frame(12, b'') + ref(201) + frame(4, b''.join(entities) + b'\xde')
+            + frame(8, b''.join(graph)) + frame(11, b''.join(visual)) + b'\xfe')
+    return _R21_HEADER + word(len(_R21_HEADER)+4+len(body)) + body + catalog(names)
+
+
+class ShortSleeveVisibility(unittest.TestCase):
+    def test_short_graph_is_explicit_and_checks_links_and_secondary_keys(self):
+        data = short_sleeve_fixture()
+        for flags in ({}, dict(root_style=True)):
+            check_visibility(data, [2, 4, 170], r21=True, sleeve=True, short_graph=True, **flags)
+        with self.assertRaises(ValueError):
+            check_visibility(data, [2, 4, 170], r21=True, sleeve=True)
+        for change in (dict(result=114), dict(profile_key=101), dict(profile_owner=114),
+                       dict(relation_fields=True), dict(length_owner=93)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check_visibility(short_sleeve_fixture(**change), [2, 4, 170], r21=True, sleeve=True, short_graph=True)
+
+    def test_offset_fields_belong_to_only_three_constraints(self):
+        offsets = ('vertical_offset', 'center_offset', 'vertical_callout_offset')
+        for styles in ({91: ()}, {93: offsets[:-1]}, {113: (*offsets, 'VPGlobal')}, {84: offsets}):
+            with self.subTest(styles=styles), self.assertRaises(ValueError):
+                check_visibility(short_sleeve_fixture(styles=styles), [2, 4, 170],
+                                 r21=True, sleeve=True, short_graph=True)
+
+
 class Visibility(unittest.TestCase):
     def test_sleeve_secondary_keys_belong_to_each_specific_child(self):
         key = 0x12345678
