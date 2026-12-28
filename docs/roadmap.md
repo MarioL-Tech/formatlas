@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `b6f1369` (#182), the package passed 232 Rust and 251 Python
+At `6c3977d` (#183), the package passed 232 Rust and 257 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -92,7 +92,8 @@ variants, STEP wedge and hole fixtures, and 3,500- and 4,500-cylinder
 STEP assemblies (3,501 component rows and geometry only, respectively).
 At #182 only the latter changed: 4,501 rows with the same 1,116,000
 triangles and original measurement source.
-Of 122 jobs, 62 returned indexed meshes
+At #183 all 122 results held and the compression button opened with
+2,750 triangles and no measurement source. Of 123 jobs, 63 returned indexed meshes
 including the paired-pattern IAM, eleven
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
@@ -2459,6 +2460,31 @@ passed 103 Rust, 20 Python and 23 native tests.
   and 22 further datum and relation controls; 112 OCCT area-limit checks
   passed. Only the rod changed among 68 public IPTs (23 open). All 11
   NIST outcomes and the supplied part were unchanged. No GUI run.
+- **[Inventor compression button](inventor.md#compression-button-with-four-holes)
+  (#183).** Checked eight bound features and the current state after
+  the circular pattern (ordinal 14, delta 198). The seed, axis and
+  pattern count agree with all four cuts. The analytic area checks
+  include the partial walls where the holes cross the underside step.
+  Matched 19 face and 38 edge boxes. The second graphics parent holds
+  curves, not a second solid. The 2,750 triangles have 8,250 paired
+  directed edges and all 19 faces are represented; worst packed
+  corner residual below 0.00000071 mm. Rejected 1,006 targeted decoded
+  changes; 19 origin shifts along unchanged supports still passed.
+  Checked 76 transfer area cases, six truncations and cancellation.
+  Now 26 of 68 public IPTs open; the separate eleven NIST outcomes
+  and supplied IPT held. No thread reconstruction or feature replay.
+- **Inventor clutch shoe bounds (research only).** On cases 42 and
+  43 the second graphics parent also includes four fitted edge boxes
+  each. Endpoints plus fit tolerance alone miss three upper Z values.
+  Splitting the trimmed cubic spans, using native vertices for the two
+  terminal controls and expanding the control hull by the recorded fit
+  tolerance reproduces all eight boxes within 0.000000000001 mm.
+  Independent knot insertion agreed; detected 96 box edits. Unioning
+  each measured face box with its incident fitted edge boxes reproduces
+  all 104 face graphics boxes, including the twelve previous mismatches.
+  This explains the saved bounds, not the underlying intersection
+  geometry. Two curves per part still have unknown definitions and
+  case 43 still fails two transferred face areas. Neither is admitted.
 - **[Inventor slide boot](inventor.md#slide-boot-with-circular-folds)
   (#172).** In cadmpeg 0.7.11,
   `region/periodic.rs` tests apex membership using the face allowance
