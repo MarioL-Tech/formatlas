@@ -40,7 +40,7 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 
 ## CAD acceptance checkpoint — not final
 
-At `cc9f9bf` (#164), the package passed 216 Rust and 185 Python
+At `b6de681` (#176), the package passed 226 Rust and 235 Python
 tests. Three tests in `src/cad_open.rs` use the same background file job
 as opening a tab. With the helpers on PATH, run
 `cargo test --locked cad_open:: -- --include-ignored`. They check
@@ -51,7 +51,7 @@ source bytes. No window is created. The desktop gate is still open.
 
 | Deliverable | Evidence checked | Remaining gate |
 | --- | --- | --- |
-| Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: #123–125, #162. The toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles; the load-cell contact loaded six leaves and 6,292 triangles. | BALL-E still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
+| Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/solidworks_import.py`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: the standalone imported part loaded 1,964 triangles; the toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles; the load-cell contact loaded six leaves and 6,292 triangles. | The BALL-E assembly still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
 | Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06, #129 stepped support (348 triangles), #165 direct Solid (778 triangles) and #168 one-sided Pad (12 triangles); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
 | Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`, `src/sldasm/inventory.rs`. Checked measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume, loaded and saved trees and grouped CSV. | Check export dialogs, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
 | Faster assembly loading and interaction | `src/step.rs`, `src/model/pick.rs` and `src/cad_renderer/edges.rs`: #126–127, #150, #167 and #169 benchmarks below. Checked clipped and displaced picks, exact stream length and per-occurrence line ranges. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness, including interleaved meshes and exploded wireframes. |
@@ -81,7 +81,9 @@ With the #165 helper the #164 loader changed only the 17-face CATPart
 from refusal to 778 triangles. At #168 all 110 previous outcomes held
 and the one-sided Pad opened. At #171 all 111 previous outcomes held
 and the twin-pin sensor opened. At #172 all 112 previous outcomes held
-and the slide boot opened. Of 113 jobs, 55 returned indexed meshes
+and the slide boot opened. At #176 the rebuilt loader retained all
+113 outcomes and added the imported SOLIDWORKS part. Of 114 jobs,
+56 returned indexed meshes
 including the paired-pattern IAM, nine
 returned triangle files, five SOLIDWORKS assemblies had meshes and two
 had only structure. Two CATProducts returned structure,
@@ -1934,7 +1936,8 @@ passed 103 Rust, 20 Python and 23 native tests.
   unpaired shell edges despite measured area and volume. Keep it
   refused. Checked through the isolated Rust loader, not the GUI.
 
-- **CAD-12 — BALL-E imported part (diagnostic only):** version 10000,
+- **CAD-12 — [BALL-E standalone imported part](solidworks.md#imported-version-10000-part-with-tangent-contacts)
+  (#176):** version 10000,
   one Default configuration, one unsuppressed Imported feature and
   one named LocalBodies stream. Pinned cadmpeg only merges this site
   into an empty partition model. The product body, all 35 faces and
@@ -2013,9 +2016,18 @@ passed 103 Rust, 20 Python and 23 native tests.
     persistent references and surface matching after face keys.
     The combined offline state and raw-key check rejected all 595
     pair swaps, 595 duplicate substitutions and 1,120 single-bit
-    key changes. This is sample-specific; production state and
-    contact checks remain open. No new reader admission or assembly
-    revision change.
+    key changes.
+  - **Shipped conversion:** `--imported-part=10000` checks the native
+    last body modifier against the stored feature, timeline end, active
+    configuration and current scope. It requires the complete raw-key
+    join and both contact proofs before returning 1,964 triangles
+    without measurement authority. No change to assembly revision
+    checks. Of 73 public parts only this one changed, from refusal to
+    3D. The rebuilt loader rejected 36 modified state files and opened
+    the unchanged repack. The packaged helper refused 78 display-key
+    changes, six truncations and a closed cancellation pipe. The mesh
+    verifier rejected 105 coordinate, normal and winding changes,
+    three per converted patch. No graphical tests during recovery.
 
 - **CAD-12 — [saved chamfer history](solidworks.md#saved-solids-with-incomplete-sketch-history)
   (#123).** The standalone version-11000 ArmRobot3DOF link opens as
