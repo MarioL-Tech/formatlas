@@ -19,15 +19,17 @@ impl Bounds {
                 .collect()
         });
         *boxes[block].get_or_init(|| {
-            let mut low = Vec3::splat(f32::INFINITY);
+            // Load XYZ and the first normal component together so the
+            // min/max loop can use packed lanes. Never keep the normal.
+            let mut low = Vec4::splat(f32::INFINITY);
             let mut high = -low;
             let end = ((block + 1) * BLOCK).min(model.indices.len());
             for &j in &model.indices[block * BLOCK..end] {
-                let p = Vec3::from_slice(&model.vertices[j as usize]);
+                let p = Vec4::from_slice(&model.vertices[j as usize]);
                 low = low.min(p);
                 high = high.max(p);
             }
-            [low, high]
+            [low.truncate(), high.truncate()]
         })
     }
 }
@@ -209,6 +211,26 @@ mod tests {
         assert_eq!(pick(69), Some(68));
         assert_eq!(pick(269), Some(68));
         assert_eq!(pick(270), Some(270));
+    }
+
+    #[test]
+    fn block_bounds_use_only_indexed_positions_including_the_partial_tail() {
+        let mut triangles = vec![triangle(0.0, 0.25); BLOCK / 3];
+        triangles.push(triangle(0.125, -0.5));
+        let mut model = geometry(&triangles);
+        for (i, vertex) in model.vertices.iter_mut().enumerate() {
+            vertex[3] = if i % 2 == 0 { -1.0 } else { 1.0 };
+            vertex[5] = 0.0;
+        }
+        let cache = Bounds::default();
+        assert_eq!(
+            cache.block(&model, 0),
+            [Vec3::new(-0.75, -0.5, 0.25), Vec3::new(0.75, 0.5, 0.25)]
+        );
+        assert_eq!(
+            cache.block(&model, 1),
+            [Vec3::new(-0.625, -0.5, -0.5), Vec3::new(0.875, 0.5, -0.5)]
+        );
     }
 
     #[test]
