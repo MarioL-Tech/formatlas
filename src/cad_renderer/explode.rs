@@ -25,23 +25,32 @@ pub fn spread_for_test(model: &Geometry, axis: usize) -> Arc<[Placement]> {
     arrange(&bounds(model, || false).unwrap(), Some(axis), 1.0)
 }
 
-/// Input ranges are unions of complete leaves, already filtered for visibility.
-pub fn pieces(
+/// Consume ordered, disjoint ranges of complete leaves. Start each draw
+/// pass or pick with the full placement slice, including hidden leaves.
+pub fn pieces<'a>(
     range: Range<usize>,
-    placements: Option<&[Placement]>,
-) -> impl Iterator<Item = (Range<usize>, Vec4)> {
-    let rows = placements.unwrap_or_default();
-    let start = rows.partition_point(|p| p.indices.start < range.start);
-    let end = rows.partition_point(|p| p.indices.start < range.end);
+    placements: &mut Option<&'a [Placement]>,
+) -> impl Iterator<Item = (Range<usize>, Vec4)> + use<'a> {
+    // Short alternating runs are common with visibility masks. Keep
+    // logarithmic lookup for large gaps (e.g. isolating the last part).
+    fn advance(rows: &[Placement], target: usize) -> usize {
+        if rows.get(16).is_some_and(|p| p.indices.start < target) {
+            rows.partition_point(|p| p.indices.start < target)
+        } else {
+            rows.iter().take_while(|p| p.indices.start < target).count()
+        }
+    }
+
+    let mut selected = &[][..];
+    if let Some(rows) = placements {
+        *rows = &rows[advance(rows, range.start)..];
+        (selected, *rows) = rows.split_at(advance(rows, range.end));
+    }
     placements
         .is_none()
         .then_some((range, Vec4::W))
         .into_iter()
-        .chain(
-            rows[start..end]
-                .iter()
-                .map(|p| (p.indices.clone(), p.transform)),
-        )
+        .chain(selected.iter().map(|p| (p.indices.clone(), p.transform)))
 }
 
 fn bounds(model: &Geometry, mut cancelled: impl FnMut() -> bool) -> Option<Vec<Bounds>> {
@@ -302,9 +311,45 @@ mod tests {
                 .abs_diff_eq(Vec3::splat(1.1), 1e-6)
         );
         assert_eq!(
-            pieces(3..9, Some(&placements)).collect::<Vec<_>>(),
+            pieces(3..9, &mut Some(&placements)).collect::<Vec<_>>(),
             [(3..6, last), (6..9, last)]
         );
-        assert_eq!(pieces(0..9, None).collect::<Vec<_>>(), [(0..9, Vec4::W)]);
+        assert_eq!(
+            pieces(0..9, &mut None).collect::<Vec<_>>(),
+            [(0..9, Vec4::W)]
+        );
+    }
+
+    #[test]
+    fn placement_cursor_covers_long_gaps_and_adjacent_highlight_ranges() {
+        let poses: Vec<_> = (0..100)
+            .map(|i| Placement {
+                indices: 3 * i..3 * i + 3,
+                transform: Vec4::new(i as f32, 0., 0., 1.),
+            })
+            .collect();
+        for start in [0, 1, 15, 16, 17, 18, 60] {
+            for count in [1, 15, 16, 17, 18, 30] {
+                let mut cursor = Some(poses.as_slice());
+                let end = start + count;
+                for span in [start..end, end..end + 1, 99..100] {
+                    let got = pieces(3 * span.start..3 * span.end, &mut cursor);
+                    assert!(got.eq(poses[span].iter().map(|p| (p.indices.clone(), p.transform))));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn placement_cursor_skips_hidden_leaves_and_restarts_each_pass() {
+        let poses = arrange(&parts(), Some(0), 1.0);
+        for _ in 0..2 {
+            let mut cursor = Some(poses.as_ref());
+            let first = pieces(0..3, &mut cursor);
+            let last = pieces(6..9, &mut cursor);
+            assert_eq!(first.collect::<Vec<_>>(), [(0..3, poses[0].transform)]);
+            assert_eq!(last.collect::<Vec<_>>(), [(6..9, poses[2].transform)]);
+            assert!(cursor.unwrap().is_empty());
+        }
     }
 }
