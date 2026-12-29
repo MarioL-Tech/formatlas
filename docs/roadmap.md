@@ -2474,6 +2474,25 @@ passed 103 Rust, 20 Python and 23 native tests.
   intersection checks on 6,043 pairs both before and after diagnostic
   packing. These checks cover saved or packed triangles, not the
   analytic solid or all CATParts.
+
+  Extended the packed intersection check to the six supported NIST
+  parts (186,686 triangles, 4,374,079 candidate pairs) and both
+  supplied parts (27,588 triangles, 286,234 pairs). No intersections
+  beyond shared vertices or edges. The first Python sweep reached its
+  CPU limit after one NIST mesh. A fixed-width integer implementation
+  scaled normalized binary32 coordinates by 2^149, with 1,024 bits
+  for products of up to four coordinates and their sums. Compared
+  with Python on that first mesh, both supplied parts, the 16 earlier
+  packets, 936 synthetic orderings and 2,981 generated pairs.
+
+  On each of those 24 previews the packed triangle normals had
+  positive dot products with all three stored output normals. The
+  saved and packed surfaces each had one connected shell, paired
+  directed edges, cyclic vertex links and positive signed volume.
+  Euler characteristic was unchanged per file and every original
+  position survived normalization and binary32 packing. The six
+  NIST previews went from 44,872 to 93,257 distinct positions summed
+  per file. This does not verify onscreen shading or native dimensions.
 - **CAD-12 — V5R21 PBL 484_01 (offline only):** the larger companion
   of the chamfered washer uses a three-byte selected allocation,
   a record start at 72 and a B5 address step. With that diagnostic
