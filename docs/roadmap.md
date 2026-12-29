@@ -54,7 +54,7 @@ source bytes. No window is created. The desktop gate is still open.
 | Broader SOLIDWORKS and Inventor parts and assemblies | `src/sldasm`, `tools/solidworks_import.py`, `tools/inventor_blends.py`, `tools/inventor_flat.py`: the standalone imported part loaded 1,964 triangles; the toy car loaded 13 rows and 11,860 triangles; the battery lid loaded three leaves and 5,184 triangles; the load-cell contact loaded six leaves and 6,292 triangles. | The BALL-E assembly still loads 52 rows without 3D. Tibia remains refused. More saved-state and geometry coverage needed. |
 | Extend CATIA, NX and Creo 3D | `tools/catia_mesh.py` loaded FTC-06, #129 stepped support (348 triangles), #165 direct Solid (778), #168 one-sided Pad (12) and #178 positive-axis sleeve (232); `tools/nx_display.py` loaded CTC-01. `src/creo.rs` loaded three pictures each for plain and numbered examples. | FTC-08, the spur gear and NX CTC-04 refused. CATProduct structure and Creo pictures do not count as new 3D layouts. |
 | Component properties, inventories and measurements | `src/model/components/properties.rs`, `src/dimensions.rs`, `src/export/components.rs`, `src/sldasm/inventory.rs`. Checked measurement scope restoration, IGES spacing, wall thickness, trimmed area, volume, loaded and saved trees and grouped CSV. | Check export dialogs, pin editing and dragging on a safely isolated display after recovery. No manufacturing BOM or precision measurements from previews. |
-| Faster assembly loading and interaction | `src/step.rs`, `src/model/pick.rs` and `src/cad_renderer/edges.rs`: #126–127, #150, #167, #169 and #197 benchmarks below. Checked clipped and displaced picks, exact stream length and per-occurrence line ranges. | Warm cache results do not cover cold transfer. Check end-to-end responsiveness, including interleaved meshes and exploded wireframes. |
+| Faster assembly loading and interaction | `src/step.rs`, `src/model/pick.rs` and `src/cad_renderer/edges.rs`: #126–127, #150, #167, #169, #197 and #201 benchmarks below. Checked clipped and displaced picks, exact stream length and per-occurrence line ranges. | Pick cache results do not cover cold transfer. Check end-to-end responsiveness, including interleaved meshes and exploded wireframes. |
 | Final format and issue review | Non-GUI loader matrix below, plus format-specific checks throughout this roadmap. | Still need visual orientation, scale, interaction and print checks on the final build. Review each format's limits and unresolved failures; do not start the redesign yet. |
 
 The separate offline matrix exercised `Formatlas::load_file` in a
@@ -329,6 +329,29 @@ and cold picks showed mixed results. Compared 18,000 rays with the
 prior picker across two IAM displays and nested STEP, including
 visibility, clipping and displaced instances. Forty bursts of 101
 requests each ended on the latest hit or miss. No GUI timing claim.
+
+**CAD-11 — exploded pick bounds (#201).** Retain exact indexed
+minima and maxima from the existing explosion scan. Test each placed
+leaf before building shared pick blocks. Reconstructing limits from
+center and half-size lost a grazing hit. A missed part still checks
+for cancellation. Compared exact triangle offsets for 132,000 mixed
+and 17,600 targeted requests on 20 IAM and two STEP packets; 642,941
+draw ranges and transform bits also matched. Three faulty variants
+failed on real packets; the rounded-limit variant needed the grazing
+control. On 4,500 alternating cylinders, 610 control hits became
+305 visible hits and 305 expected hidden misses. All clipped rays missed.
+
+Across three paired CPU runs under build load on 5,119 cylinders,
+mean targeted pick times for radial and X/Y/Z layouts fell from
+86–143 to 49–58 µs warm and 8.66–9.62 ms to 74–131 µs with fresh
+pick caches. Both start with explosion prepared. Smaller IAM results
+varied, including regressions on a 5,184-triangle assembly. Shuffling
+triangles across leaves defeated the speedup but preserved the prior
+answers on 160 requests. Median four-layout batch times divided by
+four for arranging the cylinders rose from 95–96 to 99–100 µs.
+Extra storage on x86-64: 24 bytes per leaf plus 32 per placement.
+All 526 package tests passed and 125 loader outcomes held.
+No file-load, redraw or GUI claim.
 
 **CAD-11 — interleaved picks (#197).** After 64 blocks' worth of
 candidate indices, group full blocks by the first vertex's octant.
