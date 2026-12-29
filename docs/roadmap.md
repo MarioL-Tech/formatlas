@@ -117,6 +117,25 @@ picture each. The other 123 outcomes held, including all eight supplied
 3D controls. The 125 jobs now include four galleries and 36 refusals.
 The paired NIST check below also held, including all 104 pictures.
 
+**Inventor part checkpoint after #194 (non-graphical).** Loaded
+68 distinct public IPTs with original names and mixed-case aliases
+(136 file jobs). All input hashes held. Both names reproduced the
+27 earlier detailed previews in millimetres, including vertex and
+normal bits, indices, colors, scale and bounds. No component tree
+or native measurement source. The other 41 gave matching refusals
+with STEP guidance. The eleven NIST IPTs are a separate set.
+
+The 284,869 stored triangles use all 163,693 vertex slots. Excluding
+the known collapsed intake-plate apex triangle **only for comparison**,
+all 854,604 directed sides have a unique reverse at exact packed
+positions. Each mesh is connected; each of 142,334 vertex links forms
+one cycle. Compared Euler characteristics with fresh cadmpeg 0.7.11
+CADIR topology from all 27 sources (553 faces and 1,167 edges).
+Checked loop continuity and reciprocal edge uses, counting the cone
+point as a vertex rather than a full edge and the loop-free torus
+as Euler zero. All 27 matched. This checks topology, not dimensional
+accuracy, effective visibility or the absence of self-intersections.
+
 **SOLIDWORKS part checkpoint after #193 (non-graphical).** Loaded
 73 distinct public SLDPRTs with numbered lowercase and mixed-case
 aliases (146 file jobs). The set includes the 11 NIST parts below.
@@ -769,6 +788,18 @@ Keep measurement pins temporary and tab-local by default.
   assemblies with synthetic masks. A 4,096-row repeated-name tree
   matched 49,952 jumps and 32 isolation round trips. Live checkbox
   layout and scrolling still await desktop recovery.
+- **CAD-11 — First hidden (#194):** group properties link to the
+  first hidden component in tree order, including nested branches.
+  Selection does not show the part or reset isolation. Across 17
+  loaded trees, 363 jumps preserved visibility and inventory CSV;
+  121 retained Hidden only. Checked 2,238 cases without a target.
+  On nested STEP, all 28 isolation cases kept the root's 184 mm²
+  and 96 mm³ sums on reselection and restored the original CSV on
+  exit. Compared 12,495 repeated-label scopes up to depth 32 and
+  detected three broken variants. In 8,705 generated jumps, a
+  separate Show restored only the selected leaf. All 125 background
+  outcomes held and 517 package tests passed. Live interaction and
+  button wrapping still await desktop recovery.
 - **CAD-11 — Most triangles (#173):** group details link to the visible
   descendant with the most display triangles, first in tree order on
   ties. Search and folds do not narrow the comparison. Clear a filter
