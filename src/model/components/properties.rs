@@ -1,4 +1,4 @@
-use super::{Component, Job, Range, is_group};
+use super::{Component, HashSet, Job, Range, is_group};
 use crate::{dimensions::Dimensions, loaders::LoadResult, step::Geometry};
 use eframe::egui;
 
@@ -7,6 +7,12 @@ struct SameName {
     total: usize,
     shown: usize,
     next: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Selection,
+    SameName,
 }
 
 pub(super) struct Selection {
@@ -24,6 +30,31 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    fn can_measure(&self, scope: Scope) -> bool {
+        self.shown > 0 && (scope == Scope::Selection || self.same_name.shown > 1)
+    }
+
+    // Build the extra leaf mask only when the user requests it, not
+    // on every selection or redraw of the properties panel.
+    fn measurement_mask(
+        &self,
+        scope: Scope,
+        rows: &[Component],
+        hidden: &HashSet<usize>,
+    ) -> String {
+        if scope == Scope::Selection {
+            return self.mask.clone();
+        }
+        let mut mask = String::with_capacity(self.mask.len());
+        for (i, row) in rows.iter().enumerate() {
+            if !is_group(rows, i) {
+                let include = row.name == rows[self.index].name && !hidden.contains(&i);
+                mask.push(if include { '1' } else { '0' });
+            }
+        }
+        mask
+    }
+
     pub(super) fn new(
         rows: &[Component],
         index: usize,
@@ -112,16 +143,17 @@ impl Selection {
 #[derive(Default)]
 pub(super) struct Properties {
     pending: Option<Job<String>>,
-    target: Option<(usize, String)>,
+    target: Option<(usize, Scope)>,
     result: Option<LoadResult<String>>,
 }
 
 impl Properties {
     // Keep at most one worker outstanding, but never publish a late answer
     // under another row, even when both occurrences have the same name.
-    fn update(&mut self, current: Option<&Selection>) {
-        if let Some((index, mask)) = &self.target
-            && !current.is_some_and(|s| s.index == *index && s.mask == *mask)
+    // Panel::set_hidden also invalidates the target on every visibility edit.
+    pub(super) fn update(&mut self, current: Option<&Selection>) {
+        if let Some((index, _)) = self.target
+            && current.map(|s| s.index) != Some(index)
         {
             self.target = None;
             self.result = None;
@@ -140,6 +172,7 @@ impl Properties {
         model: &Geometry,
         selection: Option<&Selection>,
         dimensions: Option<&Dimensions>,
+        hidden: &HashSet<usize>,
     ) -> Option<usize> {
         let rows = &model.components;
         self.update(selection.filter(|_| dimensions.is_some()));
@@ -231,7 +264,7 @@ impl Properties {
                             });
                         }
                         if model.measure_source.is_some() && s.shown > 0 {
-                            self.measure(ui, model, s, dimensions);
+                            self.measure(ui, model, s, dimensions, hidden);
                         }
                     });
             });
@@ -244,29 +277,54 @@ impl Properties {
         model: &Geometry,
         s: &Selection,
         dimensions: Option<&Dimensions>,
+        hidden: &HashSet<usize>,
     ) {
         let Some(dimensions) = dimensions else {
             ui.weak("Measurements paused");
             return;
         };
-        if let Some(result) = &self.result {
-            ui.strong("Visible selection");
+        if self.pending.is_some() {
+            ui.spinner();
+            return;
+        }
+        let Some(source) = &model.measure_source else {
+            return;
+        };
+        let active = self.target.map(|(_, scope)| scope);
+        if let (Some(scope), Some(result)) = (active, &self.result) {
+            match scope {
+                Scope::Selection => ui.strong("Visible selection"),
+                Scope::SameName => ui.strong(format!("Same name · {} visible", s.same_name.shown)),
+            };
             match result {
                 Ok(text) => ui.label(text.replace(" · ", "\n")),
                 Err(error) => ui.colored_label(ui.visuals().error_fg_color, error),
             };
-        } else if self.pending.is_some() {
-            ui.spinner();
-        } else if let Some(source) = &model.measure_source {
-            let help = "Assembly XYZ bounds for visible components. Area and volume are summed if each is one closed solid. Overlaps count per solid.";
-            if ui.button("Measure selection").on_hover_text(help).clicked() {
+        }
+        for scope in [Scope::Selection, Scope::SameName] {
+            if !s.can_measure(scope) || active == Some(scope) {
+                continue;
+            }
+            let (button, help) = match scope {
+                Scope::Selection => (
+                    ui.button("Measure selection"),
+                    "Assembly XYZ bounds for visible components. Area and volume are summed if each is one closed solid. Overlaps count per solid.",
+                ),
+                Scope::SameName => (
+                    ui.button(format!("Measure same name ({})", s.same_name.shown)),
+                    "Measure all visible components with this exact name, even outside the search. They may be different parts. Overlaps count per solid.",
+                ),
+            };
+            if button.on_hover_text(help).clicked() {
                 self.pending = Some(dimensions.component_properties(
                     ui.ctx(),
                     source,
                     model.length_unit,
-                    s.mask.clone(),
+                    s.measurement_mask(scope, &model.components, hidden),
                 ));
-                self.target = Some((s.index, s.mask.clone()));
+                self.target = Some((s.index, scope));
+                self.result = None;
+                return;
             }
         }
     }
@@ -275,7 +333,6 @@ impl Properties {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
 
     fn rows() -> Vec<Component> {
         [
@@ -332,6 +389,71 @@ mod tests {
                 (2, 2, Some(5))
             );
         }
+    }
+
+    #[test]
+    fn measure_same_name_uses_visible_exact_leaves_even_outside_search() {
+        use super::super::Panel;
+
+        let mut rows = rows();
+        rows[1].name = "Block".into();
+        let mut panel = Panel::default();
+        panel.apply_saved_visibility(&rows, &[true, false, true]);
+        panel.query = "#3".into();
+        panel.filter_changed(&rows);
+        panel.reveal(&rows, 2);
+        panel.refresh_selection(&rows);
+        let s = panel.selection.as_ref().unwrap();
+        assert!(s.can_measure(Scope::SameName));
+        assert_eq!(
+            s.measurement_mask(Scope::Selection, &rows, &panel.hidden),
+            "100"
+        );
+        assert_eq!(
+            s.measurement_mask(Scope::SameName, &rows, &panel.hidden),
+            "101"
+        );
+        assert_eq!(panel.query, "#3");
+        assert_eq!(panel.hidden, HashSet::from([3]));
+        for i in [0, 1, 3, 4] {
+            let s = Selection::new(&rows, i, panel.visible.as_deref());
+            assert!(!s.can_measure(Scope::SameName));
+        }
+        for name in ["block", "Block plate", "Block "] {
+            rows[5].name = name.into();
+            let s = Selection::new(&rows, 2, panel.visible.as_deref());
+            assert!(!s.can_measure(Scope::SameName));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires formatlas-step-mesh on PATH"]
+    fn same_name_measures_placed_step_solids_not_their_common_parent() {
+        let model = crate::step::open(
+            std::path::Path::new("tests/fixtures/nested.step"),
+            crate::step::Format::Step,
+        )
+        .unwrap();
+        let s = Selection::new(&model.components, 2, None);
+        let dimensions = Dimensions::default();
+        let read = |scope| {
+            dimensions
+                .component_properties(
+                    &egui::Context::default(),
+                    model.measure_source.as_ref().unwrap(),
+                    model.length_unit,
+                    s.measurement_mask(scope, &model.components, &HashSet::new()),
+                )
+                .wait()
+                .unwrap()
+        };
+        let single = read(Scope::Selection);
+        assert_eq!(single, "X 8 × Y 3 × Z 2 mm\nArea: 92 mm² · Volume: 48 mm³");
+        assert_eq!(
+            read(Scope::SameName),
+            "X 30 × Y 20 × Z 12 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
+        );
+        assert_eq!(read(Scope::Selection), single);
     }
 
     #[test]
@@ -511,22 +633,40 @@ mod tests {
         let current = Selection::new(&rows, 4, None);
         let mut state = Properties {
             result: Some(Ok("saved".into())),
-            target: Some((4, "001".into())),
+            target: Some((4, Scope::Selection)),
             ..Default::default()
         };
         state.update(Some(&current));
         assert!(state.result.is_some());
         state.update(Some(&Selection::new(&rows, 5, None)));
         assert!(state.result.is_none() && state.target.is_none());
-        state.target = Some((1, "110".into()));
-        state.update(Some(&Selection::new(
-            &rows,
-            1,
-            Some(std::slice::from_ref(&(9..21))),
-        )));
-        assert!(state.target.is_none());
-        state.target = Some((1, "110".into()));
+        state.target = Some((1, Scope::Selection));
         state.update(None);
         assert!(state.target.is_none());
+        state.target = Some((1, Scope::Selection));
+        let mut panel = super::super::Panel {
+            properties: state,
+            ..Default::default()
+        };
+        panel.apply_saved_visibility(&rows, &[false, true, true]);
+        assert!(panel.properties.target.is_none());
+    }
+
+    #[test]
+    fn same_name_answer_expires_when_a_different_copy_is_visible() {
+        let rows = rows();
+        let mut panel = super::super::Panel::default();
+        panel.apply_saved_visibility(&rows, &[true, true, false]);
+        let first = Selection::new(&rows, 2, panel.visible.as_deref());
+        panel.properties.target = Some((2, Scope::SameName));
+        panel.properties.result = Some(Ok("two solids".into()));
+        panel.properties.update(Some(&first));
+        assert!(panel.properties.result.is_some());
+        panel.apply_saved_visibility(&rows, &[true, false, true]);
+        let other = Selection::new(&rows, 2, panel.visible.as_deref());
+        assert_eq!(first.mask, other.mask);
+        assert_eq!(first.same_name.shown, other.same_name.shown);
+        panel.properties.update(Some(&other));
+        assert!(panel.properties.result.is_none() && panel.properties.target.is_none());
     }
 }

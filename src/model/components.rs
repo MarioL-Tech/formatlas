@@ -244,6 +244,9 @@ impl Panel {
 
     fn set_hidden(&mut self, rows: &[Component], hidden: HashSet<usize>) -> String {
         self.cancel_pick();
+        // A different set of namesakes can be visible even when the
+        // selected leaf, its own mask and the name count all stay the same.
+        self.properties.update(None);
         self.selected = None;
         self.selection = None;
         self.hidden = hidden;
@@ -504,7 +507,7 @@ impl Panel {
                 }
                 if let Some(target) =
                     self.properties
-                        .show(ui, model, self.selection.as_ref(), dimensions)
+                        .show(ui, model, self.selection.as_ref(), dimensions, &self.hidden)
                 {
                     self.cancel_pick();
                     self.reveal(rows, target);
