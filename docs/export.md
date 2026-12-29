@@ -21,11 +21,19 @@ and triangle counts. `Display triangles` includes hidden descendants.
 The appended `Visible display triangles` column counts only visible
 leaves in that branch. A hidden component keeps its full triangle count
 and reports zero visible triangles.
-Only sum rows of type `Component`. Visibility means the tab's hide/show
+For branch totals, sum component rows, not their groups. Visibility means the tab's hide/show
 filter when export was requested, not whether a part is in front of the
 camera or cut by the section plane. The file lists loaded occurrences,
 not linked files, material quantities or measured geometry. Labels omit
 directory prefixes and guard spreadsheet formula prefixes.
+
+Columns 9–11 repeat the first row, total count and visible count for
+each exact loaded component name across the tree. Groups have three
+empty fields. Keep rows where `Row` equals `First same-name row`
+before adding the name counts. For example, if rows 3 and 6 have the
+same name and only row 6 is visible, both end with `3,2,1`. Retain
+row 3 even though it is hidden. Names are compared before stripping
+directories; equal CSV labels need not refer to the same name.
 
 Inventor-to-STEP depends on
 finding a suitable open-source Inventor reader; a thumbnail or tessellated

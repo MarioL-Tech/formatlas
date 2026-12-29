@@ -1169,6 +1169,15 @@ Keep measurement pins temporary and tab-local by default.
   isolation and after restoration with search active, using nested STEP
   and two Inventor trees. Package: 209 Rust and 170 Python tests. No
   export dialog test during desktop recovery.
+- **CAD-11 — same-name inventory counts (#202):** appended columns
+  9–11 to [Components CSV](export.md). Use the first exact-name
+  component row, even when hidden, to count each name just once.
+  Compared all eight previous fields and checked the new fields on
+  56,952 rows over 17 loaded trees plus 31,507 on the 4,500-cylinder
+  STEP across seven masks. Also checked 147,896 generated rows to
+  depth 32, including 1,776 selection property comparisons. All 125
+  loader outcomes held. Package: 253 Rust and 274 Python tests.
+  No export dialog test during recovery.
 - **CAD-11 — STEP selection sums (#170):** Measure selection adds
   surface area and volume for visible occurrences when each leaf
   contains one valid closed solid. It counts overlaps and contact
