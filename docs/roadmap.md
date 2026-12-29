@@ -914,6 +914,23 @@ Keep measurement pins temporary and tab-local by default.
   dropping any one segment failed. The saved Master view and absence
   of typed visibility-off rows do not establish effective visibility.
   Both parts remain refused. No external files were followed.
+- **Derived parts versus saved assembly views (offline only):**
+  three HaptHexa IPTs match both identity fields and five cache stamps
+  for version-1 references in the mirrored assembly. The assembly's
+  AmRx and scene records agree on body 2 in slots 3–10, 11 and 12.
+  Version-2 references retain the same bounds and draw slots but fail
+  the identity comparison. The part's Master label names the design
+  view root, not one of its four camera/settings records.
+
+  Four source stamps match both the original assembly's direct entries
+  and the mirrored assembly's nested ones. The original assembly has
+  the right document IDs but different database IDs and versions
+  5/6/5 rather than 4/5/4. Across 68 public IPTs and 90 staged files
+  (including repeats), no independent UFRx stream matched the exact
+  source database IDs. Slot 12's source and mirrored Z limits reflect
+  across zero. Rejected 9,321 in-memory changes. Neither the saved
+  assembly draws nor the local Tagging links establish standalone
+  visibility or current external resolution. No change to admission.
 - **Saved part boundary ownership (offline only):** across ten
   HaptHexa IPTs, the `506a679a` graphics records join 13 body nodes
   to PmDc source indices and list 3,582 face/edge key pairs. For all
