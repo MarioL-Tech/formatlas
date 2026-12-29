@@ -2283,6 +2283,40 @@ passed 103 Rust, 20 Python and 23 native tests.
   would miss this replacement. Detected 1,350 targeted substitutions.
   This checks a specific body history, not layer visibility, a
   general history decoder or a new 3D preview.
+- **CAD-12 — Creo 9 edited bar 6 (offline only):** the 45 mm
+  parameter and feature 79's post-regeneration box describe the old
+  rounded end. The current body starts at surface 82, lists users
+  79 and 116 and spans Y = −60 to +5 mm. Surface 124 is a flat end
+  at −60, not a second semicircle. Its box matches the later compact
+  FeatDefs entry; the preceding entry spans −60 to −30, reaching
+  nonvisible plane 119. Four other nonvisible planes end at −45.
+  Detected 148 byte edits in those boxes and the compact pair. Do not
+  use a feature box as the body box.
+  - Checked all six loops, 24 directed uses, 12 edges and eight
+    corners against the converter's geometry. Lifting the 54 original
+    paired samples on both incident faces agreed with the line ends
+    and semicircle stations within 3e−15 mm. Detected 432 signed
+    coordinate changes and 268 face or next-edge redirects with
+    converter offsets and references held fixed. The compact scalar
+    2e13ff is interpreted here as the double immediately below 5,
+    consistent with the converted corners, not a general decoding rule.
+  - A diagnostic 96-segment semicircle and three straight sides
+    produced 396 triangles through the current Rust mesh decoder,
+    with 1,188 uniquely reverse-paired directed sides, outward normals
+    and polygonal area and volume within 0.001 mm² and mm³ respectively.
+    No measurement source. This does not exercise the Creo tab loader.
+  - Across bars 1–6, compared saved volume, area, mass, centroid and
+    nine matrix entries with rectangle and half-disc integrals. The
+    observed matrix fits raw mass second moments about the model
+    origin, not a conventional inertia tensor. Scalar prefixes were
+    fitted to these examples. An initial absolute comparison failed:
+    volume residuals reach 0.000026 mm³ and the nominally zero XY
+    entry reaches 0.00000225 kg·mm². Scaling by the respective scalar,
+    65 mm for centroid and mass × (65 mm)² for moments gives a maximum
+    residual below 0.000000052. All 43 alternative shapes, including
+    0.01 mm changes and the earlier rounded bar, exceeded 0.00015.
+    These are diagnostic comparisons, not accuracy guarantees.
+    Effective visibility and the saved display table remain unresolved.
 - **CAD-12 — Creo 9 thumbnail versus saved views (offline):** for the
   five single-protrusion bars, decoded nine scaled orthogonal view
   bases each. View 0 repeats its basis in the local, world and
