@@ -28,6 +28,9 @@ if(LIB3MF_CPP_INCLUDE AND LIB3MF_FOUND AND LIBZIP_FOUND)
 endif()
 
 if(BUILD_TESTING)
+    add_test(NAME cancel-running-import COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/watch_import.sh" $<TARGET_FILE:formatlas-step-mesh>)
+    set_tests_properties(cancel-running-import PROPERTIES TIMEOUT 15)
+
     add_executable(make-fixture make_fixture.cpp)
     target_compile_features(make-fixture PRIVATE cxx_std_17)
     target_include_directories(make-fixture SYSTEM PRIVATE "${OpenCASCADE_INCLUDE_DIR}")

@@ -32,22 +32,51 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <locale>
+#include <poll.h>
+#include <signal.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <type_traits>
+#include <unistd.h>
 
 namespace {
 constexpr std::size_t triangle_limit = 3'000'000;
 constexpr std::size_t vertex_limit = 4'500'000;
+
+// Linux sends SIGIO when the last writer of this dedicated pipe closes.
+// The tab never sends data. Stop even inside TransferRoots or a blocked
+// write, without making OCCT's single-threaded transfer pay for a thread.
+bool watch_tab() {
+    struct stat input{};
+    if (fstat(STDIN_FILENO, &input) != 0 || !S_ISFIFO(input.st_mode)) return false;
+    struct sigaction cancel{};
+    cancel.sa_handler = [](int) { std::_Exit(1); };
+    sigemptyset(&cancel.sa_mask);
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGIO);
+    const int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (flags == -1 || sigaction(SIGIO, &cancel, nullptr) != 0 ||
+        sigprocmask(SIG_UNBLOCK, &signals, nullptr) != 0 ||
+        fcntl(STDIN_FILENO, F_SETOWN, getpid()) == -1 ||
+        fcntl(STDIN_FILENO, F_SETFL, flags | O_ASYNC) == -1) return false;
+
+    // Arm first, then catch a tab already closed before registration.
+    pollfd tab{STDIN_FILENO, POLLIN, 0};
+    return poll(&tab, 1, 0) == 0;
+}
 
 template<class Visit>
 void for_each_face_mesh(const TopoDS_Shape& shape, Visit visit) {
@@ -513,7 +542,9 @@ void mesh_shape(const TopoDS_Shape& shape, const ModelFrame& frame, std::string_
 
 int main(int argc, char** argv) {
     int arg = 1;
-    const bool measure = arg < argc && std::string_view(argv[arg]) == "--measure";
+    const bool watch = arg < argc && std::string_view(argv[arg]) == "--watch";
+    if (watch) ++arg;
+    const bool measure = !watch && arg < argc && std::string_view(argv[arg]) == "--measure";
     if (measure) ++arg;
     const bool converted = argc >= 5 && argc <= 8 && std::string_view(argv[1]) == "--check-solids";
     const bool face_checks = converted && argc == 8;
@@ -522,12 +553,14 @@ int main(int argc, char** argv) {
     const std::string_view option = (freecad || argc - arg == 2) ? argv[arg++] : "";
     if (argc - arg != 1 || (!option.empty() && option != "--iges" && option != "--brep" && !freecad) ||
         (measure && (freecad || !std::filesystem::path(argv[arg]).is_absolute()))) {
-        std::cerr << "Usage: formatlas-step-mesh [--iges|--brep|--check-solids BODIES FACES [VOLUME_MM3 [BODY_CHECKS [FACE_CHECKS]]]] FILE\n"
+        std::cerr << "Usage: formatlas-step-mesh [--watch] [--iges|--brep] FILE\n"
+                  << "       formatlas-step-mesh --check-solids BODIES FACES [VOLUME_MM3 [BODY_CHECKS [FACE_CHECKS]]] FILE\n"
                   << "       formatlas-step-mesh --measure [--iges|--brep] ABSOLUTE_FILE\n"
-                  << "       formatlas-step-mesh --freecad DIR\n";
+                  << "       formatlas-step-mesh [--watch] --freecad DIR\n";
         return 2;
     }
     try {
+        if (watch && !watch_tab()) return 1;
         std::cout.imbue(std::locale::classic());
         const char* path = argv[arg];
         TopoDS_Shape shape;
