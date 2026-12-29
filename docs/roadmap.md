@@ -1181,6 +1181,36 @@ Keep measurement pins temporary and tab-local by default.
   cases, 2,928 block-boundary checks and 36 signed-zero cases.
   Four broken variants detected. All 125 background loader outcomes
   held; all 532 package tests passed. No desktop or whole-application speed claim.
+- **CAD-10 — cancel running imports (#210):** closing a loading STEP,
+  IGES, BREP or FreeCAD tab closes its dedicated pipe. The Linux helper
+  watches it during Open Cascade calls and blocked writes. This does
+  not stop reading a cache hit or extracting FreeCAD data before import.
+  Rebuild the native helper for manual installations.
+
+  On 5,119 generated cylinders, the old helper finished 46,659,811 bytes
+  3.71 s after the tab pipe closed at the end of input. Six watched
+  imports exited without output in 3.66–6.53 ms. Five instrumented
+  transfer checkpoints and three blocked writes also stopped. Removing
+  the notification made the blocked-manifest regression time out.
+  In four sets of twelve helpers, 32 cancellations left the other 16
+  readers able to report their own input error. Dropping eight loading
+  tabs during file access left no cache entries; a concurrent tab
+  finished. Reopening the last cancelled file read the source once,
+  then hit the cache with identical vertex and index arrays.
+  Matched 20 packets with and without watching against the old helper,
+  rejected all 20 preclosed pipes and matched three measurement sessions.
+  Passed 40 native tests, 259 Rust and 286 Python package tests and
+  all 125 loader outcomes. No GUI during recovery.
+
+  **Cold loading remains open.** TransferRoots took 3.34 of 3.65 s
+  on the 5,119 placements, versus 49 ms writing vertices. Changing
+  allocators gave mixed or slower results (jemalloc 3.55 → 4.16 s).
+  Even a watcher thread joined before transfer slowed the 3,500-part
+  case. Replaced the thread with pipe notifications. Six alternating
+  pairs gave median helper CPU times of 1.703 → 1.705 s on 3,500
+  placements and 3.555 → 3.586 s on 5,119. Wall times under concurrent
+  builds varied widely. The benefit is stopping abandoned work, not
+  accelerating successful transfers.
 - **CAD-11 — first-pick bounds (#174):** accumulate four lanes from
   each indexed vertex, discarding the normal lane before caching XYZ.
   Matched 16,640 synthetic boxes to the previous implementation.
@@ -2951,6 +2981,19 @@ passed 103 Rust, 20 Python and 23 native tests.
   them. FTC-07 also has 20 faces covering 2,560 triangles without
   analytic payloads in the display roster. Do not weld those seams
   or widen the normal test.
+- **CATIA FTC-08 seam ownership (offline):** the selected CGM shell and
+  CATMFBRP records account for all 270 display face IDs. The loops on
+  both sides of edges 696932 and 696605 reference quarter turns. The
+  two sphere sides repeat the same normal codes at all 11 stations.
+  Truncating the ideal 9° grid reproduces 18 of 18 interior cylinder
+  word pairs but only two on the spheres. All 14 discrepancies are
+  sphere-side. The binary64 carriers change expected directions by
+  at most 0.00000181 and leave all 14 failures. A common divisor cannot
+  fit the words at 63° (at least 32782.22) and 9° (at most 32750.37).
+  Neither an affine angle adjustment nor the tested triangle-normal
+  averages account for the differences. Exchanging the coincident
+  normals just moves the failures to the cylinder. FTC-06 CT5290 still
+  passes and FTC-08 remains refused.
 
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
