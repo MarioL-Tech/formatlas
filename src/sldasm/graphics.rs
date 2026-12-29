@@ -333,6 +333,27 @@ struct Mesh {
     indices: Vec<u32>,
 }
 
+// The strip decoder checks its leading normal. For layouts requiring
+// consistent winding, check all three corners both before and after packing.
+fn checked_normal(vertices: [(Vec3, Vec3); 3]) -> Option<DVec3> {
+    let [a, b, c] = vertices.map(|(p, _)| p.as_dvec3());
+    let normal = (b - a).cross(c - a);
+    vertices
+        .iter()
+        .all(|(_, n)| normal.dot(n.as_dvec3()) > 0.)
+        .then_some(normal)
+}
+
+fn check_packed_normals(geometry: &Geometry) -> Option<()> {
+    for triangle in geometry.indices.as_chunks::<3>().0 {
+        checked_normal(triangle.map(|i| {
+            let v = &geometry.vertices[i as usize];
+            (Vec3::from_slice(v), Vec3::from_slice(&v[3..]))
+        }))?;
+    }
+    Some(())
+}
+
 fn descriptor<'a>(
     input: &mut &'a [u8],
     width: usize,

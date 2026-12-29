@@ -327,6 +327,9 @@ The mesh must match the face count and bounds (within 0.001 mm), form
 one connected surface with opposite triangle edges paired, and agree
 with both area and signed volume within 0.1%. This is a display check,
 not an accuracy guarantee or a change to solid conversion tolerances.
+Each triangle must agree with all three corner normals, both in the
+saved coordinates and after packing for display. A triangle that
+collapses during packing fails this check.
 Limits: 64 MiB input, 32 MiB display stream and 100,000 triangles.
 
 ## Verification
