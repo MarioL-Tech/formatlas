@@ -2107,6 +2107,24 @@ passed 103 Rust, 20 Python and 23 native tests.
   not exercise the tab loader. Feature 79 has zero current and backup
   layer IDs. DispDataTable remains unreadable. Do not infer visibility
   from the active body or from agreement with the saved properties.
+- **CAD-12 — Creo 9 thumbnail versus saved views (offline):** for the
+  five single-protrusion bars, decoded nine scaled orthogonal view
+  bases each. View 0 repeats its basis in the local, world and
+  model-to-world arrays. Projected the analytic rounded bar using
+  those axes, fitting only a uniform pixel scale to 180 silhouette
+  widths. For bars 1, 3, 4 and 5, view 0 gave 0.186–0.358 pixel RMS
+  error; swapping the 30 and 45 mm center spacings gave at least
+  5.98 pixels. With centers from the image bounds, the largest
+  outline discrepancy at 3,600 directions was below 0.66 pixel.
+
+  Bar 2 is a counterexample. Its view 0 gave 42.26 pixels RMS
+  error, and none of its nine views gave less than 15.43. Yet its
+  7,951 foreground pixels exactly match bar 1 at green thresholds
+  58 through 61, despite 163 differing RGB pixels. The two view 0
+  bases differ; the other eight world matrices match. This does
+  not identify which representation is current. Do not use the
+  gallery as a visibility witness or a replacement for the saved
+  display table. No Creo 3D admission.
 - **CAD-12 — Creo 9 default body cross-check:** in the five candidates,
   the VisibGeom body ID matches both user and current defaults in
   Geomlists, the NeuPrtSld type-98 entry, the MdlStatus sorted body
