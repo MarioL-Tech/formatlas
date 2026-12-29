@@ -38,6 +38,28 @@ def tetrahedron(split=False, second=None):
     return shape, corners
 
 
+def partition():
+    _, corners = tetrahedron()
+    xyz = sorted({p for p, _ in corners})
+    geometry = dict(bodies=[dict(id=1, kind="solid")], regions=[dict(id=2, body=1, shells=[3])],
+                    shells=[dict(id=3, region=2)], faces=[], loops=[], edges=[], coedges=[],
+                    vertices=[dict(id=i, point=i) for i in range(4)],
+                    points=[dict(id=i, position=dict(zip("xyz", p))) for i, p in enumerate(xyz)])
+    for i in range(4):
+        geometry["faces"].append(dict(id=i, shell=3, loops=dict(loops=[i])))
+        ids = []
+        tri = [xyz.index(p) for p, _ in corners[3*i:3*i+3]]
+        for a, b in zip(tri, tri[1:]+tri[:1]):
+            key = min(a, b)*4+max(a, b)
+            if a < b:
+                geometry["edges"].append(dict(id=key, ends=dict(start=a, end=b)))
+            ids.append(len(geometry["coedges"]))
+            geometry["coedges"].append(dict(id=ids[-1], owner_loop=i, edge=key,
+                                            sense="forward" if a < b else "reversed"))
+        geometry["loops"].append(dict(id=i, face=i, boundary=dict(kind="ring", coedges=ids)))
+    return geometry
+
+
 class NxDisplay(unittest.TestCase):
     def test_only_one_complete_index(self):
         key = b"/Root/UG_PART/DisplayJT"
@@ -163,6 +185,59 @@ class NxDisplay(unittest.TestCase):
         # share a vertex but reaching one from the other leaves group 0.
         with self.assertRaises(ValueError):
             nx.mesh(shape, shuffled, [0, 1, 3, 2, 0], 2)
+
+    def test_connected_groups_must_still_match_partition_corners(self):
+        shape, corners = tetrahedron(split=True)
+        geometry = partition()
+        # Give one half of the split face to its neighbor. Both patches
+        # are still connected and the closed mesh itself hasn't changed.
+        groups = [0, 0, 1, 2, 3]
+        nx.mesh(shape, corners, groups, 2)
+        with self.assertRaises(ValueError):
+            nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
+
+    def test_partition_match_ignores_order_but_requires_unique_corners_and_neighbors(self):
+        shape, corners = tetrahedron(split=True)
+        geometry = partition()
+        groups = [3, 0, 0, 2, 1]
+        euler, pairs = nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
+        self.assertEqual(pairs, {(i, j) for i in range(4) for j in range(i+1, 4)})
+        nx.mesh(shape, corners, groups, euler, adjacency=pairs)
+        with self.assertRaises(ValueError):
+            nx.mesh(shape, corners, groups, euler, adjacency=pairs-{(0, 3)})
+        # A second station within tolerance makes the native corner ambiguous.
+        _, close = tetrahedron(True, (0.0005, 0, 0))
+        with self.assertRaises(ValueError):
+            nx.verify_body(geometry, dict(bodies=[1]), close, [3, 3, 0, 0, 2, 1])
+
+    def test_roundoff_copies_count_on_each_face_and_ring_uses_are_unique(self):
+        _, corners = tetrahedron()
+        geometry = partition()
+        corners[0] = ((0, 0, 1e-13), corners[0][1])
+        self.assertEqual(nx.verify_body(geometry, dict(bodies=[1]), corners, range(4))[0], 2)
+        ring = geometry["loops"][0]["boundary"]["coedges"]
+        ring.append(ring[0])
+        with self.assertRaises(ValueError):
+            nx.verify_body(geometry, dict(bodies=[1]), corners, range(4))
+
+    def test_isolated_loop_vertex_belongs_to_its_own_face(self):
+        _, corners = tetrahedron()
+        a, b, c = corners[:3]
+        center = ((3, 3, 0), a[1])
+        corners[:3] = [a, b, center, b, c, center, c, a, center]
+        geometry = partition()
+        geometry["points"].append(dict(id=4, position=dict(x=3, y=3, z=0)))
+        geometry["vertices"].append(dict(id=4, point=4))
+        loop = dict(id=4, face=0, boundary=dict(kind="vertex", vertex=4))
+        geometry["loops"].append(loop)
+        geometry["faces"][0]["loops"]["loops"].append(4)
+        groups = [0, 0, 0, 1, 2, 3]
+        self.assertEqual(nx.verify_body(geometry, dict(bodies=[1]), corners, groups)[0], 2)
+        loop["face"] = 1
+        geometry["faces"][0]["loops"]["loops"].remove(4)
+        geometry["faces"][1]["loops"]["loops"].append(4)
+        with self.assertRaises(ValueError):
+            nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
 
     def test_staggered_splits_keep_distinct_points_and_all_triangles(self):
         groups = [0, 0, 1, 1, 2, 3]

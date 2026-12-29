@@ -25,10 +25,10 @@ and measurements.
   around each vertex and the same Euler characteristic as the partition,
   both before and after packing. Each face group must also be connected
   through its own triangle edges. Sharing only a vertex or connecting
-  through a different group does not suffice. This does not establish
-  which native face owns a group. Adjacent faces may subdivide a common edge
-  differently: compare the segments within 0.00005 mm of the line, without
-  moving vertices, filling holes or altering the displayed triangles.
+  through a different group does not suffice. Adjacent faces may subdivide
+  a common edge differently: compare the segments within 0.00005 mm of the
+  line, without moving vertices, filling holes or altering the displayed
+  triangles.
 - Two long edges can overlap briefly when the two sides place their split
   points close together. For a comparison interval of 0.0001 mm or less,
   require reciprocal splits on nearly opposite edges, each over 500 times
@@ -36,10 +36,15 @@ and measurements.
   with transverse error at most 0.00001 mm. The same two face groups and
   four triangles must agree before and after packing. Actual saved and
   packed triangle edges must still exceed 0.0001 mm.
-- Require a corroborating partition with one shell, one face per display
-  group by count, and a display position within 0.001 mm of every decoded
-  vertex. This does **not** resolve the Parasolid deltas. Unselected plain
-  body images are not substitutes for the display or the partition.
+- Require a corroborating partition with one shell. Match each partition
+  vertex to one distinct display position within 0.001 mm, comparing
+  roundoff-level duplicates as for seams. Match each group to one face
+  by its complete set of partition vertices, including isolated loop
+  vertices at poles. The sets must be nonempty and unique. Require
+  the same neighboring face pairs in the partition and both display
+  seam graphs. This checks incidence, not the exact trims, persistent
+  face IDs or which Parasolid deltas apply. Unselected plain body
+  images are not substitutes for the display or the partition.
 
 ## Parts with cached bodies before the partition
 
