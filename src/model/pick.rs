@@ -4,21 +4,71 @@ use glam::{DVec3, Vec3, Vec4};
 
 use crate::{cad_renderer::explode, mesh_files::ray_triangle, step::Geometry};
 
-const BLOCK: usize = 3 * 256;
+const BATCH: usize = 3 * u64::BITS as usize;
+const BATCHES: usize = 4;
+const BLOCK: usize = BATCH * BATCHES;
 
 // One immutable mesh per panel. Cache only original coordinates, not
 // visibility or exploded positions, and build blocks on the pick worker.
 #[derive(Default)]
-pub(super) struct Bounds(OnceLock<Vec<OnceLock<[Vec3; 2]>>>);
+pub(super) struct Bounds(OnceLock<Vec<OnceLock<Block>>>);
+
+struct Block {
+    bounds: [Vec3; 2],
+    groups: OnceLock<Box<Groups>>,
+}
+
+// Group triangles by the octant of their first point, but bound all
+// three points. A triangle can extend well outside its chosen octant.
+// One bit per triangle lets us merge hits in the original draw order.
+struct Groups {
+    boxes: [[Vec3; 2]; 8],
+    members: [[u64; BATCHES]; 8],
+}
+
+impl Groups {
+    fn new(model: &Geometry, block: usize, center: Vec3) -> Self {
+        let mut groups = Self {
+            boxes: [[Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)]; 8],
+            members: [[0; BATCHES]; 8],
+        };
+        let start = block * BLOCK;
+        let end = start + BLOCK;
+        let (triangles, _) = model.indices[start..end].as_chunks::<3>();
+        for (i, &ids) in triangles.iter().enumerate() {
+            let points = ids.map(|id| Vec3::from_slice(&model.vertices[id as usize]));
+            let k = points[0].cmpgt(center).bitmask() as usize;
+            groups.members[k][i / 64] |= 1 << (i % 64);
+            let [low, high] = &mut groups.boxes[k];
+            for point in points {
+                *low = low.min(point);
+                *high = high.max(point);
+            }
+        }
+        groups
+    }
+
+    fn candidates(&self, transform: Vec4, origin: DVec3, direction: DVec3) -> [u64; BATCHES] {
+        let mut bits = [0; BATCHES];
+        for (i, &bounds) in self.boxes.iter().enumerate() {
+            if bounds[0].x <= bounds[1].x && intersects(bounds, transform, origin, direction) {
+                for (word, members) in bits.iter_mut().zip(self.members[i]) {
+                    *word |= members;
+                }
+            }
+        }
+        bits
+    }
+}
 
 impl Bounds {
-    fn block(&self, model: &Geometry, block: usize) -> [Vec3; 2] {
+    fn block(&self, model: &Geometry, block: usize) -> &Block {
         let boxes = self.0.get_or_init(|| {
             (0..model.indices.len().div_ceil(BLOCK))
                 .map(|_| OnceLock::new())
                 .collect()
         });
-        *boxes[block].get_or_init(|| {
+        boxes[block].get_or_init(|| {
             // Load XYZ and the first normal component together so the
             // min/max loop can use packed lanes. Never keep the normal.
             let mut low = Vec4::splat(f32::INFINITY);
@@ -29,9 +79,23 @@ impl Bounds {
                 low = low.min(p);
                 high = high.max(p);
             }
-            [low.truncate(), high.truncate()]
+            Block {
+                bounds: [low.truncate(), high.truncate()],
+                groups: OnceLock::new(),
+            }
         })
     }
+}
+
+fn selected(mut mask: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let i = mask.trailing_zeros();
+        mask &= mask - 1;
+        Some(i as usize)
+    })
 }
 
 fn intersects([low, high]: [Vec3; 2], transform: Vec4, origin: DVec3, ray: DVec3) -> bool {
@@ -75,9 +139,9 @@ pub(super) fn occurrence(
     let (origin, direction) = (origin.as_dvec3(), direction.as_dvec3());
     // Gather a batch before testing rays so scattered vertex reads can
     // overlap instead of waiting on the preceding triangle's branches.
-    const BATCH: usize = 3 * 64;
     let mut positions = [Vec3::ZERO; BATCH];
     let all = 0..model.indices.len();
+    let mut scanned = 0;
     let mut closest = 1.0;
     let mut element = None;
     let ranges = visible.unwrap_or(std::slice::from_ref(&all));
@@ -91,31 +155,63 @@ pub(super) fn occurrence(
             if cancelled() {
                 return None;
             }
-            if model.indices.len() >= BLOCK * 16
-                && !intersects(bounds.block(model, block), transform, origin, direction)
-            {
-                continue;
-            }
             let offset = range.start.max(block * BLOCK);
             let end = range.end.min((block + 1) * BLOCK);
-            for (batch, chunk) in model.indices[offset..end].chunks(BATCH).enumerate() {
-                let points = &mut positions[..chunk.len()];
-                for (p, &index) in points.iter_mut().zip(chunk) {
-                    *p = Vec3::from_slice(&model.vertices[index as usize]);
+            let mut candidates = [u64::MAX; BATCHES];
+            if model.indices.len() >= BLOCK * 16 {
+                let entry = bounds.block(model, block);
+                let bbox = entry.bounds;
+                if !intersects(bbox, transform, origin, direction) {
+                    continue;
                 }
-                let (triangles, _) = points.as_chunks::<3>();
-                for (i, &triangle) in triangles.iter().enumerate() {
+                // Coherent meshes usually need only a few blocks. Pay for
+                // finer bounds only on long scans, and only for full blocks
+                // so a mask never crosses a visibility or placement boundary.
+                scanned += end - offset;
+                if scanned >= BLOCK * 64 && end - offset == BLOCK {
+                    let groups = entry.groups.get_or_init(|| {
+                        Box::new(Groups::new(model, block, (bbox[0] + bbox[1]) * 0.5))
+                    });
+                    candidates = groups.candidates(transform, origin, direction);
+                }
+            }
+            for (batch, chunk) in model.indices[offset..end].chunks(BATCH).enumerate() {
+                let bits = candidates[batch];
+                if bits == 0 {
+                    continue;
+                }
+                let mut test = |i: usize, triangle: [Vec3; 3]| {
                     let vertices =
                         triangle.map(|p| ((p + transform.truncate()) * transform.w).as_dvec3());
                     let Some((t, point)) = ray_triangle(origin, direction, vertices, closest)
                     else {
-                        continue;
+                        return;
                     };
                     if plane.dot(point.as_vec3().extend(1.0)) > 0.0 {
-                        continue;
+                        return;
                     }
                     closest = t;
                     element = Some(offset + batch * BATCH + i * 3);
+                };
+                if bits == u64::MAX {
+                    let points = &mut positions[..chunk.len()];
+                    for (p, &index) in points.iter_mut().zip(chunk) {
+                        *p = Vec3::from_slice(&model.vertices[index as usize]);
+                    }
+                    let (triangles, _) = points.as_chunks::<3>();
+                    for (i, &triangle) in triangles.iter().enumerate() {
+                        test(i, triangle);
+                    }
+                } else {
+                    let (triangles, _) = positions.as_chunks_mut::<3>();
+                    let (ids, _) = chunk.as_chunks::<3>();
+                    for i in selected(bits) {
+                        triangles[i] =
+                            ids[i].map(|j| Vec3::from_slice(&model.vertices[j as usize]));
+                    }
+                    for i in selected(bits) {
+                        test(i, triangles[i]);
+                    }
                 }
             }
         }
@@ -224,11 +320,11 @@ mod tests {
         }
         let cache = Bounds::default();
         assert_eq!(
-            cache.block(&model, 0),
+            cache.block(&model, 0).bounds,
             [Vec3::new(-0.75, -0.5, 0.25), Vec3::new(0.75, 0.5, 0.25)]
         );
         assert_eq!(
-            cache.block(&model, 1),
+            cache.block(&model, 1).bounds,
             [Vec3::new(-0.625, -0.5, -0.5), Vec3::new(0.875, 0.5, -0.5)]
         );
     }
@@ -334,6 +430,42 @@ mod tests {
         assert_eq!(pick(0.5, Some(second)), Some(2));
         assert_eq!(pick(0.5, Some(&[])), None);
         assert!(click(&model, 0., None, Vec4::ZERO).is_some());
+    }
+
+    #[test]
+    fn scattered_blocks_keep_draw_order_and_bound_whole_triangles() {
+        let last = 64 * BLOCK / 3 - 1;
+        let mut triangles: Vec<_> = (0..=last)
+            .map(|i| triangle(if i % 2 == 0 { -0.9 } else { 0.9 }, -0.75))
+            .collect();
+        // Two coplanar hits in opposite octants, across a batch boundary.
+        // Neither first vertex is on the ray. A nearer hit can be clipped.
+        triangles[last - 64] = triangle(0., 0.);
+        triangles[last - 64].swap(0, 1);
+        triangles[last - 63] = triangle(0., 0.);
+        triangles[last] = triangle(0., 0.5);
+        let model = geometry(&triangles);
+        let bounds = Bounds::default();
+        let pick = |visible, plane| {
+            occurrence(
+                &model,
+                &bounds,
+                visible,
+                (2. * Vec3::Z, -4. * Vec3::Z),
+                plane,
+                None,
+                || false,
+            )
+        };
+        assert_eq!(pick(None, Vec4::ZERO), Some(last + 1));
+        let block = bounds.0.get().unwrap().last().unwrap().get().unwrap();
+        assert!(block.groups.get().is_some());
+        assert_eq!(pick(None, Vec4::Z), Some(last - 63));
+        let subset = (last - 63) * 3..last * 3;
+        assert_eq!(
+            pick(Some(std::slice::from_ref(&subset)), Vec4::ZERO),
+            Some(last - 62)
+        );
     }
 
     #[test]
