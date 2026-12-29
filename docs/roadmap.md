@@ -772,6 +772,19 @@ Keep measurement pins temporary and tab-local by default.
   volume (96 mm³) and restored the prior CSV exactly on exit. All
   125 file-job outcomes held and 514 package tests passed. Live
   button interaction and wrapping still await desktop recovery.
+- **CAD-11 — ordered match isolation (#196):** consume sorted hits
+  once, including group hits before skipping groups. Reserve space
+  for at most the unmatched rows. On 5,119 leaves, isolating 2,559
+  matches took 203–211 µs instead of 314–374 µs across three runs
+  (median batches, optimized extracted action, concurrent build
+  load). Two matches took 184–200 µs instead of 266–277 µs. Not a
+  redraw or whole-click benchmark. Verified 4,170 generated cases
+  through depth 32, including three incorrect variants. The 125
+  file jobs, 356 changes, 1,684 no-ops and 28 nested STEP sums and
+  CSV restorations still passed. A separate generated STEP with
+  alternating occurrence names exercised five real changes and 115
+  no-ops on 4,500 cylinders (1,116,000 triangles). All 519 package
+  tests passed. No GUI checks during recovery.
 - **CAD-11 — Show matches (#188):** restore a nonempty proper subset
   of hidden leaves from Hidden only results across the loaded tree.
   Ignore context groups and preserve the query and folds. Compared 306
