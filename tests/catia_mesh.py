@@ -598,6 +598,17 @@ class SavedDisplay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(reader.allocation_records(altered, 4))
 
+    def test_r21_counts_records_not_address_steps(self):
+        records = b"\xb2\x03\x27\x01\x05x\xb3\x13\x5b\x02\x04\xfeab"
+
+        def geometry(count):
+            return bytes(49) + b"\xb5\x77\x18" + pack("<H13xI", count, len(records)) + records
+
+        self.assertEqual([a for a, *_ in reader.allocation_records(geometry(2), 71)], [1, 255])
+        for count in (0, 1, 3, 255, 258):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                list(reader.allocation_records(geometry(count), 71))
+
     def test_pad_roster_matches_all_identifiers_not_just_box_and_count(self):
         bounds = pack("<6f", -1, 1, -3, 3, 0, 1)
         records = bytearray()
@@ -620,8 +631,10 @@ class SavedDisplay(unittest.TestCase):
                 append(0x5d)
                 surf.extend(pack("<BI2x", 0x54, i))
         append(0x5b, b"\x81\x04\x6c\1\0\0\0\1" + bounds + b"\xff\xff", 0x13)
-        data = bytes(67) + pack("<I", len(records)) + records + bytes(91)
+        data = bytes(49) + b"\xb5\x77\x18" + pack("<H13xI", 31, len(records)) + records + bytes(91)
         reader.pad_roster(data, 31, surf, bounds)
+        with self.assertRaises(ValueError):
+            reader.pad_roster(data[:52] + pack("<H", 32) + data[54:], 31, surf, bounds)
         for offset in (14, 14+6*47+1, 14+6*47+12*9+1):
             bad = surf.copy()
             bad[offset] += 32
