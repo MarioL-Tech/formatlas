@@ -3532,6 +3532,31 @@ passed 103 Rust, 20 Python and 23 native tests.
   Six of eleven NIST parts and the supplied part still open. Case 43
   also has two different cylinder intersections and remains refused.
   No graphical verification during recovery.
+  - **Case 43 area discrepancy (offline):** the two failures are
+    0.127 mm radius cylindrical faces 304 and 4, bounded by fitted
+    curves 278 and 96. At 4,097 parameters per edge, the CADIR
+    cubics match each other after reflection and reversal within
+    6e−15 mm and the OCCT space curves within 5e−15 mm. Both OCCT
+    face areas are 0.009770499121 mm². Independently integrating
+    the radially projected cubic gives 0.009770499330 mm² for each;
+    intersecting the ideal cylinders gives 0.009770923156 mm².
+    These are different boundaries.
+  - cadmpeg 0.7.11 reports 0.009769091983 and 0.009770751300 mm².
+    Reversing just the cylinder axes in diagnostic CADIR copies
+    swaps the readings without changing the physical surfaces.
+    With axial position x measured from the circular end, the model
+    ∫ρ(x−b) dθ + r b π/2 reproduces both readings within 1e−15 mm²:
+    ρ is the cubic's distance to the axis, r the cylinder radius,
+    and b the minimum axial station in the chosen direction expressed
+    in the original coordinates (0 or 0.05788234244 mm). Using r
+    throughout instead removes that dependence. Checked 16- and
+    32-point Gauss integration on each of four spans and 12 further
+    signed control edits. This models observed results, not a source
+    code attribution. Across 176 cylindrical faces in the 27 supported
+    IPT controls, the largest axis-reversal change was 1.69 ppm
+    (case 42), versus about 170 ppm here. Neither a different axis
+    nor an ideal trim is a substitute for the required per-face
+    agreement. No tolerance or reader change.
 - **[Inventor slide boot](inventor.md#slide-boot-with-circular-folds)
   (#172).** In cadmpeg 0.7.11,
   `region/periodic.rs` tests apex membership using the face allowance
