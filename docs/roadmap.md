@@ -816,6 +816,29 @@ Keep measurement pins temporary and tab-local by default.
   19/10 at offsets 23/24 and complete boundaries, even though only
   the latter appears in the nested assembly scene. Neither graphics
   completeness nor those bytes resolve the visibility difference.
+  - **Graphics body ownership (offline, after #197):** 64 of 68 public
+    IPTs supplied a CADIR within the diagnostic's 64 MiB limit. In
+    all 66 graphics body records the word at byte 19 matched the
+    wrapper's source index and the word 12 bytes before the end matched
+    its linked kernel entity ID and ASM body key. These pairs are local:
+    eight parts share (2, 0). Do **not** generalize the tail to body
+    sets. On the X430 cover and screw, the pair (19, 18) selects the
+    result set and the source/result links' shared `selection_source`
+    (cadmpeg Inventor notes §13.9). The actual sheet key is 1, not 18.
+    Matched all 727 native face keys to their graphics parents across
+    the ten HaptHexa parts, including both sheets. Rejected 1,248
+    individual bit changes to the node, parent and tail fields.
+  - **Rear exhaust manifold:** compared separately supplied IPTs with
+    the saved IAM, checking both database and document IDs without
+    following references. The assembly's local triangle multisets
+    matched the manifold solid (key 1507, 29 faces, 12,138 triangles)
+    and seal (key 32, one face, 2,134 triangles) at exact positions
+    with winding preserved. None of the 66 triangles from the three
+    sheet faces (key 1506, node 144) appeared. The sheet wrapper lacks
+    flag 0x4000 while the two solid wrappers have it. All three report
+    face visibility state zero. This corroborates what the assembly
+    saved, not the standalone part's effective visibility, latest
+    revision or a universal flag rule. No reader change.
 
 - **CAD-11 — Exit isolation (#144):** keep one tab-local return point
   across successive Isolate actions. Restore the earlier visible ranges
