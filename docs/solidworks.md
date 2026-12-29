@@ -297,9 +297,20 @@ properties. The same solid and individual face checks apply, including
 the 0.001 mm bounds limit. If conversion fails, version 11000 can still
 show an independently checked saved mesh. Version 10000 cannot.
 
-Verified the version-10000 BALL-E servo arm (11 faces) and a version-11000
-robot base (25 faces). The base's stored mesh misses the solid bounds by
-0.216 mm. It still fails the mesh check; the converted solid passes.
+For version 10000, the verified servo arms have three or four
+sketch/extrusion pairs. The eight- and nine-record visual tables must
+identify the sketches, origin and three reference planes by ID and
+creation stamp. Formatlas checks the feature names and kinds against
+the keyword catalog, compares both header logs and matches each pair
+to the active configuration's resolved history. A table of the same
+length can name a cut in place of a sketch. These checks are specific
+to the observed layouts, not a feature rebuild.
+
+The three-sketch arm has 97 faces, including a 20-repeat socket and
+six holes along the arm. The four-sketch BALL-E arm has 11 faces.
+The version-11000 robot base has 25 faces. Its stored mesh misses the
+solid bounds by 0.216 mm. It still fails the mesh check; the converted
+solid passes.
 The version-11000 robot arm link uses a separate 12-record state. Its
 two warnings must concern the edge list and reference face of the same
 chamfer. The saved solid has 16 trims on 15 surfaces, including two

@@ -192,6 +192,9 @@ fn members(
     let mut seen_display = false;
     let mut model_stamps = Vec::new();
     let mut headers = Vec::new();
+    let mut keywords = Vec::new();
+    let mut part_configs = Vec::new();
+    let mut resolved = Vec::new();
     let mut visuals = Vec::new();
     let mut configs = Vec::new();
     let mut config_headers = Vec::new();
@@ -242,6 +245,12 @@ fn members(
             model_stamps.push((payload, h));
         } else if matches(b"Header2") {
             headers.push((payload, h));
+        } else if check_part.is_some() && matches(b"swXmlContents/KEYWORDS") {
+            keywords.push((payload, h));
+        } else if check_part.is_some() && matches(b"Contents/Config-0") {
+            part_configs.push((payload, h));
+        } else if check_part.is_some() && matches(b"Contents/Config-0-ResolvedFeatures") {
+            resolved.push((payload, h));
         } else if matches(b"ThirdPtyStore/VisualStates") {
             visuals.push((payload, h));
         } else if matches(b"Contents/CMgr") {
@@ -307,6 +316,11 @@ fn members(
     let xml = xml?;
     // Missing or damaged stamps invalidate only the dependent mesh, not
     // the assembly inventory or unrelated embedded documents.
+    let single = |entries: &[(&[u8], &[u8])], limit| {
+        let [(payload, h)] = entries else { return None };
+        inflate(payload, h, limit)
+    };
+    let mut part_header = None;
     let stamps = (|| {
         if with_image && (!imports.is_empty() || !face_members.is_empty()) {
             return None;
@@ -350,6 +364,8 @@ fn members(
                     header_tag: long(suffix, 30),
                     data: inflate(payload, h, 64 * 1024)?,
                 });
+            } else if check_part.is_some() {
+                part_header = Some(header);
             }
         }
         // Independent of the linked 11000 layout and of standalone parts.
@@ -358,10 +374,6 @@ fn members(
             if *version != 11000 || !with_image || embedded_part {
                 return None;
             }
-            let single = |entries: &[(&[u8], &[u8])], limit| {
-                let [(payload, h)] = entries else { return None };
-                inflate(payload, h, limit)
-            };
             let header = single(&headers, MIB)?;
             let config_model = single(&model_headers, MIB)?;
             let manager = single(&config_headers, 1024)?;
@@ -421,7 +433,19 @@ fn members(
             if embedded_part || saved.root == 0 {
                 return None;
             }
-            super::graphics::part::single_state(&inflate(payload, h, 64 * 1024)?, stamp.version)
+            let (layout, features) =
+                super::graphics::part::read_state(&inflate(payload, h, 64 * 1024)?, stamp.version)?;
+            if layout == PartLayout::Sketch(10000) {
+                super::graphics::part::history::check(
+                    &features,
+                    part_header.as_deref()?,
+                    &single(&part_configs, MIB)?,
+                    &single(&keywords, 64 * 1024)?,
+                    &single(&resolved, MIB)?,
+                    saved,
+                )?;
+            }
+            Some(layout)
         };
         // The extra 11000 conversion needs identical document and active
         // configuration headers. Older display checks remain independent.
