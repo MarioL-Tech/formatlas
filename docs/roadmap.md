@@ -3320,6 +3320,31 @@ passed 103 Rust, 20 Python and 23 native tests.
   the two cylinder areas differ from the source by 7.05 and 8.70 ppm.
   This comparison explains neither trim exactly and cannot substitute
   for agreement between the actual stored and transferred solids.
+  - **Tee handle trim discrepancy (offline, after #201):** fresh
+    cadmpeg 0.7.11 CADIR and STEP agree on all 50 control points and
+    54 expanded knots of the cached cubic intersection. Evaluating it
+    at 32,769 parameters agreed with the OCCT 7.9.3 space curve within
+    3e−14 mm. That curve does not lie on both supporting cylinders.
+    For the decoded binary64 values, bounded squared radial distance
+    on all 24 spans using exact rational degree-six Bernstein
+    coefficients and subdivision. Maximum radial errors are between
+    0.002677 and 0.002678 mm on the stem and between 0.002368 and
+    0.002372 mm on the crossbar. Both exceed the transferred edge's
+    0.002280 mm rounded-up tolerance, though each is below the
+    procedural curve cache's 0.0040933 mm fit tolerance.
+  - Independently integrated the two OCCT surface trims. Their net
+    Y flux mismatch has magnitude 0.0338041 mm². Changing only the
+    divergence reference from Y = 0 to 50.8 mm changes volume from
+    74,544.808164 to 74,545.380580 mm³. The boundary calculation
+    reproduced OCCT face sums at four reference points within
+    0.000001 mm³. The ideal cylinder intersection was invariant;
+    the 25 supported STEP-based public IPT controls varied by at most
+    0.109 ppm on the same Y sweep versus 7.679 ppm for the tee.
+    These fixed offsets are a diagnostic, not a general threshold.
+    Production misses the source volume limit by 0.003092 mm³;
+    tightening quadrature did not resolve it. A different reference
+    could pass despite the same inconsistent trims. Keep the refusal.
+    This does not reconstruct the source volume algorithm.
 - **CAD-12 — [Twin-pin Inventor sensor](inventor.md#twin-pin-sensor)
   (#171):** the one
   formula mismatch is d6, parameter 103. Its model and nominal values
