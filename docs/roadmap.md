@@ -3360,6 +3360,31 @@ passed 103 Rust, 20 Python and 23 native tests.
   body show/hide rule. The ring lacks an explicit solid-body entry in
   VisualStates. Keep refusing it; no reader or desktop change.
 
+- **CAD-12 — FTC-11 section versus body visibility:** the extra 531
+  bytes in MBD_B are four class references and a 523-byte section
+  payload. Two named section views repeat it except for four bytes.
+  All three identify Top Plane (feature 3 and creation stamp); its
+  transform agrees with the resolved plane and its axes with the
+  lightweight plane. All 336 single-byte identity and transform edits
+  failed. MBD_A has zero sections.
+
+  Projected the 3,550 saved triangles using each named camera, fitting
+  uniform scale and translation to the corresponding embedded image's
+  yellow-brown pixel bounds. The projected masks cover all 18,781 such
+  pixels in A and 8,143 in B. Swapping cameras and refitting missed
+  17,398 and 4,738 respectively. At A's fitted scale and position,
+  keeping either half at Top Plane misses over 9,000 pixels. In B
+  either half, the full mesh and just the outer two faces give the
+  same 8,873-pixel mask. The silhouette alone cannot distinguish them.
+
+  B's predicted cut has 105 segments. After excluding a two-pixel
+  border, 2,096 of 2,124 pixels match RGB (163,163,83) within one
+  level per channel. Horizontal and vertical scans agreed at all
+  eleven tested offsets. Moving the plane ±5 mm raised mismatches
+  from 28 to 156, but ±1 mm still gave 28. This corroborates the
+  saved pictures, not precise section placement, the native show/hide
+  rule or the currency of a cached image. No production admission.
+
 - **CAD-12 — converter comparison:** sandboxed cadmpeg 0.7.11 and
   0.7.12 measurements on all 19 NIST parts below agreed on body and
   face counts, available area and volume to seven decimal places,
