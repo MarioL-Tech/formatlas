@@ -391,8 +391,9 @@ NX previews need the same cadmpeg, Python 3 and Bubblewrap, plus
 For older imported SOLIDWORKS parts, keep `tools/solidworks_import.py`,
 `tools/solidworks_visual.py` and `tools/solidworks_contacts.py` beside
 the helper. These verify the saved body and its display, not a feature rebuild.
-For Inventor `.ipt` parts, keep `tools/inventor_blends.py` next to the
-preview helper for the extra blend and scale checks.
+For Inventor `.ipt` parts, install the `tools/inventor_*.py` modules
+beside the preview helper. It needs the complete set even when only
+one part layout is in use.
 For `.iam`, also install Python `olefile` (tested with 0.47) for the
 helper's interpreter and keep `tools/inventor_assembly.py`,
 `tools/inventor_flat.py`, `tools/inventor_nested.py` and

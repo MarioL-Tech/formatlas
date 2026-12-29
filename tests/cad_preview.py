@@ -879,6 +879,31 @@ class ConversionTests(unittest.TestCase):
             with patch.dict(target, change):
                 self.assertFalse(supported(self.report, "ipt"))
 
+    def test_bell_candidate_requires_six_exact_curve_slots_and_eight_bound_states(self):
+        self.inventor()
+        self.step.update(PLANE=12, CYLINDRICAL_SURFACE=6, CONICAL_SURFACE=8, CIRCLE=25, LINE=15,
+                         B_SPLINE_CURVE_WITH_KNOTS=6, ADVANCED_FACE=26, EDGE_LOOP=43, EDGE_CURVE=54,
+                         ORIENTED_EDGE=108, VERTEX_POINT=39)
+        self.model.update(faces=26, edges=54, vertices=39, loops=43, coedges=108, surfaces=26,
+                          curves=46, points=39, pcurves=0, procedural_curves=6, procedural_surfaces=0)
+        self.model.update({"native.inventor.feature_history_states": 8, "native.inventor.history_states": 8,
+                           "native.inventor.pm_dc_pattern_features": 1, "native.inventor.pm_graphics_faces": 80})
+        warnings = []
+        for namespace, name, severity, kind in helper["INVENTOR_ROD"] | {
+                ("inventor", "feature.circular-pattern-operands-native", "warning", "feature_history_retained")}:
+            item = loss(namespace, name, severity)
+            item["code"]["value"]["kind"] = kind
+            warnings.extend([item]*(8 if name == "feature.result-body-assumed" else 1))
+        self.source["losses"] = warnings
+        self.assertTrue(supported(self.report, "ipt"))
+        for target, change in [(self.source, dict(losses=warnings[:-1])),
+                               (self.step, dict(CONICAL_SURFACE=7)), (self.step, dict(VERTEX_LOOP=1)),
+                               (self.model, dict(procedural_curves=5)),
+                               (self.model, {"native.inventor.history_states": 9}),
+                               (self.model, {"native.inventor.pm_dc_pattern_features": 0})]:
+            with patch.dict(target, change):
+                self.assertFalse(supported(self.report, "ipt"))
+
     def test_cover_round_uses_the_concave_quarter_not_a_full_torus(self):
         support = dict(center=dict(x=1, y=2, z=3), axis=dict(x=0, y=0, z=-1),
                        ref_direction=dict(x=-1, y=0, z=0), major_radius=5, minor_radius=-1)

@@ -80,6 +80,7 @@
             ${p.python3}/bin/python3 -I tests/solidworks_visual.py
             ${p.python3}/bin/python3 -I tests/solidworks_contacts.py
             ${p.python3}/bin/python3 -I tests/inventor_assembly.py
+            ${p.python3}/bin/python3 -I tests/inventor_bell.py
             ${p.python3}/bin/python3 -I tests/inventor_boot.py
             ${p.python3}/bin/python3 -I tests/inventor_button.py
             ${p.python3}/bin/python3 -I tests/inventor_button_history.py

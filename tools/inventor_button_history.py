@@ -37,27 +37,28 @@ def placed(value):
     return dict(after=[], inputs=[], resolved=value, resolved_in={})
 
 
-def current_history(design, native, body, product, feat):
+def current_history(design, native, body, product, feat, *, members=TIMELINE, ordinals=ORDINALS,
+                    identifiers=IDENTIFIERS, steps=range(12, 20)):
     after = {i: tag("after", tag("feature", feat(i))) for i in range(12, 21)}
     name = lambda i: f"inventor:history:state#{i}"
     ev = lambda i: f"inventor:design:evaluation#{i}"
-    states = [dict(id=name(i), ordinal=i, identifier=j) for i, j in zip(ORDINALS, IDENTIFIERS)]
+    states = [dict(id=name(i), ordinal=i, identifier=j) for i, j in zip(ordinals, identifiers, strict=True)]
     require(native["history_states"] == sorted(states, key=lambda s: s["id"]))
     scope, = design["scopes"]
     timeline = "inventor:document:timeline#root"
     require(design["containers"] == [tag("ordered", dict(id=timeline, kind="timeline", folders=[],
-                members=[tag("feature", feat(i)) for i in TIMELINE], rollback={"kind": "end"}))]
+                members=[tag("feature", feat(i)) for i in members], rollback={"kind": "end"}))]
             and scope == dict(definition=product, roots=[timeline], occurrences={}, unproduced=[],
                               active_arrangements=[], current=[dict(at=after[20], bodies=[body], poses=[],
-                              status="current", native_ref=name(14))]))
+                              status="current", native_ref=name(ordinals[-1]))]))
     # IR arrays sort by ID, but deltas undo edits from newest to oldest in
     # numeric state order. Check every hop, including the terminal current base.
     evaluations = design["evaluations"]
-    require([e["id"] for e in evaluations] == sorted(ev(i) for i in ORDINALS[:-1]))
+    require([e["id"] for e in evaluations] == sorted(ev(i) for i in ordinals[:-1]))
     by_id = indexed(evaluations)
-    for feature, (ordinal, newer) in enumerate(zip(ORDINALS, ORDINALS[1:]), 12):
+    for feature, ordinal, newer in zip(steps, ordinals[:-1], ordinals[1:], strict=True):
         entry = by_id[ev(ordinal)]
-        base = tag("current", after[20]) if newer == 14 else tag("evaluation", ev(newer))
+        base = tag("current", after[20]) if newer == ordinals[-1] else tag("evaluation", ev(newer))
         require(entry["native_ref"] == name(ordinal) and entry["scope"] == product
                 and entry["status"] == "current" and entry["of"] == tag("state", after[feature])
                 and entry["content"]["base"] == base)
