@@ -108,31 +108,56 @@ impl Tree {
         names.join(" / ")
     }
 
-    // Keep the path to each hit so identical children of repeated assemblies
-    // remain distinguishable. Rows are in depth-first order.
+    // Copies are in depth-first order. An ancestor at or before the last
+    // hit also contains that hit, so its path is already visible.
+    fn indexed_rows(&self, indices: &[usize], filter: Filter) -> crate::component_tree::SearchRows {
+        let mut visible = Vec::new();
+        let mut direct = Vec::new();
+        for &i in indices {
+            if !filter.matches(&self.rows[i]) {
+                continue;
+            }
+            let start = visible.len();
+            let mut current = Some(i);
+            while let Some(j) = current {
+                if direct.last().is_some_and(|&last| j <= last) {
+                    break;
+                }
+                visible.push(j);
+                current = self.rows[j].parent;
+            }
+            visible[start..].reverse();
+            direct.push(i);
+        }
+        crate::component_tree::SearchRows {
+            visible: visible.into(),
+            direct,
+        }
+    }
+
     pub fn matching_rows(&self, query: &str, filter: Filter) -> crate::component_tree::SearchRows {
+        use crate::component_tree::csv_number;
+
         let query = query.trim().to_lowercase();
-        let number = crate::component_tree::csv_number(&query);
-        let group = query
-            .strip_prefix("part")
-            .and_then(crate::component_tree::csv_number);
+        if let Some(number) = csv_number(&query) {
+            let index = number.checked_sub(1).filter(|&i| i < self.rows.len());
+            return self.indexed_rows(index.as_slice(), filter);
+        }
+        if let Some(group) = query.strip_prefix("part").and_then(csv_number) {
+            let copies = group
+                .checked_sub(1)
+                .and_then(|i| self.parts.get(i))
+                .map_or(&[][..], |part| &part.copies);
+            return self.indexed_rows(copies, filter);
+        }
         crate::component_tree::matching_rows(
             &self.rows,
             |row| row.depth,
-            |i, row| {
+            |_, row| {
                 filter.matches(row)
-                    && if let Some(target) = number {
-                        target == i + 1
-                    } else if let Some(group) = group {
-                        group
-                            .checked_sub(1)
-                            .and_then(|n| self.parts.get(n))
-                            .is_some_and(|part| part.copies.binary_search(&i).is_ok())
-                    } else {
-                        query.is_empty()
-                            || row.name.to_lowercase().contains(&query)
-                            || row.file.to_lowercase().contains(&query)
-                    }
+                    && (query.is_empty()
+                        || row.name.to_lowercase().contains(&query)
+                        || row.file.to_lowercase().contains(&query))
             },
         )
     }
@@ -1299,6 +1324,25 @@ mod tests {
         assert_eq!(browse.query, "Pin");
         assert_eq!(browse.collapsed.len(), 2);
         assert_eq!(tree.parts[0].copies.len(), 8);
+    }
+
+    #[test]
+    fn indexed_copies_share_context_only_between_included_hits() {
+        let xml = graph(3, 2, 0).replace(r#"id="103" swFileRef="2""#, r#"id="103" swFileRef="3""#);
+        let mut tree = parse(xml.as_bytes()).unwrap();
+        let copies = &tree.parts[0].copies;
+        assert_eq!(copies.len(), 8);
+        for &index in &[copies[1], copies[2], copies[3], copies[6]] {
+            tree.rows[index].hidden = true;
+        }
+        let hits = tree.matching_rows("part#1", Filter::Hidden);
+        assert_eq!(hits.direct, [copies[1], copies[2], copies[3], copies[6]]);
+        let scan = crate::component_tree::matching_rows(
+            &tree.rows,
+            |row| row.depth,
+            |i, row| row.hidden && copies.contains(&i),
+        );
+        assert_eq!(hits.visible, scan.visible);
     }
 
     #[test]
