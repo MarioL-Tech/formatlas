@@ -178,6 +178,10 @@ def allocation_boxes(data, slots):
 def allocation_records(data, pos):
     end = pos + le(data, pos-4)
     require(end <= len(data) and end-pos <= 2*1024*1024)
+    remaining = None
+    if pos == 71:  # V5R21: the count is independent of the sparse allocation addresses.
+        require(data[49:52] == b"\xb5\x77\x18" and pos < end)
+        remaining, = struct.unpack_from("<H", data, 52)
     address = 0
     while pos < end:
         tag, flag, kind = data[pos:pos+3]
@@ -195,6 +199,10 @@ def allocation_records(data, pos):
         address += step
         pos += width
         require(step and size and pos+size <= end)
+        if remaining is not None:
+            # Pad stops at the last body without advancing the iterator again.
+            remaining -= 1
+            require(remaining >= 0 and (remaining == 0) == (pos+size == end))
         yield address, flag, kind, pos, size
         pos += size
 
