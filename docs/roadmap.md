@@ -248,6 +248,25 @@ and pixels (104 pictures across originals). All 29 refusals retained
 the same STEP export guidance. This checks dispatch and consistency,
 not independent geometric accuracy, on-screen rendering or interaction.
 
+**NX seam contacts after #197 (offline).** Reopened NIST NX 1980
+CTC-01, -02, -03 and -05 with the pinned reader. Compared 37,776
+triangles before and after packing. Tested 345,156 and 350,089
+bounding-box candidate pairs respectively, excluding ordinary contact
+at shared vertices and edges. Found 2,556 and 2,114 additional contacts,
+including 473 and 188 transverse crossings. Packing removed 939 contact
+pairs and introduced 497 others. No duplicate triangles or contacts
+beyond shared geometry within a single display group.
+
+Clipped the intersecting pairs with rational plane and edge tests,
+cross-checked against separating axes and 936 synthetic orderings.
+Every contact lay within 0.000032 mm of a matched comparison vertex
+or one incident seam segment between its two groups. Distance to a
+shared vertex alone would misclassify CTC-02 triangles 22,321 and
+11,447 (zero-based): the contact extends 0.0000544 mm from the junction
+but stays within 0.000010 mm of the seam between groups 414 and 33.
+The reader checks edge pairing, not this offline contact bound. No
+welding, triangle changes, new admissions or solid accuracy claim.
+
 For exact-size binary STL, #143 reads up to 1,024 triangles at once.
 Median reader time including bounds over nine paired warm runs fell
 from 18.5 to 9.2 ms for 680,000 triangles and 121 to 77 ms for three

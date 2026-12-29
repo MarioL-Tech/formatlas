@@ -60,6 +60,13 @@ winding and normals.
 
 ## Limits
 
+Seam matching checks connectivity within a tolerance. It does **not**
+make the triangles watertight. In four supported NIST parts, adjacent
+face groups had small contacts and crossings near matched seams.
+Packing the positions for display removed some contacts and introduced
+others. The offline [comparison](roadmap.md#cad-acceptance-checkpoint--not-final)
+does not establish a general error limit for NX parts.
+
 Limits include 16 MiB input, 2 MiB display stream, 64 MiB decoded document,
 512 corroborating faces, 8,192 open edges before seam matching, 30,000
 triangles and a 45-second decoder timeout. The reader does not use a
