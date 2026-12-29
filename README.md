@@ -158,18 +158,24 @@ the search if needed without changing visibility or isolation. Names
 must match exactly, including case. A shared name does not prove that
 two components are the same part.
 
-**Most triangles** selects the visible component with the most display triangles, taking
-the first in tree order on ties. It includes folded and filtered-out
+**Most triangles** selects the visible component with the most display
+triangles, taking the first in tree order on ties. It includes folded and filtered-out
 descendants and clears the search if needed to reveal the component.
-This measures display detail, not physical size. On STEP assemblies,
-**Measure selection** checks the original CAD geometry without isolating
-the selection or changing your current measurement. It reports the size
-along the assembly axes for visible members only, plus area and volume
-when each visible component contains one valid closed solid. For multiple
-components these are **sums, not a union**: each placement counts, including
-overlaps and contact surfaces. If any member fails validation, no partial
-sum is shown. Measurements pause during sectioning and explosion. Saved mesh previews
-show the tree details only.
+This measures display detail, not physical size.
+
+On STEP assemblies, **Measure selection** checks the original CAD geometry
+of the selected component or group. If two or more visible components
+share an exact name, select one and choose **Measure same name** to
+include them all, even outside the search. Neither action isolates parts
+or changes your current measurement.
+
+Both actions report the size along the assembly axes for visible members
+only, plus area and volume when each visible component contains one valid
+closed solid. For multiple components these are **sums, not a union**:
+each placement counts, including overlaps and contact surfaces. If any
+member fails validation, no partial sum is shown. Measurements pause
+during sectioning and explosion. Saved mesh previews show the tree
+details only.
 
 Use **Explode** next to **Components** to spread parts apart. **Radial**
 moves them outward. If parts overlap or share a center, choose **X**, **Y**
