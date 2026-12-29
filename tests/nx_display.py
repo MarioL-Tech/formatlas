@@ -154,6 +154,16 @@ class NxDisplay(unittest.TestCase):
             self.assertEqual(len(data), count*3*28)
             self.assertEqual(data[count*3*24:], pack(f"<{3*count}I", *range(3*count)))
 
+    def test_face_group_must_be_connected_through_its_own_edges(self):
+        shape, corners = tetrahedron(split=True)
+        # The split face is connected even if its triangles are not consecutive.
+        shuffled = corners[3:6] + corners[:3] + corners[6:]
+        nx.mesh(shape, shuffled, [0, 1, 0, 2, 3], 2)
+        # Keep the same counts, winding and shell. Triangles 0 and 4
+        # share a vertex but reaching one from the other leaves group 0.
+        with self.assertRaises(ValueError):
+            nx.mesh(shape, shuffled, [0, 1, 3, 2, 0], 2)
+
     def test_staggered_splits_keep_distinct_points_and_all_triangles(self):
         groups = [0, 0, 1, 1, 2, 3]
         for offset in (-0.00006, 0.00006):

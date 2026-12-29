@@ -201,6 +201,24 @@ class Candidates:
         return (p for _, p in self.axes[i][start:end])
 
 
+def check_face_groups(neighbors, groups):
+    """Each display group must be one edge-connected patch of the shell."""
+    visited = bytearray(len(groups))
+    patches = set()
+    for start, group in enumerate(groups):
+        if visited[start]:
+            continue
+        require(group not in patches)
+        patches.add(group)
+        pending = [start]
+        visited[start] = 1
+        while pending:
+            for other in neighbors[pending.pop()]:
+                if not visited[other] and groups[other] == group:
+                    visited[other] = 1
+                    pending.append(other)
+
+
 def closed(edges, groups, euler):
     """Match T-junctions for the topology check only. Never edit the display."""
     open_edges = [(a, b) for a, b in edges if (b, a) not in edges]
@@ -257,6 +275,7 @@ def closed(edges, groups, euler):
         seen.add(index)
         pending.update(neighbors[index]-seen)
     require(len(seen) == count and len(fans)-len(edges)//2+count == euler)
+    check_face_groups(neighbors, groups)
     return staggered(short, edges, groups)
 
 

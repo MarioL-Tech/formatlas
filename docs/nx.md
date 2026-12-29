@@ -23,7 +23,10 @@ and measurements.
   separately indexed normal. Check bounds, counts, area, orientation,
   connected edge pairing and positive signed volume. Require a single fan
   around each vertex and the same Euler characteristic as the partition,
-  both before and after packing. Adjacent faces may subdivide a common edge
+  both before and after packing. Each face group must also be connected
+  through its own triangle edges. Sharing only a vertex or connecting
+  through a different group does not suffice. This does not establish
+  which native face owns a group. Adjacent faces may subdivide a common edge
   differently: compare the segments within 0.00005 mm of the line, without
   moving vertices, filling holes or altering the displayed triangles.
 - Two long edges can overlap briefly when the two sides place their split
