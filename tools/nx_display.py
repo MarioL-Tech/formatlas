@@ -219,7 +219,7 @@ def check_face_groups(neighbors, groups):
                     pending.append(other)
 
 
-def closed(edges, groups, euler):
+def closed(edges, groups, euler, adjacency=None):
     """Match T-junctions for the topology check only. Never edit the display."""
     open_edges = [(a, b) for a, b in edges if (b, a) not in edges]
     require(len(open_edges) <= 8192)
@@ -276,6 +276,9 @@ def closed(edges, groups, euler):
         pending.update(neighbors[index]-seen)
     require(len(seen) == count and len(fans)-len(edges)//2+count == euler)
     check_face_groups(neighbors, groups)
+    if adjacency is not None:
+        require({(groups[i], groups[j]) for i, row in enumerate(neighbors)
+                 for j in row if groups[i] < groups[j]} == adjacency)
     return staggered(short, edges, groups)
 
 
@@ -283,7 +286,61 @@ def vector(point):
     return point["x"], point["y"], point["z"]
 
 
-def verify_body(geometry, product, points, groups):
+def seam_key(point):
+    return tuple(round(x, 9) for x in point)
+
+
+def face_adjacency(geometry, vertices, groups):
+    """Match faces by their sets of partition vertices, not by record order."""
+    points = {p["id"]: vector(p["position"]) for p in geometry["points"]}
+    nodes = {v["id"]: points[v["point"]] for v in geometry["vertices"]}
+    loops = {loop["id"]: loop["face"] for loop in geometry["loops"]}
+    ends = {e["id"]: (e["ends"]["start"], e["ends"]["end"]) for e in geometry["edges"]}
+    native = {f["id"]: set() for f in geometry["faces"]}
+    for data, key in ((points, "points"), (nodes, "vertices"), (loops, "loops"),
+                      (ends, "edges"), (native, "faces")):
+        require(len(data) == len(geometry[key]))
+    uses = {u["id"]: u for u in geometry["coedges"]}
+    require(len(uses) == len(geometry["coedges"]))
+    owners = {}
+    for loop in geometry["loops"]:
+        face = loop["face"]
+        boundary = loop["boundary"]
+        if boundary["kind"] == "vertex":
+            # A cone tip may be a loop with one vertex and no coedges.
+            native[face].add(boundary["vertex"])
+        else:
+            require(boundary["kind"] == "ring" and boundary["coedges"])
+            for key in boundary["coedges"]:
+                use = uses.pop(key, None)
+                require(use is not None and use["owner_loop"] == loop["id"])
+                native[face].update(ends[use["edge"]])
+                owners.setdefault(use["edge"], []).append(face)
+    require(not uses and set().union(*native.values()) == nodes.keys())
+
+    candidates = Candidates({p for p, _ in vertices})
+    matched = {}
+    stations = set()
+    for node, v in nodes.items():
+        # A corner can have roundoff-level copies on incident faces.
+        hits = [q for q in candidates.near(v, v, 0.001) if math.dist(v, q) < 0.001]
+        station, = {seam_key(p) for p in hits}
+        require(station not in stations)
+        stations.add(station)
+        for p in hits:
+            matched[p] = node
+    display = {g: set() for g in set(groups)}
+    for i, (p, _) in enumerate(vertices):
+        if p in matched:
+            display[groups[i//3]].add(matched[p])
+    by_corners = {frozenset(v): g for g, v in display.items() if v}
+    require(len(by_corners) == len(native)
+            and {frozenset(v) for v in native.values()} == by_corners.keys())
+    mapped = {f: by_corners[frozenset(v)] for f, v in native.items()}
+    return {tuple(sorted((mapped[a], mapped[b]))) for a, b in owners.values()}
+
+
+def verify_body(geometry, product, vertices, groups):
     """Corroboration only: a delta-ambiguous BREP cannot select the display."""
     body, = geometry["bodies"]
     region, = geometry["regions"]
@@ -292,14 +349,10 @@ def verify_body(geometry, product, points, groups):
     require(body["kind"] == "solid" and product["bodies"] == [body["id"]]
             and region["body"] == body["id"] and region["shells"] == [shell["id"]]
             and shell["region"] == region["id"] and all(f["shell"] == shell["id"] for f in faces)
-            and groups == set(range(len(faces))) and 1 <= len(faces) <= 512)
+            and 1 <= len(faces) <= 512 and set(groups) == set(range(len(faces))))
     records = geometry["points"]
     require(4 <= len(records) == len(geometry["vertices"]) <= 2048
             and {v["point"] for v in geometry["vertices"]} == {p["id"] for p in records})
-    candidates = Candidates(points)
-    for record in records:
-        v = vector(record["position"])
-        require(any(math.dist(v, p) < 0.001 for p in candidates.near(v, v, 0.001)))
     edges = geometry["edges"]
     loops = geometry["loops"]
     uses = geometry["coedges"]
@@ -309,7 +362,8 @@ def verify_body(geometry, product, points, groups):
             and {(f["id"], key) for f in faces for key in f["loops"]["loops"]}
             == {(loop["face"], loop["id"]) for loop in loops})
     # A trimmed face contributes 2 minus its loop count, including pole loops.
-    return len(records)-len(edges)+2*len(faces)-len(loops)
+    euler = len(records)-len(edges)+2*len(faces)-len(loops)
+    return euler, face_adjacency(geometry, vertices, groups)
 
 
 def corners(native, source, tessellation):
@@ -427,7 +481,7 @@ def grouped_area(groups, areas):
     return total
 
 
-def mesh(shape, vertices, groups, euler, geometry=None):
+def mesh(shape, vertices, groups, euler, geometry=None, adjacency=None):
     count = len(vertices)//3
     require(4 <= count == len(groups) <= 30000 and shape["polygon_count_range"] == [count, count])
     cols = list(zip(*(p for p, _ in vertices)))
@@ -472,10 +526,10 @@ def mesh(shape, vertices, groups, euler, geometry=None):
         require(all(dot(packed_face, v[3:]) > threshold*length for v in packed))
         if i in slivers:
             require(dot(face, packed_face) > 0.999999*size*length)
-        # Compare roundoff-level duplicates only in the edge maps, in mm.
+        # Compare roundoff-level duplicates without editing either mesh.
         for table, points in ((edges, [p for p, _ in tri]),
                               (packed_edges, [tuple(x*scale for x in v[:3]) for v in packed])):
-            keys = [tuple(round(x, 9) for x in p) for p in points]
+            keys = [seam_key(p) for p in points]
             for u, v in zip(keys, keys[1:]+keys[:1]):
                 require(math.dist(u, v) > 1e-4 and (u, v) not in table)
                 table[u, v] = i
@@ -493,7 +547,7 @@ def mesh(shape, vertices, groups, euler, geometry=None):
                 and abs(grouped_area(groups, areas)-declared) <= 2*ulp)
     else:
         require(math.isclose(area, declared*1e6, rel_tol=1e-5))
-    require(closed(edges, groups, euler) == closed(packed_edges, groups, euler))
+    require(closed(edges, groups, euler, adjacency) == closed(packed_edges, groups, euler, adjacency))
     result.extend(pack(f"<{len(vertices)}I", *range(len(vertices))))
     return result
 
@@ -581,8 +635,8 @@ def decode(data, document, report):
             and tess["of"] == {"kind": "display", "definition": product["id"]}
             and tess["source_object"] == {"format": "nx", "object_id": shape["id"], "instance_path": []})
     groups, vertices = corners(native, source, tess)
-    euler = verify_body(document["geometry"], product, {p for p, _ in vertices}, set(groups))
-    return mesh(shape, vertices, groups, euler, document["geometry"] if leading else None)
+    euler, adjacency = verify_body(document["geometry"], product, vertices, groups)
+    return mesh(shape, vertices, groups, euler, document["geometry"] if leading else None, adjacency)
 
 
 def preview():
