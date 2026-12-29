@@ -304,6 +304,91 @@ class ConversionTests(unittest.TestCase):
         code.update(code="design.configuration-suppression-unread")
         self.assertFalse(supported(self.report, "sldprt", legacy=True))
 
+    def test_compound_gear_profiles_must_belong_to_the_same_archive(self):
+        self.solidworks()
+        primary = self.source["identity"]["dialects"]["primary"]
+        primary.update(dialect="sldprt:sw-version-pre-12000",
+                       declared=dict(storage_version="10000", sw_version="10000"))
+        self.model.update(faces=292, tessellations=292, surfaces=292, edges=867, curves=867,
+                          vertices=578, points=578, loops=295, coedges=1734, pcurves=1734,
+                          procedural_curves=0, procedural_surfaces=0)
+        self.model.update({"design.features": 10, "design.sketches": 3, "native.sldprt.features": 29})
+        self.step.update(ADVANCED_FACE=292, EDGE_LOOP=295, EDGE_CURVE=867,
+                         ORIENTED_EDGE=1734, VERTEX_POINT=578)
+        items = self.report["export"]["losses"]
+        for i in range(6, 292):
+            item = deepcopy(items[0])
+            item["message"] = f"tessellation 'sldprt:displaylist:record#10:{i}' requires an AP242 target;"
+            items.append(item)
+        cut = loss("sldprt", "feature.extrude-cut-assumed")
+        profiles = loss("sldprt", "design.extrude-profile-unchecked", "info")
+        self.source["losses"] = [cut, profiles, loss("sldprt", "design.sketch-helper-left-out"),
+                                 loss("sldprt", "design.sketch-relation-native")]
+        for item in self.source["losses"]:
+            item["code"]["value"]["kind"] = "feature_history_retained" if item is cut else "decode_diagnostic"
+        cut["message"] = ("1 moICE_c extrusion(s) write form code 11 in every lane and state their Boolean "
+                          "operation by no type token or trailer: sldprt:model:feature#10:1. Assumed: they "
+                          "subtract, as most moICE_c form codes that state an operation do.")
+        profiles["message"] = ('2 extrudes pick their whole sketch, whose closed regions the decoder did '
+                               'not compare with the stored profile: sldprt:model:feature#10:2 "Boss-Extrude1" '
+                               '(no stored profile loop), sldprt:model:feature#10:0 "Boss-Extrude2" '
+                               '(no stored profile loop)')
+        self.assertTrue(supported(self.report, "sldprt", legacy=True, gear=True))
+        self.assertFalse(supported(self.report, "sldprt", legacy=True))
+        self.assertFalse(supported(self.report, "sldprt", legacy=True, sketch=True))
+        for before, after in [("#10:0", "#11:0"), ("#10:2", "#10:1"), ("no stored", "different")]:
+            with patch.dict(profiles, message=profiles["message"].replace(before, after)):
+                self.assertFalse(supported(self.report, "sldprt", legacy=True, gear=True))
+        for record, change in [(self.model, {"design.sketches": 2}), (profiles, {"severity": "warning"}),
+                               (profiles["code"]["value"], {"code": "design.extrude-profile-differs"})]:
+            with patch.dict(record, change):
+                self.assertFalse(supported(self.report, "sldprt", legacy=True, gear=True))
+
+    def test_compound_gear_requires_both_wheels_and_one_coaxial_cut(self):
+        def box(a, b):
+            return dict(status="measured", kind="tight", unit="mm",
+                        min=dict(x=-5, y=-5, z=a), max=dict(x=5, y=5, z=b))
+
+        def face(a, b, radius=None, offset=0):
+            axial = a == b or radius is not None
+            direction = dict(status="measured", unit="1", value=dict(x=int(not axial), y=0, z=int(axial)))
+            if radius is None:
+                carrier = dict(kind="plane", parameters=dict(normal=direction))
+            else:
+                params = dict(axis_direction=direction, radius=dict(status="measured", unit="mm", value=radius),
+                              axis_point=dict(status="measured", unit="mm", value=dict(x=offset, y=0)))
+                carrier = dict(kind="cylinder", parameters=params)
+            measures = dict(bbox=box(a, b))
+            if radius and a < 0 < b:
+                measures["bbox"]["min"].update(x=-radius, y=-radius)
+                measures["bbox"]["max"].update(x=radius, y=radius)
+                measures["area"] = dict(status="measured", unit="mm2", value=math.tau*radius*(b-a))
+            return dict(carrier=carrier | {"placement": {"class": "identity"}}, measures=measures)
+
+        verify = helper["gear_sections"]
+        high = math.nextafter(2, 3)
+        body = dict(bbox=box(-3, high))
+        faces = [face(z, z) for z in (-3, 0, 2)] + [face(-3, high, .6)]
+        faces[2]["measures"]["bbox"]["max"]["z"] = high
+        for a, b, n, r in [(-3, 0, 8, 1), (0, 2, 40, 4)]:
+            for _ in range(n):
+                faces.extend([face(a, b), face(a, b), face(a, b, r, 5e-16), face(a, b, r+.5),
+                              face(a, b, .4, r), face(a, b, .4, r)])
+        verify(faces, body)
+        bore = faces[3]
+        direction = bore["carrier"]["parameters"]["axis_direction"]["value"]
+        with patch.dict(direction, x=.001), self.assertRaises(ValueError):
+            verify(faces, body)
+        for field in [bore["carrier"]["parameters"]["radius"], bore["measures"]["area"]]:
+            with patch.dict(field, value=field["value"]+.001), self.assertRaises(ValueError):
+                verify(faces, body)
+        for i, bad in [(0, face(0, 0)), (3, face(-3, 2, .6, .001)), (3, face(-3, 0, .6)),
+                       (4, face(0, 2)), (6, face(-3, 0, 1.001)), (7, face(-3, 0, 4)),
+                       (8, face(-3, 0, .4)), (2, face(2, 2)), (3, face(-3, 2, .6)),
+                       (52, face(0, high))]:
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                verify(faces[:i] + [bad] + faces[i+1:], body)
+
     def test_coplanar_faces_require_individual_trim_checks(self):
         area = dict(status="measured", value=12, unit="mm2")
         box = dict(status="measured", unit="mm", kind="tight",
@@ -1648,6 +1733,9 @@ class DisplayCheckTests(unittest.TestCase):
                 preview.reset_mock()
                 main(["--legacy-part=10000", "sldprt"])
                 preview.assert_called_once_with("sldprt", legacy_body=self.report)
+                preview.reset_mock()
+                main(["--gear-part=10000", "sldprt"])
+                preview.assert_called_once_with("sldprt", legacy_body=self.report, gear=True)
             with self.assertRaises(SystemExit):
                 main(["--legacy-part", "ipt"])
 
