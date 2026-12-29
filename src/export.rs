@@ -229,6 +229,41 @@ mod tests {
     }
 
     #[test]
+    fn name_counts_use_loaded_leaf_names_before_csv_redaction() {
+        let rows = [
+            (0, "/a/=Bolt", 0..15),
+            (1, "/a/=Bolt", 0..3),
+            (1, "/b/=Bolt", 3..6),
+            (1, "/a/=bolt", 6..9),
+            (1, "/a/=Bolt ", 9..12),
+            (1, "/a/=Bolt", 12..15),
+        ]
+        .map(|(depth, name, indices)| crate::step::Component {
+            depth,
+            name: name.into(),
+            indices,
+        });
+        let bytes = Inventory::snapshot(&rows, &[1, 2].into_iter().collect())
+            .csv()
+            .unwrap();
+        let mut reader = csv::Reader::from_reader(&bytes[..]);
+        let records = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        let expected = [
+            ["", "", ""],
+            ["2", "2", "1"],
+            ["3", "1", "0"],
+            ["4", "1", "1"],
+            ["5", "1", "1"],
+            ["2", "2", "1"],
+        ];
+        assert_eq!(records.len(), expected.len());
+        for (i, row) in records.iter().enumerate() {
+            assert_eq!(&row[3], if i == 3 { "'=bolt" } else { "'=Bolt" });
+            assert_eq!([&row[8], &row[9], &row[10]], expected[i]);
+        }
+    }
+
+    #[test]
     fn visible_triangles_follow_leaf_sizes_not_component_counts() {
         let rows =
             [(0, 0..30), (1, 0..27), (2, 0..6), (2, 6..27), (1, 27..30)].map(|(depth, indices)| {
@@ -291,14 +326,15 @@ mod tests {
         let dest = dir.path().join(name);
         export.write(&source, &dest).unwrap();
         let expected = concat!(
-            "Row,Parent row,Type,Label,Components,Visible components,Display triangles,Visible display triangles\r\n",
-            "1,,Group,Frame,4,1,48,12\r\n",
-            "2,1,Group,Left / Pair,2,1,24,12\r\n",
-            "3,2,Component,Long / Block,1,1,12,12\r\n",
-            "4,2,Component,Turned / Block,1,0,12,0\r\n",
-            "5,1,Group,Right / Pair,2,0,24,0\r\n",
-            "6,5,Component,Long / Block,1,0,12,0\r\n",
-            "7,5,Component,Turned / Block,1,0,12,0\r\n",
+            "Row,Parent row,Type,Label,Components,Visible components,Display triangles,Visible display triangles,",
+            "First same-name row,Same-name components,Visible same-name components\r\n",
+            "1,,Group,Frame,4,1,48,12,,,\r\n",
+            "2,1,Group,Left / Pair,2,1,24,12,,,\r\n",
+            "3,2,Component,Long / Block,1,1,12,12,3,2,1\r\n",
+            "4,2,Component,Turned / Block,1,0,12,0,4,2,0\r\n",
+            "5,1,Group,Right / Pair,2,0,24,0,,,\r\n",
+            "6,5,Component,Long / Block,1,0,12,0,3,2,1\r\n",
+            "7,5,Component,Turned / Block,1,0,12,0,4,2,0\r\n",
         );
         for path in [&dest, &dir.path().join("wrong.txt")] {
             let all = ExportTarget::Components(Inventory::snapshot(&mesh.components, &hidden));

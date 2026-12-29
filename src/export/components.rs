@@ -1,9 +1,16 @@
 //! A snapshot of the loaded tree, not the assembly's external references.
 use super::{LoadResult, csv_text};
 use crate::step::Component;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Inventory(Vec<Row>);
+
+#[derive(Clone, Copy)]
+struct NameCounts {
+    first_row: usize,
+    total: usize,
+    visible: usize,
+}
 
 struct Row {
     parent: Option<usize>,
@@ -13,6 +20,7 @@ struct Row {
     shown: usize,
     triangles: usize,
     visible_triangles: usize,
+    same_name: Option<NameCounts>,
 }
 
 fn label(name: &str) -> String {
@@ -39,12 +47,24 @@ impl Inventory {
     pub(crate) fn snapshot(components: &[Component], hidden: &HashSet<usize>) -> Self {
         let mut ancestors = Vec::new();
         let mut rows = Vec::with_capacity(components.len());
+        let mut names = HashMap::new();
         for (i, component) in components.iter().enumerate() {
             ancestors.truncate(component.depth);
             let group = components
                 .get(i + 1)
                 .is_some_and(|next| next.depth > component.depth);
             let visible = !group && !hidden.contains(&i);
+            // Match selection properties before redaction: two directory
+            // prefixes can produce identical CSV labels for distinct names.
+            if !group {
+                let counts = names.entry(component.name.as_str()).or_insert(NameCounts {
+                    first_row: i + 1,
+                    total: 0,
+                    visible: 0,
+                });
+                counts.total += 1;
+                counts.visible += usize::from(visible);
+            }
             let triangles = component.indices.len() / 3;
             rows.push(Row {
                 parent: ancestors.last().copied(),
@@ -54,11 +74,15 @@ impl Inventory {
                 shown: usize::from(visible),
                 triangles,
                 visible_triangles: if visible { triangles } else { 0 },
+                same_name: None,
             });
             ancestors.push(i);
         }
         // Each child contributes exactly once, including repeated copies.
-        for i in (1..rows.len()).rev() {
+        for i in (0..rows.len()).rev() {
+            if !rows[i].group {
+                rows[i].same_name = Some(names[components[i].name.as_str()]);
+            }
             if let Some(parent) = rows[i].parent {
                 rows[parent].leaves += rows[i].leaves;
                 rows[parent].shown += rows[i].shown;
@@ -82,6 +106,9 @@ impl Inventory {
                 "Visible components",
                 "Display triangles",
                 "Visible display triangles",
+                "First same-name row",
+                "Same-name components",
+                "Visible same-name components",
             ])
             .map_err(|e| e.to_string())?;
         for (i, row) in self.0.into_iter().enumerate() {
@@ -95,6 +122,9 @@ impl Inventory {
                     row.shown,
                     row.triangles,
                     row.visible_triangles,
+                    row.same_name.map(|n| n.first_row),
+                    row.same_name.map(|n| n.total),
+                    row.same_name.map(|n| n.visible),
                 ))
                 .map_err(|e| e.to_string())?;
         }
