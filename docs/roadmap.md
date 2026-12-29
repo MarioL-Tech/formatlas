@@ -3333,9 +3333,32 @@ passed 103 Rust, 20 Python and 23 native tests.
   all six original faces by type, area and tight bounds, and the solid
   volume agreed at 5,129.386 mm³. All six saved face keys point to
   that body. But the current Default configuration has two named
-  display states, A and B. Neither the active state nor per-state body
-  visibility was established. The 3,550 saved triangles also miss
+  display states, A and B. The initial check could not distinguish
+  them. The 3,550 saved triangles also miss
   the display checks by 0.0276 mm in bounds and 0.327% in volume.
+
+- **CAD-12 — SOLIDWORKS saved view and state:** on 11 NIST parts,
+  the 140-byte camera at Definition offset 39 matched DisplayLists
+  offset 144, a named Default view and a unique CMgr copy. The state
+  name and ID 206 bytes after that CMgr camera starts matched the
+  VisualStates roster, its key at offset 47 and the DisplayLists key
+  32 bytes before EOF. This identifies FTC-11's saved view as MBD_A,
+  state A (1). Another part selected MBD_B (2); one MBD_A selected
+  key 5. Don't infer keys from letters. All 264 single-copy camera
+  edits and 25 simultaneous changes of both keys to another listed
+  state failed the comparison. The offset is not general: FTC-11's
+  other view has 531 extra bytes including a plane reference.
+
+  On FTC-11, all ten feature entries resolve against XML and saved
+  identifiers. Only sketches 102 and 106 change state references.
+  Revolve 71 uses the same reference in both states. All six face
+  records name body 101, carry both keys with null property references
+  and point to feature 71. Both body property entries match the unit
+  appearance. Rejected 108 body-row edits across the 11 parts and
+  192 face-field, 80 feature-identity and two revolve-reference edits
+  on the ring. This establishes saved-state agreement, not the native
+  body show/hide rule. The ring lacks an explicit solid-body entry in
+  VisualStates. Keep refusing it; no reader or desktop change.
 
 - **CAD-12 — converter comparison:** sandboxed cadmpeg 0.7.11 and
   0.7.12 measurements on all 19 NIST parts below agreed on body and
