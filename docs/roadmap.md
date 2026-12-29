@@ -2567,6 +2567,42 @@ passed 103 Rust, 20 Python and 23 native tests.
   nor proves that the parameter exception is safe on another part.
   Carrier and trim agreement between samples and complete archive
   validation remain separate gates.
+
+  Further checks account for the 63 non-spline edges. Four seams use
+  the same curve and carrier on both faces. On 24 straight and 35
+  circular edges, compared the two charts over the full edge interval
+  using line endpoints or center, radial vectors and angular sweep.
+  Used the stored affine map where present, identity on direct pairs
+  and linear interpolation of paired limits on two 100-byte joints.
+  The largest numerical separation bound was 0.000000141 mm before
+  a 1e-11 mm margin. All 354 signed translations by 0.000001 mm failed.
+  On spline edge 1476431 the same linear interpretation over the
+  recorded limits, extrapolation to the edge start and equal fractions
+  from the edge start each gave a bound below 0.00005 mm using
+  second differences and a torus arc acceleration bound. All 18
+  translations by 0.0001 mm failed. The three 100-byte joints do
+  not supply independent second-chart endpoint values: the tests
+  bound candidate correspondences, not the exporter's map.
+
+  For the four roundovers and two chamfers, traced each procedural
+  surface to its analytic base, cylinder, plane and both neighboring
+  trims. Checked the seams, axes, 0.1 mm fillet radius or 0.5 mm
+  45° chamfer against those supports. All 695 same-kind redirects
+  within the selected graph and 76 scalar edits failed. The torus
+  carrier can extend past its trimmed half-turn.
+
+  Re-encoded the frame headers, address steps and 3,442 references
+  across the 45,641-byte allocation run, retaining the other payload
+  bytes. All 1,373 frames matched. Walking 41 body roots reached
+  1,372 records; curve 1473912 is a separate root in this decoding.
+  Only 585 records are reachable from the selected body. Body 1476516
+  also reaches 585 and shares 579, including all the loops. Its face
+  records 1476609 and 1476613 have identical decoded links and tails
+  to 1477926 and 1477927. Only 1477922 matches all 31 display face
+  IDs. The roster check rejected the other 40 roots and 2,294 single
+  face substitutions, including both aliases. This does not resolve
+  the separate curve, validate the 92-byte trailer or establish
+  visibility from geometry alone. No reader change.
 - **CAD-12 — V5R21 spur gear remains blocked:** the second apparent
   face marker is inside a packet. Starting after the packed normal
   table gives 334 faces. Both edge tables (844 and 152 entries),
