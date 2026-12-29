@@ -96,6 +96,10 @@ a self-contained STEP file from the original application.
   Where no analytic parameters are stored, only the bounds and topology
   can be checked. Smooth shading uses shared handles within each face,
   not fitted curves.
+- For V5R21 CGM runs starting at byte 71, check the header marker
+  and require the declared record count and byte length to end at
+  the same record. Allocation addresses can skip numbers, so the
+  last address is not a record count.
 - For selected V5R21 planar parts, verify a single Solid under the
   main body and an empty construction set selected as current. Require
   all four scene bounds to agree with the points, a short coordinate

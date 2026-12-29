@@ -2453,6 +2453,27 @@ passed 103 Rust, 20 Python and 23 native tests.
   alterations, 2,491 socket alterations and 182 earlier damaged inputs.
   All 346 package tests passed. GUI verification remains pending.
   The CATProduct remains a structure inventory, not a 3D assembly.
+- **CAD-12 — CATIA V5R21 allocation counts (#195):** for the existing
+  71-byte headers, require the allocation count and byte run to end
+  together before returning the last record. Pad stops there without
+  asking for another record. Checked sparse addresses and 93 synthetic
+  count boundaries. Across 209 distinct local CATParts, 16 preview
+  packets were byte-identical (14 took this path) and 193 refusals
+  held. All 294 altered counts failed, including 186 previously
+  accepted, as did 336 marker edits. All 518 package tests passed;
+  125 background loader outcomes were unchanged. No new layout.
+
+  Separately checked those 16 packed meshes (6,430 triangles) as
+  exact binary32 coordinates scaled to integers. All were connected
+  with positive signed volume, opposite directed edge pairs and one
+  cycle around each vertex. Of 59,213 triangle pairs with overlapping
+  boxes, none met beyond the shared vertex or edge. Used separating
+  axes including in-plane axes, opposite-side tests at a common
+  vertex and a coplanar side check at a shared edge. Checked 936
+  synthetic orderings. The unsupported 484_01 mesh passed the same
+  intersection checks on 6,043 pairs both before and after diagnostic
+  packing. These checks cover saved or packed triangles, not the
+  analytic solid or all CATParts.
 - **CAD-12 — V5R21 PBL 484_01 (offline only):** the larger companion
   of the chamfered washer uses a three-byte selected allocation,
   a record start at 72 and a B5 address step. With that diagnostic
