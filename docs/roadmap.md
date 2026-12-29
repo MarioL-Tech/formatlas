@@ -1975,8 +1975,43 @@ passed 103 Rust, 20 Python and 23 native tests.
   more than the declared 3,240. Allowing group changes but retaining
   normals gives the same bound. These are conditional bounds on the
   decoded geometry, not evidence for a specific exporter algorithm.
-  Degenerate transitions might share entries; no proof accounts for
-  all 672 extra polygon slots. No production exception.
+  - **Repeated-vertex turns (offline, after #193):** inserting A
+    after A,B consumes one zero-area triangle and reverses the order
+    of the last two vertices for the next strip triangle. Built
+    candidate paths within each group using exact coordinate and
+    normal indices. Combined path choices to fit the two declared
+    counts, then independently decoded alternating winding. Every
+    rendered triangle appeared once, up to cyclic rotation and
+    reordering. These are constructed strips, **not** recovered NX
+    sequences. FTC-06 refers only to the third document.
+
+    | Display | Rendered triangles | Strips | Vertex entries | Polygon slots | Repeated turns |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | FTC-06 | 9,829 | 411 | 11,541 | 10,719 | 890 |
+    | FTC-08 | 7,052 | 426 | 8,934 | 8,082 | 1,030 |
+    | FTC-09 | 6,197 | 249 | 8,304 | 7,806 | 1,609 |
+    | FTC-10 | 13,970 | 889 | 17,636 | 15,858 | 1,888 |
+    | FTC-11 | 6,841 | 185 | 7,589 | 7,219 | 378 |
+    | MTC cover | 6,451 | 398 | 8,837 | 8,041 | 1,590 |
+    | MTC window | 2,460 | 54 | 3,240 | 3,132 | 672 |
+
+    Removing each repeated entry separately broke its strip replay
+    in all 8,057 tests. But five distinct window constructions fit
+    both counts, and changing both counts together by +1 or −1
+    still allowed all 52,800 triangles across the seven displays.
+    Holding vertex entries fixed, changing polygon slots by −2
+    also worked in all seven cases; +2 worked in six. No +2
+    construction found for the window, not a proof of impossibility.
+  - **Missing-triangle controls:** with one additional turn and one
+    fewer real triangle, 167 distinct cover omissions and 48 window
+    omissions still fit both original counts and used every original
+    position/normal index pair and group. Of these, 55 and 19
+    respectively still matched the saved area within 10 ppm. The
+    existing source edge and topology check rejected all 215, while
+    both complete meshes passed that check. These were constructed
+    alternatives, not damaged input files or a loader test. Do not
+    infer the original strip sequence from totals, or relax polygon,
+    area, seam, visibility or framing checks. No reader change.
 - **CAD-12 — NX MTC fasteners remain blocked:** the 91274A118 screw
   has 14,036 triangles and all 39 partition vertices match within
   0.000001 mm. But its 32 display groups run from 0 to 32 without
