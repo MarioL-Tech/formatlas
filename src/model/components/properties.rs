@@ -2,6 +2,13 @@ use super::{Component, HashSet, Job, is_group};
 use crate::{dimensions::Dimensions, loaders::LoadResult, step::Geometry};
 use eframe::egui;
 
+#[derive(Default)]
+struct SameName {
+    total: usize,
+    shown: usize,
+    next: Option<usize>,
+}
+
 pub(super) struct Selection {
     pub(super) index: usize,
     path: String,
@@ -10,6 +17,7 @@ pub(super) struct Selection {
     pub(super) leaves: usize,
     pub(super) shown: usize,
     first_hidden: Option<usize>,
+    same_name: SameName,
     visible_triangles: usize,
     most_triangles: Option<(usize, usize)>,
     pub(super) outside: bool,
@@ -21,6 +29,9 @@ impl Selection {
         let mut leaves = 0;
         let mut shown = 0;
         let mut first_hidden = None;
+        let mut same_name = SameName::default();
+        let mut first = None;
+        let leaf = !is_group(rows, index);
         let mut visible_triangles = 0;
         let mut most_triangles = None;
         let mut outside = false;
@@ -30,6 +41,16 @@ impl Selection {
             }
             let member = rows[index].indices.contains(&row.indices.start);
             let enabled = !hidden.contains(&i);
+            // Compare loaded labels, not part identity or search substrings.
+            if leaf && row.name == rows[index].name {
+                same_name.total += 1;
+                same_name.shown += usize::from(enabled);
+                if i < index {
+                    first.get_or_insert(i);
+                } else if i > index {
+                    same_name.next.get_or_insert(i);
+                }
+            }
             let visible = member && enabled;
             outside |= !member && enabled;
             leaves += usize::from(member);
@@ -46,6 +67,7 @@ impl Selection {
             }
             mask.push(if visible { '1' } else { '0' });
         }
+        same_name.next = same_name.next.or(first);
         let mut depth = rows[index].depth;
         let mut path = vec![rows[index].name.as_str()];
         let mut parent = None;
@@ -68,6 +90,7 @@ impl Selection {
             leaves,
             shown,
             first_hidden,
+            same_name,
             visible_triangles,
             most_triangles,
             outside,
@@ -155,6 +178,21 @@ impl Properties {
                                 jump = Some(i);
                             }
                         });
+                        if let Some(i) = s.same_name.next {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(format!(
+                                    "Same name: {} / {} visible",
+                                    s.same_name.shown, s.same_name.total
+                                ))
+                                .on_hover_text("Exact component names across the whole tree, including this row. Names do not establish part identity.");
+                                if ui.small_button(format!("Next #{}", i + 1))
+                                    .on_hover_text("Select the next component with this name, even if hidden. Clears the search if needed.")
+                                    .clicked()
+                                {
+                                    jump = Some(i);
+                                }
+                            });
+                        }
                         let total = rows[s.index].indices.len() / 3;
                         ui.weak(if s.visible_triangles == total {
                             format!("{total} display triangles")
@@ -243,6 +281,45 @@ mod tests {
             indices,
         })
         .collect()
+    }
+
+    #[test]
+    fn same_name_wraps_across_branches_without_showing_hidden_parts() {
+        use super::super::{Action, Panel};
+
+        let mut rows = rows();
+        rows[1].name = "Block".into();
+        let mut panel = Panel::default();
+        panel.reveal(&rows, 3);
+        panel.apply(&rows, Action::Isolate).unwrap();
+        panel.query = "#4".into();
+        panel.filter_changed(&rows);
+        panel.reveal(&rows, 3);
+        for target in [5, 2, 3] {
+            panel.refresh_selection(&rows);
+            let s = panel.selection.as_ref().unwrap();
+            let names = &s.same_name;
+            assert_eq!((names.shown, names.total, names.next), (1, 3, Some(target)));
+            assert_eq!(s.mask, if s.index == 3 { "010" } else { "000" });
+            panel.select_match(&rows, target);
+            assert!(panel.query.is_empty());
+        }
+        assert_eq!(
+            panel.apply(&rows, Action::ExitIsolation).as_deref(),
+            Some("")
+        );
+        for name in ["block", "Block plate", "Block "] {
+            rows[3].name = name.into();
+            for i in [1, 3] {
+                let s = Selection::new(&rows, i, &panel.hidden);
+                assert_eq!(s.same_name.next, None);
+            }
+            let s = Selection::new(&rows, 2, &panel.hidden);
+            assert_eq!(
+                (s.same_name.shown, s.same_name.total, s.same_name.next),
+                (2, 2, Some(5))
+            );
+        }
     }
 
     #[test]
