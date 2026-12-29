@@ -2176,8 +2176,8 @@ passed 103 Rust, 20 Python and 23 native tests.
     only FTC-10 group 25 exceeded 0.00005 mm (see below). Where the
     primary scene names `FacesWithPolesCSL` and graphics were decoded,
     all 43 listed poles matched a station in the corresponding group
-    within 0.000008 mm. FTC-07 has a surface list but no decoded
-    display polygons here. No count, tolerance or visibility exception.
+    within 0.000008 mm. The stock converter returned no FTC-07
+    polygons; see the separate diagnostic below.
   - **Conflicting records:** FTC-06 keys 53335 and 61791 repeat
     torus face IDs 70099 and 70119 from primary key 2125. Their major
     radii are 12.7 and 8.255 mm instead of 19.05 and 14.605 mm. Both
@@ -2188,6 +2188,38 @@ passed 103 Rust, 20 Python and 23 native tests.
     CTC-04's extra disk frame matches the separate stream-2 plane;
     group 134 uses a coplanar reversed face with opposite support axis.
     Neither a shared ID nor matching geometry proves effective state.
+- **CAD-12 — NX FTC-07 high-degree masks (offline after #208):**
+  after 21 compressed topology packets, the display stores a count
+  and 32 raw 32-bit mask words, not another compressed packet. The
+  first word starts with 0xff where a packet reader expects a codec.
+  Decoding the original integer lanes and passing those words to
+  the cadmpeg source tree's dual-mesh traversal consumed all lanes.
+  On eleven other display documents, the same diagnostic matched
+  all 99,746 polygon records, 62,047 coordinates and 87,532 normals.
+  - On temporary copies only, encoding the same words as four
+    compressed packets of the same combined length made both
+    cadmpeg 0.7.11 and 0.7.17 return the diagnostic's polygons,
+    indices, coordinates and normals. Neither decoded the original
+    polygons. Compared selected arrays only: these diagnostic files
+    exceeded the reader's 64 MiB CADIR limit. All eleven original
+    NX hashes matched the source archive.
+  - Seven degree-98 points and one degree-100 point each use a
+    different normal index at every incident triangle. All eight
+    match the cone tips listed by FastLoad within 0.000005 mm.
+    Of 1,024 single-bit mask changes, 238 failed traversal and
+    786 lost full normal coverage. Removing any word failed.
+  - The 42,072 drawn triangles use all 28,800 points and 30,889
+    normals. Another 324 polygons have group −1 and flag 1. Matched
+    303 groups to partition faces, but four of 1,366 face/corner
+    incidences differ by 0.000274–0.000404 mm and have two distinct
+    nearby stations. There are 15,852 unmatched directed edges
+    before seam checks. The scene declares 47,123 polygons.
+  - Group-ordered binary32 accumulation matches the declared area
+    exactly, while the wide sum is 104.38 ppm higher. Omitting all
+    11,483 contributions rounded away at their addition retained
+    that exact binary32 total despite losing 53.70 mm² and six whole
+    groups. Count, incidence, area and resource checks stay in force.
+    The packaged reader still refused without partial output.
 - **CAD-12 — NX FTC-06 (offline, still refused):** the three indexed
   DisplayJT entries are not three meshes. The first two 456-byte
   documents each have a partition and childless range LOD, no shape
