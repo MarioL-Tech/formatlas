@@ -172,16 +172,23 @@ impl Panel {
             self.before_isolation = None;
             return Some(self.set_hidden(rows, hidden));
         }
+        let mut hidden = HashSet::new();
         let matches = if let Action::IsolateMatches = action {
             self.isolate_matches?;
-            &self.filtered.as_ref()?.direct[..]
+            let hits = &self.filtered.as_ref()?.direct[..];
+            // Unmatched rows bound the hidden leaves, even in nested trees.
+            hidden.reserve(rows.len() - hits.len());
+            hits
         } else {
             &[]
         };
         let selection = &rows[self.selected.unwrap_or(0)].indices;
-        let mut hidden = HashSet::new();
+        let mut matches = matches.iter().copied().peekable();
         let mut any_visible = false;
         for (i, row) in rows.iter().enumerate() {
+            // Direct hits are in tree order. Consume group hits too, but
+            // never include their children unless they match independently.
+            let matched = matches.next_if_eq(&i).is_some();
             if is_group(rows, i) {
                 continue;
             }
@@ -191,7 +198,7 @@ impl Panel {
                 Action::Show => !member && self.hidden.contains(&i),
                 Action::Isolate => !member,
                 Action::IsolateVisible => !member || self.hidden.contains(&i),
-                Action::IsolateMatches => matches.binary_search(&i).is_err(),
+                Action::IsolateMatches => !matched,
                 Action::ExitIsolation | Action::ShowMatches => unreachable!(),
                 Action::All => false,
             };
@@ -582,6 +589,34 @@ mod tests {
         assert_eq!(&*panel.visible_rows(&rows), [0, 1, 2, 3]);
         assert_eq!(&*folded, [0, 1, 3]);
         assert_eq!(&*found, [0, 1, 2]);
+    }
+
+    #[test]
+    fn matching_groups_do_not_block_later_leaf_hits() {
+        let rows = [
+            (0, 0..12, "Kit"),
+            (1, 0..6, "Kit"),
+            (2, 0..3, "Nut"),
+            (2, 3..6, "Kit"),
+            (1, 6..12, "Kit"),
+            (2, 6..9, "Bolt"),
+            (2, 9..12, "Kit"),
+        ]
+        .map(|(depth, indices, name)| Component {
+            depth,
+            indices,
+            name: name.into(),
+        });
+        let mut panel = Panel {
+            query: "kit".into(),
+            ..Default::default()
+        };
+        panel.filter_changed(&rows);
+        assert_eq!(panel.isolate_matches, Some(2));
+        assert_eq!(
+            panel.apply(&rows, Action::IsolateMatches).as_deref(),
+            Some("0101")
+        );
     }
 
     #[test]
