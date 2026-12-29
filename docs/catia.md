@@ -11,6 +11,12 @@ solid. Formatlas doesn't run CATIA, follow links, rebuild features,
 interpret PMI or offer measurements on these triangles. For other parts
 or for original-geometry measurements, export a self-contained STEP file.
 
+The graphics header must bound the saved vertices, before normalization
+or adding display points. Each limit must match the corresponding
+coordinate extremum exactly, except that the tool layout can round
+outwards by one binary32 step. This checks the saved display, not the
+extents of the native solid or whether the display is current.
+
 ## Direct Solids with face labels
 
 Two V5R21 layouts store a Solid directly under the active tool. Formatlas

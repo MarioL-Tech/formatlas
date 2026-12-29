@@ -644,7 +644,14 @@ def representation(data):
     display = one(s for name, s in outer if name.startswith("Cont_") and s.startswith(MAGIC))
     inner = streams(display)
     main = one(s for name, s in inner if name == "MainDataStream" and len(s) > 64)
+    header = one(s for name, s in inner if name == "MainDataStream" and len(s) == 63)
+    require(header[0] == 255 and le(header, 1) == len(header)-1)
+    bounds = struct.unpack_from("<6f", header, 27)
     surf = one(s for name, s in inner if name == "SurfacicReps")
+    return (*scene(data, outer, display, main, surf, thin, special), bounds)
+
+
+def scene(source, outer, display, main, surf, thin, special):
     require(len(main) <= 2 * 1024 * 1024 and surf[0] == 255 and le(surf, 1) == len(surf)
             and surf[12:14] == b"\x53\0")
     # Each allocation must agree with the visible body roster.
@@ -669,10 +676,10 @@ def representation(data):
             return ring_scene(outer, display, main, surf, slots[0], profile=SmallRootRing)
         return ring_scene(outer, display, main, surf, slots[0])
     if count == 1 and main[6:9] == b"\0\0\4" and main[41:51] == b"\xff\3\1\0\0\xff\3\0\0\0":
-        require(ring_directory(data, compact=True) == outer)
+        require(ring_directory(source, compact=True) == outer)
         return ring_scene(outer, display, main, surf, slots[0], profile=CompactRing)
     if count == 1 and main[6:9] == b"\0\0\5" and main[41:48] == b"\xff\3\1\1\1\0\1":
-        require(ring_directory(data, compact=True) == outer)
+        require(ring_directory(source, compact=True) == outer)
         return ring_scene(outer, display, main, surf, slots[0], profile=RootRing)
 
     def group(pos, prefix, children, frame=FRAME):
@@ -1687,7 +1694,19 @@ def check_drills(surfaces, faces, points, normals, edges, triangles, circles, *,
         require(left[0] != right[0] and left[1:3] == (right[2], right[1]) and left[3:] == right[3:])
 
 
-def mesh(rep, surf, layout=NO_DATUM, mixed=False):
+def check_display_box(bounds, axes, layout):
+    # Tool scenes can round an extremum one binary32 step outwards.
+    # Never allow that margin to clip even one saved vertex.
+    for (low, high), a, b in zip(axes, bounds[:3], bounds[3:], strict=True):
+        require(a <= low and high <= b)
+        for saved, actual in ((a, low), (b, high)):
+            if saved != actual:
+                require(layout == TOOL and math.isfinite(saved))
+                x, y = struct.unpack("<2I", struct.pack("<2f", saved, actual))
+                require(abs(x-y) == 1)
+
+
+def mesh(rep, surf, layout=NO_DATUM, mixed=False, bounds=None):
     socket = isinstance(layout, Socket)
     stepped = isinstance(layout, Support)
     chamfer = isinstance(layout, ChamferRing)
@@ -1833,8 +1852,11 @@ def mesh(rep, surf, layout=NO_DATUM, mixed=False):
             pending.extend(edges[e] for e in ((b, a), (c, b), (a, c)))
     require(len(reached) == len(triangles))
 
-    center = tuple((min(axis) + max(axis)) / 2 for axis in zip(*points))
-    scale = math.hypot(*(max(axis) - min(axis) for axis in zip(*points))) / 2
+    axes = [(min(axis), max(axis)) for axis in zip(*points)]
+    if bounds is not None:
+        check_display_box(bounds, axes, layout)
+    center = tuple((lo + hi) / 2 for lo, hi in axes)
+    scale = math.hypot(*(hi - lo for lo, hi in axes)) / 2
     require(1e-6 <= scale <= 1e6)
     require(math.fsum(dot(subtract(a, center), area_vector(a, b, c))
                       for a, b, c, _ in triangles) > 0)
