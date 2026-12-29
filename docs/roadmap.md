@@ -2553,6 +2553,20 @@ passed 103 Rust, 20 Python and 23 native tests.
   Earlier starts therefore miss the corner and later starts miss
   the interior. Keep the saved corner separate from the sampling
   origin in further tests. No geometry edits or new reader support.
+
+  A reconstruction using that distinction matched all 402 distinct
+  display positions: 46 first-listed corner evaluations, 292 interior
+  points on the 72 ordered edges and 64 points on the middle parallels
+  of four torus patches. All 64 round exactly at equal angular steps
+  between their seam limits. In total 395 positions round exactly;
+  the other seven differ only in components below 1e-12 mm in
+  magnitude. All 161,202 substitutions of a different position and
+  2,412 single-coordinate changes of ±0.000001 mm failed comparison.
+  This uses saved sample counts and observed spline subdivisions,
+  not an independent tessellator. It neither alters the seven points
+  nor proves that the parameter exception is safe on another part.
+  Carrier and trim agreement between samples and complete archive
+  validation remain separate gates.
 - **CAD-12 — V5R21 spur gear remains blocked:** the second apparent
   face marker is inside a packet. Starting after the packed normal
   table gives 334 faces. Both edge tables (844 and 152 entries),
