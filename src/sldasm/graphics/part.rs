@@ -1,6 +1,6 @@
 //! Selected older SLDPRT files: independently checked display strips or
 //! a checked single-solid conversion, never a feature rebuild.
-use std::{path::Path, process::Stdio};
+use std::{collections::HashSet, path::Path, process::Stdio};
 
 use glam::{DVec3, Vec3};
 use roxmltree::{Document, Node, ParsingOptions};
@@ -13,6 +13,7 @@ use crate::{
 };
 
 const INVALID: &str = "Could not verify the saved SOLIDWORKS mesh. Export STEP instead.";
+const DISPLAY_CHECK: &str = "formatlas-display-check-v3 ";
 
 pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static str)> {
     let stamp = loaders::source_stamp(path).ok_or(INVALID)?;
@@ -43,8 +44,7 @@ pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static 
 }
 
 fn preview(display: &[u8], reply: &[u8], version: u32) -> LoadResult<(Geometry, &'static str)> {
-    if version == 10000 || (version == 11000 && !reply.starts_with(b"formatlas-display-check-v2 "))
-    {
+    if version == 10000 || (version == 11000 && !reply.starts_with(DISPLAY_CHECK.as_bytes())) {
         let mesh = step::decode(reply)?;
         let label = Preview::SolidWorks.label(mesh.coarse);
         return Ok((mesh, label));
@@ -242,10 +242,66 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
         })
 }
 
+fn face_checks<'a>(
+    records: &'a [u8],
+    tag: &[u8; 2],
+    expected: usize,
+    mut lines: std::str::Lines<'_>,
+) -> Option<(Mesh, &'a [u8])> {
+    // Same cap as FACE_LIMIT in the helper, bounding the all-pairs search.
+    if !(1..=512).contains(&expected) {
+        return None;
+    }
+    let mut native = Vec::with_capacity(expected);
+    for _ in 0..expected {
+        let coords = numbers::<6>(lines.next()?)?;
+        let low = DVec3::from_slice(&coords);
+        let high = DVec3::from_slice(&coords[3..]);
+        if !low.cmple(high).all() {
+            return None;
+        }
+        native.push([low, high]);
+    }
+    if lines.next().is_some() {
+        return None;
+    }
+
+    let mut keys = HashSet::new();
+    let mut matched = HashSet::new();
+    faces(records, expected, tag, |mut meta, vertices| {
+        let [low, high] = super::face_bounds(&mut meta)?;
+        super::take(&mut meta, 8)?;
+        // SWEntUnchanged keys are local to the part, not face ordinals.
+        let id = uint(&mut meta)?;
+        if id == 0 || !keys.insert(id) {
+            return None;
+        }
+        // Native faces aren't in display order. Don't resolve an ambiguous
+        // box by eliminating a match used by an earlier strip table.
+        let [min_mm, max_mm] = [low, high].map(|p| p * 1000.);
+        let mut candidates = native
+            .iter()
+            .enumerate()
+            .filter(|(_, [lo, hi])| min_mm.abs_diff_eq(*lo, 1e-6) && max_mm.abs_diff_eq(*hi, 1e-6));
+        if !matched.insert(candidates.next()?.0) || candidates.next().is_some() {
+            return None;
+        }
+        // The enclosure is binary64, but positions were stored as binary32.
+        let low = comparison(low.as_vec3());
+        let high = comparison(high.as_vec3());
+        vertices
+            .iter()
+            .all(|&(p, _)| {
+                let p = comparison(p);
+                p.cmpge(low).all() && p.cmple(high).all()
+            })
+            .then_some(())
+    })
+}
+
 fn decode(data: &[u8], reply: &[u8], version: u32) -> Option<Geometry> {
-    let line = std::str::from_utf8(reply)
-        .ok()?
-        .strip_prefix("formatlas-display-check-v2 ")?;
+    let mut lines = std::str::from_utf8(reply).ok()?.lines();
+    let line = lines.next()?.strip_prefix(DISPLAY_CHECK)?;
     let (storage, line) = line.split_once(' ')?;
     if storage.parse::<u32>().ok()? != version {
         return None;
@@ -267,15 +323,14 @@ fn decode(data: &[u8], reply: &[u8], version: u32) -> Option<Geometry> {
         return None;
     }
     let mut records = &data[at + body.len()..];
-    if expected == 0
-        || word(&mut records)? != expected
+    if word(&mut records)? != expected
         || find(records, body).is_some()
         || find(&data[..at], super::STRIPS).is_some()
     {
         return None;
     }
     records = records.strip_prefix(b"\xff\xff\x01\0\x14\0uoTempFaceTessData_c")?;
-    let (mesh, tail) = faces(records, expected, tag)?;
+    let (mesh, tail) = face_checks(records, tag, expected, lines)?;
     let prop = find(tail, b"\xff\xff\x01\0\x10\0uoBodyPropInfo_c")?;
     let standard_end = tail.ends_with(b"\x03\0\0\0\0\0\0\0");
     let valid_footer = match version {
@@ -291,11 +346,14 @@ fn decode(data: &[u8], reply: &[u8], version: u32) -> Option<Geometry> {
     checked(mesh, checks)
 }
 
-// Faces have separate vertex arrays. Only collapse near-zero roundoff at
-// coordinate planes for the edge comparison, never for drawing or volume.
+// Ignore roundoff at coordinate planes only for the enclosure and edge
+// comparisons, never for drawing or volume.
+fn comparison(p: Vec3) -> Vec3 {
+    Vec3::from_array(p.to_array().map(|x| if x.abs() < 1e-12 { 0. } else { x }))
+}
+
 pub(super) fn key(p: Vec3) -> [u32; 3] {
-    p.to_array()
-        .map(|x| if x.abs() < 1e-12 { 0 } else { x.to_bits() })
+    comparison(p).to_array().map(f32::to_bits)
 }
 
 fn checked(mesh: Mesh, [volume, area, x0, y0, z0, x1, y1, z1]: [f64; 8]) -> Option<Geometry> {
@@ -482,7 +540,7 @@ mod tests {
         );
         assert!(single_state(&v, 11000).is_none());
         assert!(single_state(&visual(10000, 12), 10000).is_none());
-        assert!(preview(&[], b"formatlas-display-check-v2 10000 35 ", 10000).is_err());
+        assert!(preview(&[], b"formatlas-display-check-v3 10000 35 ", 10000).is_err());
     }
 
     #[test]
@@ -584,7 +642,7 @@ mod tests {
         assert!(
             preview(
                 &[],
-                b"formatlas-display-check-v2 10000 6 24 52 -1 -2 -3 1 1 1",
+                b"formatlas-display-check-v3 10000 6 24 52 -1 -2 -3 1 1 1",
                 10000
             )
             .is_err()
@@ -603,6 +661,10 @@ mod tests {
     }
 
     fn tetrahedron(older: bool) -> Vec<u8> {
+        tetrahedron_with_rotation(older, false)
+    }
+
+    fn tetrahedron_with_rotation(older: bool, rotate: bool) -> Vec<u8> {
         let mut bytes = if older {
             b"\xff\xfe\xff\0\0\0\0\0\0\0\0\0\xff\xff\xff\xff\x01\0".to_vec()
         } else {
@@ -618,13 +680,21 @@ mod tests {
             if i > 0 {
                 bytes.extend(if older { b"\x37\x80" } else { b"\x38\x80" });
             }
-            let normal = (b - a).cross(c - a).normalize();
+            let positions = [a, b, c].map(|p| {
+                if rotate {
+                    Vec3::new(1. - p.x, 1. - p.y, p.z)
+                } else {
+                    p
+                }
+            });
+            let [u, v, w] = positions;
+            let normal = (v - u).cross(w - u).normalize();
             bytes.extend(
                 [1u32, 1, 4, 8, 2, 1, 3]
                     .into_iter()
                     .flat_map(u32::to_le_bytes),
             );
-            for points in [[a, b, c], [normal; 3]] {
+            for points in [positions, [normal; 3]] {
                 bytes.extend([12u32, 100, 2, 3].into_iter().flat_map(u32::to_le_bytes));
                 for p in points {
                     bytes.extend(p.to_array().into_iter().flat_map(f32::to_le_bytes));
@@ -636,18 +706,70 @@ mod tests {
                     .flat_map(u32::to_le_bytes),
             );
             bytes.extend([0u32, 0, 1].into_iter().flat_map(u32::to_le_bytes));
-            bytes.extend(vec![0; if older { 230 } else { 388 }]);
+            let low = a.min(b).min(c).as_dvec3();
+            let high = a.max(b).max(c).as_dvec3();
+            for v in [(low + high) * 0.5, high, low] {
+                bytes.extend(v.to_array().into_iter().flat_map(f64::to_le_bytes));
+            }
+            bytes.extend(((high - low).length() * 0.5).to_le_bytes());
+            bytes.extend([0, 1, i as u32 + 1].into_iter().flat_map(u32::to_le_bytes));
+            bytes.extend(vec![0; if older { 138 } else { 296 }]);
         }
         bytes.extend(b"\xff\xff\x01\0\x10\0uoBodyPropInfo_c\x03\0\0\0\0\0\0\0");
         bytes
     }
 
+    // Deliberately not in the order of the four saved strip tables.
+    const TETRA: &str =
+        "formatlas-display-check-v3 11000 4 166666666.667 2366025.404 0 0 0 1000 1000 1000
+0 0 0 1000 1000 1000
+0 0 0 0 1000 1000
+0 0 0 1000 0 1000
+0 0 0 1000 1000 0";
+
+    #[test]
+    fn saved_strips_must_stay_on_their_own_faces() {
+        for (older, version) in [(true, 9000), (false, 11000)] {
+            let reply = TETRA.replace("11000", &version.to_string());
+            let data = tetrahedron(older);
+            assert!(decode(&data, reply.as_bytes(), version).is_some());
+            // Rotate the triangles 180 degrees about the box center, leaving
+            // the face records untouched. All whole-body checks still agree.
+            let data = tetrahedron_with_rotation(older, true);
+            assert!(decode(&data, reply.as_bytes(), version).is_none());
+        }
+    }
+
+    #[test]
+    fn saved_face_boxes_require_a_complete_one_to_one_match() {
+        let data = tetrahedron(false);
+        let (prefix, _) = TETRA.rsplit_once('\n').unwrap();
+        for reply in [
+            prefix.to_owned(),
+            format!("{TETRA}\n0 0 0 1 1 0"),
+            format!("{prefix}\n0 0 0 1000 1000 1000"),
+            format!("{prefix}\n0 0 0 1000 1000 0.000002"),
+            format!("{prefix}\n0 0 0 1000 1000 NaN"),
+            format!("{prefix}\n0 0 0 1000 1000 -0.0000001"),
+        ] {
+            assert!(decode(&data, reply.as_bytes(), 11000).is_none());
+        }
+        let at = find(&data, super::super::STRIPS).unwrap() - 8;
+        let mut first = &data[at..];
+        super::super::face(&mut first, &mut Mesh::default(), false).unwrap();
+        let key = data.len() - first.len() + 100;
+        assert_eq!(data[key], 1);
+        for id in [0, 2] {
+            let mut changed = data.clone();
+            changed[key] = id;
+            assert!(decode(&changed, TETRA.as_bytes(), 11000).is_none());
+        }
+    }
+
     #[test]
     fn saved_strips_require_agreement_at_every_corner() {
         for (older, version) in [(true, 9000), (false, 11000)] {
-            let reply = format!(
-                "formatlas-display-check-v2 {version} 4 166666666.667 2366025.404 0 0 0 1000 1000 1000"
-            );
+            let reply = TETRA.replace("11000", &version.to_string());
             let data = tetrahedron(older);
             // First face is in the XY plane, pointing down. Change one
             // unit normal without touching the positions or properties.
@@ -695,8 +817,7 @@ mod tests {
 
     #[test]
     fn compares_saved_strips_with_independent_solid_properties() {
-        let source =
-            "formatlas-display-check-v2 11000 4 166666666.667 2366025.404 0 0 0 1000 1000 1000";
+        let source = TETRA;
         let data = tetrahedron(false);
         let older = tetrahedron(true);
         let old_reply = source.replace("11000", "9000");
@@ -708,7 +829,7 @@ mod tests {
         assert_eq!(g.indices.len(), 12);
         assert!(g.components.is_empty() && g.measure_source.is_none());
         for (from, to) in [
-            ("v2", "v1"),
+            ("v3", "v2"),
             (" 4 ", " 5 "),
             ("166666666", "167666666"),
             ("2366025", "2360000"),

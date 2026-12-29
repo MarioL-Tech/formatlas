@@ -469,6 +469,22 @@ fn face(input: &mut &[u8], mesh: &mut Mesh, extended: bool) -> Option<()> {
     (base == end).then_some(())
 }
 
+fn face_bounds(data: &mut &[u8]) -> Option<[DVec3; 2]> {
+    fields(data, &[0, 0, 1])?;
+    let center = vector(data)?;
+    let high = vector(data)?;
+    let low = vector(data)?;
+    let radius = f64::from_le_bytes(take(data, 8)?.try_into().ok()?);
+    if !high.cmpge(low).all()
+        || !center.abs_diff_eq((low + high) * 0.5, 1e-9)
+        || !radius.is_finite()
+        || (radius - (high - low).length() * 0.5).abs() > 1e-9
+    {
+        return None;
+    }
+    Some([low, high])
+}
+
 const STRIPS: &[u8] = b"\x04\0\0\0\x08\0\0\0\x02\0\0\0";
 const INSTANCE: &[u8] = b"\x35\x80\xff\xfe\xff";
 
@@ -494,7 +510,9 @@ fn part_mesh(mut data: &[u8], first: bool) -> Option<Mesh> {
         return None;
     }
     data = data.strip_prefix(tag)?;
-    let (mesh, data) = faces(data, count, b"\x3d\x80")?;
+    let (mesh, data) = faces(data, count, b"\x3d\x80", |mut meta, _| {
+        fields(&mut meta, &[0, 0, 1])
+    })?;
     let prop: &[u8] = if first {
         b"\xff\xff\x01\0\x10\0uoBodyPropInfo_c"
     } else {
@@ -510,7 +528,12 @@ fn part_mesh(mut data: &[u8], first: bool) -> Option<Mesh> {
     Some(mesh)
 }
 
-fn faces<'a>(mut data: &'a [u8], count: usize, tag: &[u8; 2]) -> Option<(Mesh, &'a [u8])> {
+fn faces<'a>(
+    mut data: &'a [u8],
+    count: usize,
+    tag: &[u8; 2],
+    mut check: impl FnMut(&[u8], &[(Vec3, Vec3)]) -> Option<()>,
+) -> Option<(Mesh, &'a [u8])> {
     let mut mesh = Mesh::default();
     for index in 0..count {
         if index > 0 {
@@ -520,10 +543,9 @@ fn faces<'a>(mut data: &'a [u8], count: usize, tag: &[u8; 2]) -> Option<(Mesh, &
             }
             data = &data[next - 8..];
         }
+        let start = mesh.vertices.len();
         face(&mut data, &mut mesh, false)?;
-        if !data.starts_with(b"\0\0\0\0\0\0\0\0\x01\0\0\0") {
-            return None;
-        }
+        check(data, &mesh.vertices[start..])?;
     }
     // Never accept a short count with unconsumed face tables.
     find(data, STRIPS).is_none().then_some((mesh, data))

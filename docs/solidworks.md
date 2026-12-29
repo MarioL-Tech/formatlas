@@ -330,7 +330,16 @@ not an accuracy guarantee or a change to solid conversion tolerances.
 Each triangle must agree with all three corner normals, both in the
 saved coordinates and after packing for display. A triangle that
 collapses during packing fails this check.
-Limits: 64 MiB input, 32 MiB display stream and 100,000 triangles.
+
+The helper also measures the tight bounds of each original face.
+Each saved face must have a distinct, nonzero key and match exactly
+one original face by its six bounds (within 0.000001 mm). Two saved
+faces cannot claim the same original. Each strip must stay inside
+its own saved box at the precision of the stored positions, ignoring
+roundoff within 1e−12 m of coordinate zero. A curved strip need not
+reach an extremum between samples. These checks do not prove that
+every triangle follows the original trim.
+Limits: 64 MiB input, 32 MiB display stream, 512 faces and 100,000 triangles.
 
 ## Verification
 

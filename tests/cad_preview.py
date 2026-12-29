@@ -1497,7 +1497,9 @@ class ConversionTests(unittest.TestCase):
 
 
 class DisplayCheckTests(unittest.TestCase):
-    expected = "formatlas-display-check-v2 11000 6 24 52 -1 -2 -3 1 1 1"
+    expected = "formatlas-display-check-v3 11000 6 24 52 -1 -2 -3 1 1 1"
+    reply = (expected + "\n1 -2 -3 1 1 1\n-1 1 -3 1 1 1\n-1 -2 1 1 1 1\n"
+             "-1 -2 -3 -1 1 1\n-1 -2 -3 1 -2 1\n-1 -2 -3 1 1 -3\n")
 
     def setUp(self):
         volume = dict(status="measured", unit="mm3", value=24)
@@ -1505,9 +1507,9 @@ class DisplayCheckTests(unittest.TestCase):
         box = dict(status="measured", unit="mm", kind="tight",
                    min=dict(x=-1, y=-2, z=-3), max=dict(x=1, y=1, z=1))
         orient = dict(inconsistent_faces=[], mixed_faces=[], unconfirmed_faces=[], conflict_faces=[])
-        self.shell = dict(role="outer", closed=True, open_edge_count=0, open_edges=[],
+        self.shell = dict(shell="outer1", role="outer", closed=True, open_edge_count=0, open_edges=[],
                           natural_edge_faces=[], volume=deepcopy(volume))
-        self.body = dict(kind="solid", visible=True, status="measured", faces=6, surface_kinds=dict(plane=6),
+        self.body = dict(body="one", kind="solid", visible=True, status="measured", faces=6, surface_kinds=dict(plane=6),
                          shells=[self.shell], orientation=deepcopy(orient) | {"consistent": True},
                          placement={"space": "model"}, caveats=[], volume=volume, area=area, bbox=box)
         self.doc = dict(bodies=1, faces=6, surfaces=0, orientation=orient | {"ring_order_faces": []},
@@ -1524,8 +1526,16 @@ class DisplayCheckTests(unittest.TestCase):
             coverage=dict(object_stream_class_map_configuration_count=1,
                           object_stream_class_map_reconciled_configuration_count=1),
         )
+        self.faces = []
+        for side, other in [("min", "max"), ("max", "min")]:
+            for axis in "xyz":
+                bounds = deepcopy(box)
+                bounds[side][axis] = bounds[other][axis]
+                self.faces.append(dict(face=f"{side}-{axis}", body="one", shell="outer1", status="measured",
+                                       orientation=dict(consistent=True), placement=dict(space="model"),
+                                       caveats=[], measures=dict(bbox=bounds)))
         self.measure = dict(input=dict(format="sldprt", origin="decoded", decode_depth="geometry"),
-                            document=self.doc, bodies=[self.body], caveats=[])
+                            document=self.doc, bodies=[self.body], faces=self.faces, caveats=[])
         self.report = dict(command="measure", ir_version="11", generator="cadmpeg 0.7.11+test",
                            status="ok", refusal=None, decode_report=self.source, measure=self.measure)
 
@@ -1670,7 +1680,7 @@ class DisplayCheckTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()) as out:
                     if version == "11000":
                         main(args)
-                        self.assertEqual(out.getvalue(), self.expected + "\n")
+                        self.assertEqual(out.getvalue(), self.reply)
                     else:
                         with self.assertRaises(SystemExit):
                             main(args)
@@ -1678,7 +1688,27 @@ class DisplayCheckTests(unittest.TestCase):
                 with patch.dict(self.body, visible=False), self.assertRaises(ValueError):
                     main(args)
 
-    def test_display_worker_runs_only_measure_and_outputs_one_ascii_line(self):
+    def test_display_worker_refuses_incomplete_or_unrelated_face_bounds(self):
+        main = helper["main"]
+        second = deepcopy(self.report)
+        faces = second["measure"]["faces"]
+        for obj, key, value in [
+                (second, "generator", "cadmpeg 0.7.12"), (second["decode_report"], "losses", []),
+                (second["measure"], "faces", faces[:-1]), (faces[0], "face", faces[1]["face"]),
+                (faces[0], "body", "other"), (faces[0], "shell", "another"),
+                (faces[0], "placement", {"space": "occurrence"}), (faces[0], "caveats", ["partial"]),
+                (faces[0]["orientation"], "consistent", False),
+                (faces[0]["measures"]["bbox"], "kind", "conservative"),
+                (faces[0]["measures"]["bbox"]["max"], "x", float("nan")),
+                (faces[0]["measures"]["bbox"]["max"], "x", -2)]:
+            with (self.subTest(key=key), patch.dict(obj, {key: value}), redirect_stdout(io.StringIO()) as out,
+                  patch.dict(main.__globals__, {"__file__": "/preview.py",
+                                               "measure": Mock(side_effect=[self.report, second])})):
+                with self.assertRaises(ValueError):
+                    main(["--check-display", "sldprt"])
+                self.assertEqual(out.getvalue(), "")
+
+    def test_display_worker_runs_only_measure_and_outputs_each_face(self):
         main = helper["main"]
         with tempfile.TemporaryDirectory() as folder:
             report_path = Path(folder) / "report.json"
@@ -1693,9 +1723,11 @@ class DisplayCheckTests(unittest.TestCase):
                       patch("subprocess.run", side_effect=recorded_report) as run,
                       patch("threading.Thread") as thread):
                     main([*flags, "sldprt"])
-                    self.assertEqual(out.getvalue().encode("ascii"), (self.expected + "\n").encode("ascii"))
-                    self.assertEqual(run.call_count, 1)
-                    self.assertEqual(run.call_args.args[0], ["/cadmpeg", "measure", "--json", "/input.sldprt"])
+                    self.assertEqual(out.getvalue().encode("ascii"), self.reply.encode("ascii"))
+                    self.assertEqual([call.args[0] for call in run.call_args_list], [
+                        ["/cadmpeg", "measure", "--json", "/input.sldprt"],
+                        ["/cadmpeg", "measure", "--json", "--faces", "/input.sldprt"],
+                    ])
                     self.assertEqual(thread.call_count, int("--watch" in flags))
                     self.report["status"] = "error"
                     out.truncate(0)
