@@ -17,6 +17,32 @@ fn load(path: &Path) -> loaders::LoadResult<Loaded> {
 
 #[test]
 #[ignore = "requires formatlas-step-mesh"]
+fn closing_a_tab_before_native_import_cancels_the_uncached_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assembly.step");
+    let bytes = std::fs::read("tests/fixtures/nested.step").unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let source = path.clone();
+    let (release, wait) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let job = Job::file(&egui::Context::default(), true, move |stdin| {
+        wait.recv().unwrap();
+        let result = step::open_tab(&source, step::Format::Step, stdin);
+        tx.send(result.is_err()).unwrap();
+        Ok(())
+    });
+    drop(job);
+    release.send(()).unwrap();
+    assert!(rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap());
+    let Loaded::Model(CadMesh::Step(mesh), _) = load(&path).unwrap() else {
+        panic!("fresh tab failed");
+    };
+    assert_eq!(mesh.components.len(), 7);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+#[ignore = "requires formatlas-step-mesh"]
 fn original_and_saved_shapes_have_different_measurement_and_export_rights() {
     let dir = tempfile::tempdir().unwrap();
     for (fixture, alias, rows, label) in [

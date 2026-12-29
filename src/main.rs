@@ -403,7 +403,7 @@ impl Formatlas {
             Kind::CatProduct => catproduct::open(&source, stdin)
                 .map(Box::new)
                 .map(Loaded::CatProduct),
-            Kind::Cad(format) => step::open(&source, format).map(|mesh| {
+            Kind::Cad(format) => step::open_tab(&source, format, stdin).map(|mesh| {
                 let label = format.label(mesh.coarse);
                 Loaded::Model(CadMesh::Step(mesh), label)
             }),
@@ -444,7 +444,7 @@ impl Formatlas {
                 Document::open(&source, kind).map(|doc| Loaded::Document(Box::new(doc)))
             }
         };
-        let watch = matches!(kind, Kind::Converted(_) | Kind::CatProduct);
+        let watch = matches!(kind, Kind::Cad(_) | Kind::Converted(_) | Kind::CatProduct);
         Job::file(ctx, watch, load)
     }
 

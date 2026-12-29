@@ -5,7 +5,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::loaders::{LoadResult, run, source_stamp};
+use crate::loaders::{LoadResult, run_with_stdin, source_stamp};
 
 mod components;
 pub use components::Component;
@@ -115,12 +115,23 @@ impl Format {
     }
 }
 
+#[cfg(test)]
 pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
+    let (reader, _tab) = std::io::pipe().map_err(|error| error.to_string())?;
+    open_tab(path, format, reader.into())
+}
+
+pub fn open_tab(path: &Path, format: Format, stdin: std::process::Stdio) -> LoadResult<Geometry> {
+    let import = |path: &Path| {
+        let mut options = vec!["--watch"];
+        options.extend_from_slice(format.options());
+        run_with_stdin("formatlas-step-mesh", &options, path, stdin)
+    };
     if format == Format::FreeCad {
         // The helper sees numbered saved BREPs and rigid placements, not
         // the document. No CAD measurement source or STEP cache entry.
         let (dir, names) = crate::freecad::saved_breps(path)?;
-        let mut mesh = decode(&run("formatlas-step-mesh", format.options(), dir.path())?)?;
+        let mut mesh = decode(&import(dir.path())?)?;
         if mesh.components.len() != names.len() + 1 {
             return Err("Incomplete FreeCAD component table.".into());
         }
@@ -143,9 +154,7 @@ pub fn open(path: &Path, format: Format) -> LoadResult<Geometry> {
         None
     };
     let before = source_stamp(path);
-    let mut mesh = open_with_cache(path, cache.as_deref(), || {
-        run("formatlas-step-mesh", format.options(), path)
-    })?;
+    let mut mesh = open_with_cache(path, cache.as_deref(), || import(path))?;
     if let Some(stamp) = before.filter(|stamp| source_stamp(path).as_ref() == Some(stamp)) {
         mesh.measure_source = Some(MeasureSource {
             path: std::path::absolute(path).map_err(|error| error.to_string())?,
@@ -194,7 +203,7 @@ impl Preview {
 // A conversion is neither the original CAD geometry nor a cacheable STEP file.
 pub fn converted(path: &Path, stdin: std::process::Stdio) -> LoadResult<Geometry> {
     open_with_cache(path, None, || {
-        crate::loaders::run_with_stdin("formatlas-cad-preview", &["--watch"], path, stdin)
+        run_with_stdin("formatlas-cad-preview", &["--watch"], path, stdin)
     })
 }
 
@@ -487,6 +496,7 @@ fn decode_stream(mut input: impl BufRead, len: usize) -> LoadResult<Geometry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loaders::run;
     use glam::Vec3;
 
     const TEST_HEADER: &[u8] = b"formatlas-mesh-v4\n1 3 preview mm 12.5\n";

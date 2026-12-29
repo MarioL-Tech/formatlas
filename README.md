@@ -281,7 +281,11 @@ to 16 MiB. The 16 MiB JSON limit includes embedded data in `.gltf` files.
 DXF uses a separate 2D renderer.
 
 The first opening of a complex STEP file can take time while Open Cascade
-translates and repairs its geometry. Formatlas caches up to 16 recent STEP
+translates and repairs its geometry. Closing a loading STEP, IGES, BREP
+or FreeCAD tab stops its running Open Cascade import. This does not cancel
+reading an existing cache or unpacking FreeCAD data before import.
+
+Formatlas caches up to 16 recent STEP
 meshes or 512 MiB, whichever limit is reached first. Unchanged files reopen
 from the cache, even after opening another model or restarting Formatlas.
 The least recently used meshes are removed first. Formatlas caches the mesh,
@@ -368,7 +372,8 @@ Install a current Rust toolchain, a C++17 compiler, CMake, Open Cascade
 development libraries (7.9), Poppler utilities (`pdfinfo` and `pdftoppm`),
 Python 3 with venv support, GStreamer development libraries (core and
 plugins-base), GStreamer Good and Libav runtime plugins, and the OpenGL and
-Wayland or X11 libraries for your desktop.
+Wayland or X11 libraries for your desktop. Rebuild `formatlas-step-mesh`
+with this version of Formatlas: tab imports use its `--watch` option.
 
 For 3MF viewing, also install pkg-config and the Lib3MF (2.4 or later,
 including the C++ bindings) and libzip development packages. Put
