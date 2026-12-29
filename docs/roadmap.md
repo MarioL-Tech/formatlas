@@ -1131,6 +1131,26 @@ Keep measurement pins temporary and tab-local by default.
   triangles and 99.4 → 90.7 ms for 2.16 million colored triangles.
   Concurrent builds affected timing; an earlier run gave 67.6 → 63.3 ms
   on the colored fixture. No change to STEP transfer or cache format.
+- **CAD-10 — blockwise vertex validation (#206):** check each 384 KiB
+  vertex block immediately after reading it, keeping file order and
+  reporting table errors before vertex errors as before. In three
+  alternating trials of 40 warm reads per decoder from tmpfs, median
+  decode time on a generated 3,500-cylinder STEP packet fell from
+  9.65–10.13 to 8.98–9.50 ms; 5,119 cylinders went from 14.11–14.89
+  to 13.24–13.62 ms. Decoding the latter from memory instead of a
+  buffered reader had mixed results. Eight paired warm-cache trials
+  under concurrent build load gave medians of 101.94 → 95.34 ms
+  (three million plain triangles) and 105.58 → 99.22 ms (2.16 million
+  colored). No change to cold transfer, cache format or placement.
+  A separate transform shortcut missed all 889,000 vertex slots on
+  3,500 cylinders because OCCT reported compound transforms. Dropped
+  it and the slower grouped output writes.
+
+  Compared the old and new decoder on 20 IAM and six STEP packets,
+  14,432 mutations or truncations, 100,000 vertex and 123,840 index
+  cases, 2,928 block-boundary checks and 36 signed-zero cases.
+  Four broken variants detected. All 125 background loader outcomes
+  held; all 532 package tests passed. No desktop or whole-application speed claim.
 - **CAD-11 — first-pick bounds (#174):** accumulate four lanes from
   each indexed vertex, discarding the normal lane before caching XYZ.
   Matched 16,640 synthetic boxes to the previous implementation.
