@@ -2726,6 +2726,33 @@ passed 103 Rust, 20 Python and 23 native tests.
   alterations, 2,491 socket alterations and 182 earlier damaged inputs.
   All 346 package tests passed. GUI verification remains pending.
   The CATProduct remains a structure inventory, not a 3D assembly.
+- **CAD-12 — CATPart display bounds (#203):** require the 63-byte
+  graphics header and compare all six limits with the unscaled saved
+  coordinates. On both NIST FTC-06 files only Y max differed:
+  97.790008545 versus 97.790000916 mm, one binary32 step outwards.
+  An inward step always fails. Check before refinement: 66 new
+  positions on the cotter key and 1,166 on FTC-11 CT5315 extend
+  beyond the sampled box by up to 0.182282 and 0.020857 mm respectively.
+  The box is not a clipping plane or a native measurement.
+
+  Preserved 16 local, six NIST and two supplied packets byte for byte
+  and 193 local plus eight NIST refusals. Each previously accepted
+  packet still passed the old reader with one altered limit; all 24
+  damaged copies now fail. Checked 288 separate limit edits, all 186
+  two-extent splits of three synthetic headers and 102 malformed
+  variants. First integration sweep exposed a missing argument for
+  compact rings; fixed and reran. Packaged helper: three synthetic
+  opens, six clean refusals and all 125 loader outcomes unchanged.
+
+  Package: 253 Rust and 276 Python tests. No GUI during recovery.
+  No new layout. On 17 V5R21 archives the four bytes after the geometry trailer's
+  upper address matched the graphics time field in 14. The other
+  three differed by 502, 740 and 220,673 seconds; the latter two
+  yielded supported previews. Unsupported 484_01 matched both time
+  and box (442 handles). Do not require time equality or infer
+  currency, effective visibility or complete trailer semantics.
+  Other archives have variable-length fields before the six doubles;
+  the same four-byte offset does not generalize.
 - **CAD-12 — CATIA V5R21 allocation counts (#195):** for the existing
   71-byte headers, require the allocation count and byte run to end
   together before returning the last record. Pad stops there without
