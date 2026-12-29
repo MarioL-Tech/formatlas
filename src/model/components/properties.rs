@@ -9,6 +9,7 @@ pub(super) struct Selection {
     mask: String,
     pub(super) leaves: usize,
     pub(super) shown: usize,
+    first_hidden: Option<usize>,
     visible_triangles: usize,
     most_triangles: Option<(usize, usize)>,
     pub(super) outside: bool,
@@ -19,6 +20,7 @@ impl Selection {
         let mut mask = String::with_capacity(rows.len());
         let mut leaves = 0;
         let mut shown = 0;
+        let mut first_hidden = None;
         let mut visible_triangles = 0;
         let mut most_triangles = None;
         let mut outside = false;
@@ -39,6 +41,8 @@ impl Selection {
                 if i != index && most_triangles.is_none_or(|(_, best)| count > best) {
                     most_triangles = Some((i, count));
                 }
+            } else if member && i != index {
+                first_hidden.get_or_insert(i);
             }
             mask.push(if visible { '1' } else { '0' });
         }
@@ -63,6 +67,7 @@ impl Selection {
             mask,
             leaves,
             shown,
+            first_hidden,
             visible_triangles,
             most_triangles,
             outside,
@@ -134,10 +139,22 @@ impl Properties {
                             }
                         });
                         ui.label(&s.path);
-                        ui.label(format!("Visible: {} / {}", s.shown, s.leaves))
-                            .on_hover_text(
-                                "Visible components in this selection. Groups are not counted.",
-                            );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(format!("Visible: {} / {}", s.shown, s.leaves))
+                                .on_hover_text(
+                                    "Visible components in this selection. Groups are not counted.",
+                                );
+                            if let Some(i) = s.first_hidden
+                                && ui.small_button(format!("First hidden #{}", i + 1))
+                                    .on_hover_text(format!(
+                                        "Select {} without showing it. Clears the search if needed to reveal the row.",
+                                        rows[i].name
+                                    ))
+                                    .clicked()
+                            {
+                                jump = Some(i);
+                            }
+                        });
                         let total = rows[s.index].indices.len() / 3;
                         ui.weak(if s.visible_triangles == total {
                             format!("{total} display triangles")
@@ -245,6 +262,40 @@ mod tests {
         let root = Selection::new(&rows, 0, &hidden);
         assert_eq!(root.mask, "011");
         assert!(!root.outside);
+    }
+
+    #[test]
+    fn first_hidden_stays_in_the_group_and_never_changes_visibility() {
+        use super::super::{Action, Panel};
+
+        let rows = rows();
+        let mut panel = Panel::default();
+        assert_eq!(Selection::new(&rows, 0, &panel.hidden).first_hidden, None);
+        panel.apply_saved_visibility(&rows, &[false, false, true]);
+        for (i, expected) in [(0, Some(2)), (1, Some(2)), (2, None), (4, None)] {
+            assert_eq!(
+                Selection::new(&rows, i, &panel.hidden).first_hidden,
+                expected
+            );
+        }
+
+        panel.apply_saved_visibility(&rows, &[true, false, true]);
+        panel.reveal(&rows, 1);
+        assert_eq!(panel.apply(&rows, Action::IsolateVisible).unwrap(), "100");
+        panel.collapsed.extend([1, 4]);
+        panel.query = "#5".into();
+        panel.filter_changed(&rows);
+        panel.reveal(&rows, 4);
+        panel.refresh_selection(&rows);
+        let target = panel.selection.as_ref().unwrap().first_hidden.unwrap();
+        assert_eq!(target, 5);
+        panel.reveal(&rows, target);
+        panel.refresh_selection(&rows);
+        assert!(panel.query.is_empty());
+        assert_eq!(panel.collapsed, HashSet::from([1]));
+        assert_eq!(panel.selection.as_ref().unwrap().mask, "000");
+        assert_eq!(panel.hidden, HashSet::from([3, 5]));
+        assert_eq!(panel.apply(&rows, Action::ExitIsolation).unwrap(), "101");
     }
 
     #[test]

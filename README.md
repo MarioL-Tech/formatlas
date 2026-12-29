@@ -133,8 +133,13 @@ Select a row to see its tree path, component count and display triangle
 count. When a selection includes hidden parts, both counts show
 visible and total numbers. Use **Parent** (for example, **Parent #4**)
 to select the containing group without changing the search or visibility.
-Use it again to move up another level. In a group, **Most triangles**
-selects the visible component with the most display triangles, taking
+Use it again to move up another level. In a group, **First hidden**
+selects the first hidden component in tree order, including nested
+parts. It clears the search if needed but leaves visibility and isolation
+unchanged. Choose **Show** separately to include that component and
+end isolation.
+
+**Most triangles** selects the visible component with the most display triangles, taking
 the first in tree order on ties. It includes folded and filtered-out
 descendants and clears the search if needed to reveal the component.
 This measures display detail, not physical size. On STEP assemblies,
