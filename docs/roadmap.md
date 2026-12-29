@@ -2085,6 +2085,44 @@ passed 103 Rust, 20 Python and 23 native tests.
     the separate disk's face 1460911 and FastLoad key 1460913.
     Membership cannot justify dropping the disk. This checks stored
     relationships, not scene precedence, polygon counts or area.
+- **CAD-12 — NX partition incidence (#207):** for each saved display
+  group require the complete vertex set of a unique partition face,
+  including vertex-only loops. Compare adjacent face pairs in the
+  partition and both seam graphs. The four supported NX parts have
+  921 groups, 4,152 face/vertex incidences and 2,015 neighboring pairs.
+  At 129 vertices there are multiple saved positions within the
+  existing 0.001 mm search. Their differences are below 2e−13 mm;
+  require one distinct seam comparison key, not one raw float triple.
+  - All 32 record and group renumbering trials passed. Reassigning
+    a boundary triangle while keeping groups connected preserved the
+    previous output in 24 trials. The 12 that changed the corner sets
+    now fail. The other 12 retain both corner sets and neighbors and
+    still pass. This does **not** verify the exact trim boundaries.
+    The packaged helpers agreed on four byte-identical previews and
+    seven refusals. All 125 background loader outcomes held and 536
+    offline package tests passed. No new layout or desktop check.
+  - **Surface comparison (offline):** the corner matches agree with
+    the separate FastLoad join below. In CTC-01/-02/-03/-05 there
+    are respectively 123/2,375/0/482 distinct group/position pairs
+    more than 0.00005 mm from an identified analytic carrier. Of
+    these, 2,936 lie inside 2,888 chords of native neighbors, within
+    0.000048 mm. Traced the reverse boundary paths directly and with
+    comparison-only seam splits. CTC-02 has 12 paths of three segments
+    and 12 of five; the rest have two. Omitting each station broke
+    its path. CTC-02 cone group 391 reaches 0.382339 mm. In CTC-05
+    the earlier 0.159212 mm is for cylinder 73; cylinder 76 reaches
+    0.309204 mm across the circle shared with group 56.
+  - The remaining 36 CTC-01 incidences are 18 shared chord midpoints
+    on six quarter-ellipse trims. Of seven equal parameter intervals
+    per edge, three successive pairs form longer chords and one
+    interval stands alone at one end. Analytic endpoints and chord
+    midpoints reproduce all 96 two-sided samples within 0.000004 mm.
+    The other eight CTC-05 incidences lie within 0.000006 mm of
+    their own two-segment chords on edges 1846/1861. Both boundaries
+    include all six control points of the respective degree-one
+    curve within 0.00001 mm, but intermediate display stations need
+    not lie on that polyline. Rejected 624 signed coordinate edits.
+    No mesh edits, accuracy guarantee or new admission threshold.
 - **CAD-12 — NX FastLoad surface records (offline, after #206):**
   all 41 indexed FastLoad documents in the 11 NIST parts bind
   `JT_LLPROP_LWPA` on their range LOD to a local type-24 segment.
