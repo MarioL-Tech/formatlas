@@ -117,6 +117,36 @@ picture each. The other 123 outcomes held, including all eight supplied
 3D controls. The 125 jobs now include four galleries and 36 refusals.
 The paired NIST check below also held, including all 104 pictures.
 
+**Inventor clutch bell (#208, non-graphical).** The [three-flat
+part](inventor.md#clutch-bell-with-three-flats) now opens separately
+from the previously supported assembly. Across 68 public IPTs and
+their mixed-case aliases (136 file jobs), only case 37 changed:
+28 detailed previews in millimetres, 40 refusals with STEP guidance.
+Both names produced the same 2,512 triangles and 2,552 vertex slots.
+The 27 earlier previews, all source hashes, the separate eleven NIST
+results (six previews) and the broader 125 loader outcomes held.
+The package passed 255 Rust and 286 Python tests. No desktop check
+during recovery.
+
+The version-24 reader checks the selected body after the chamfer,
+six sketch profiles, eight bound edits and seven earlier evaluations.
+It matches the three finished cuts rather than replaying the untyped
+pattern. An independent section integral gave 1,155.473044548 mm³.
+Review exposed two false positives: redirected seed references and
+five reversed cone axes with shifted origins. Check the profile and
+sketch links and the **signed** cone radii. The final verifier refused
+2,056 decoded changes and accepted 24 reordered storage and loop
+controls. Six truncated inputs gave no partial preview.
+
+Offline checks matched all 1,265 packed boundary segments to the
+54 original trims. The six rational intersections each became one
+straight chord. Sampling 2,049 points per curve gave a largest
+chord-line gap of 0.000938 mm rounded up. This is not a tolerance.
+The mesh had 1,250 single-cycle vertex links, 7,536 uniquely reversed
+sides, Euler characteristic −6 matching the source, and no improper
+contact among 19,753 candidate triangle pairs. Area and signed volume
+were 259 and 672 ppm below the original. No native measurements.
+
 **Inventor part checkpoint after #194 (non-graphical).** Loaded
 68 distinct public IPTs with original names and mixed-case aliases
 (136 file jobs). All input hashes held. Both names reproduced the
@@ -2542,6 +2572,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   default-type and attribute fields. A layout probe detected 336
   substitutions. This does not map those codes to Toolkit display
   states or show whether isolation overrides the body.
+- **CAD-12 — Creo layer snapshots (offline):** the eight Creo 9 bars
+  refer to their sole default layer state. No explicit solid inclusion
+  mask was identified. All 36 parts share a zero neutral combined-state
+  ID and an unset simplified-representation ID. Yet NIST CTC-05 opens
+  its saved presentation records on MBD_B in Creo 4 and MBD_A in
+  Creo 10. The two layer snapshots exchange status values 2 and 3
+  for those layers. Matched the presentation and layer references,
+  preserved 36 source hashes and rejected 662 diagnostic changes.
+  These selectors alone do not rule out an active override, and the
+  layer codes are not calibrated for hiding a solid. Keep the bars
+  gallery-only.
 - **CAD-12 — Creo primitive records:** unlike `DispDataTable`, all 22
   `SolidPrimdata` and `SolidPersistTable` sections passed their stored
   checksums and expanded to the declared lengths. Five parts had no
