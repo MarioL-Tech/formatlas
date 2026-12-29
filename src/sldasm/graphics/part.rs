@@ -12,6 +12,8 @@ use crate::{
     step::{self, Geometry, Preview},
 };
 
+pub(in crate::sldasm) mod history;
+
 const INVALID: &str = "Could not verify the saved SOLIDWORKS mesh. Export STEP instead.";
 const DISPLAY_CHECK: &str = "formatlas-display-check-v3 ";
 
@@ -53,13 +55,19 @@ fn preview(display: &[u8], reply: &[u8], version: u32) -> LoadResult<(Geometry, 
     Ok((mesh, "SOLIDWORKS · Experimental saved mesh · Not a solid"))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::sldasm) struct Feature {
+    id: usize,
+    created: usize,
+}
+
 // One named Default state. The remaining records are
 // appearance and feature references, not extra bodies. Verify the whole
 // list, including repeated object references; never open material paths.
-pub(in crate::sldasm) fn single_state(
+pub(in crate::sldasm) fn read_state(
     mut data: &[u8],
     version: u32,
-) -> Option<container::PartLayout> {
+) -> Option<(container::PartLayout, Vec<Feature>)> {
     fields(&mut data, &[version as usize, 0])?;
     data = data.strip_prefix(b"\xff\xff\x01\0\x11\0visStateKeyData_c")?;
     fields(&mut data, &[5, 0, 1, 0, 1, 1, 1, 1])?;
@@ -71,11 +79,11 @@ pub(in crate::sldasm) fn single_state(
     // Candidate only. Its eight face components need the original
     // LocalBodies attributes and display tables, checked in the helper.
     if (version, count) == (10000, 13) {
-        return Some(container::PartLayout::Imported10000);
+        return Some((container::PartLayout::Imported10000, vec![]));
     }
     let layout = match (version, count) {
         (10000, 6 | 7) => container::PartLayout::Legacy(version),
-        (10000, 9) | (11000, 11) => container::PartLayout::Sketch(version),
+        (10000, 8 | 9) | (11000, 11) => container::PartLayout::Sketch(version),
         (11000, 12) => container::PartLayout::Chamfer11000,
         _ => return None,
     };
@@ -110,6 +118,7 @@ pub(in crate::sldasm) fn single_state(
     // numbered 5 through 2. Only the last model feature defines the
     // second state attribute; later entries refer back to either one.
     let features = count - 5;
+    let mut references = Vec::with_capacity(count - 1);
     let mut previous = usize::MAX;
     for i in 0..count - 1 {
         if i != 0 && word(&mut data)? != 0x800d {
@@ -120,9 +129,11 @@ pub(in crate::sldasm) fn single_state(
         }
         unit(&mut data)?;
         let id = uint(&mut data)?;
-        if id >= previous || (i >= features && id != count - i) || uint(&mut data)? == 0 {
+        let created = uint(&mut data)?;
+        if id >= previous || (i >= features && id != count - i) || created == 0 {
             return None;
         }
+        references.push(Feature { id, created });
         previous = id;
         fields(&mut data, &[1, 1, 2])?;
         if i == 0 {
@@ -142,7 +153,7 @@ pub(in crate::sldasm) fn single_state(
             }
         }
     }
-    (data == [0; 8]).then_some(layout)
+    (data == [0; 8]).then_some((layout, references))
 }
 
 fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
@@ -407,6 +418,8 @@ fn checked(mesh: Mesh, [volume, area, x0, y0, z0, x1, y1, z1]: [f64; 8]) -> Opti
 mod tests {
     use super::*;
 
+    mod sketch;
+
     const XML: &str = r#"<swSolidWorks xmlns="http://www.solidworks.com/sw2003/schema" swVersion="11000" swObjCount="3">
         <swHeader swObjCount="1"><swFile id="3" swDocType="PART" swPath="T.sldprt" swCreationTime="11"/></swHeader>
         <swModelList swObjCount="1"><swModel id="2" swFileRef="3" swName="T.sldprt" swLastModifiedStamp="42"
@@ -440,10 +453,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn short_part_names_require_the_same_configuration_reference() {
-        let xml = XML
-            .replace("11000", "10000")
+    fn xml10000() -> String {
+        XML.replace("11000", "10000")
             .replace(
                 "swLastModifiedStamp",
                 r#"swConfigurationFlags="-2143288960" swLastModifiedStamp"#,
@@ -451,7 +462,12 @@ mod tests {
             .replace(
                 "swMostRecentConfiguration",
                 r#"swReference="T" swMostRecentConfiguration"#,
-            );
+            )
+    }
+
+    #[test]
+    fn short_part_names_require_the_same_configuration_reference() {
+        let xml = xml10000();
         assert_eq!(eligible(xml.as_bytes()).unwrap().version, 10000);
         let short = xml.replace(r#"swName="T.sldprt""#, r#"swName="T""#);
         assert!(eligible(short.as_bytes()).is_some());
@@ -464,6 +480,10 @@ mod tests {
         ] {
             assert!(eligible(bad.as_bytes()).is_none());
         }
+    }
+
+    fn single_state(data: &[u8], version: u32) -> Option<container::PartLayout> {
+        Some(read_state(data, version)?.0)
     }
 
     fn visual(version: u32, count: u32) -> Vec<u8> {
@@ -514,7 +534,9 @@ mod tests {
             }
             v.extend(b"\x05\x80");
             v.extend(&unit);
-            words(&mut v, &[id, 123, 1, 1, 2]);
+            // Leave room between sketch IDs for their extrusions.
+            let key = if id > 25 { 25 + 2 * (id - 25) } else { id };
+            words(&mut v, &[key, key + 100, 1, 1, 2]);
             if id == first {
                 v.extend(b"\x07\x80\x01\0\0\0\0\0");
             } else {
@@ -612,14 +634,14 @@ mod tests {
 
     #[test]
     fn extended_states_bind_the_layout_and_all_feature_handles() {
-        for (version, count) in [(10000, 9), (11000, 11)] {
+        for (version, count) in [(10000, 8), (10000, 9), (11000, 11)] {
             let v = visual(version, count);
             assert_eq!(
                 single_state(&v, version),
                 Some(container::PartLayout::Sketch(version))
             );
             assert!(single_state(&v, 21000 - version).is_none());
-            assert!(single_state(&visual(version, count - 1), version).is_none());
+            assert!(single_state(&visual(version, 10), version).is_none());
             for i in [31, 69, 133, v.len() - 12, v.len() - 10, v.len() - 1] {
                 let mut bad = v.clone();
                 bad[i] ^= 1;
