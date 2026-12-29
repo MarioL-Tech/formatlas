@@ -1006,13 +1006,13 @@ def analytic_curve(curve, interval):
     return lambda t: [x+a*math.cos(t)*y+b*math.sin(t)*z for x, y, z in zip(xyz(curve["center"]), u, v)]
 
 
-def check_edge_boxes(native, faces, edges, boxes):
+def check_edge_boxes(native, faces, edges, boxes, *, face_offset=1):
     """Match the second graphics parent by type and unique trimmed edge box."""
     require(len(boxes) == edges)
     face_keys = indexed(native["face_native_keys"], "asm_face_key")
     rows = indexed(native["pm_graphics_faces"], "key")
     key, = native["body_native_keys"]
-    first = key["asm_body_key"]+1
+    first = key["asm_body_key"]+face_offset
     require(sorted(face_keys) == list(range(first, first+faces))
             and sorted(rows) == list(range(first, first+faces+edges)))
     base = rows[first]
@@ -1269,7 +1269,7 @@ def verify_scale(doc, report, measured, entities, tight_bounds, *, version=24, s
     elif cover:
         require(version == 24)
         kinds["torus"] = 1279262720
-    elif pin or states in (5, 9):
+    elif pin or states in (5, 8, 9):
         require(version == 24)
         kinds["cone"] = 1212153856
     elif states in (2, 4):

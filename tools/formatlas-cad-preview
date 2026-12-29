@@ -108,6 +108,9 @@ INVENTOR_COUPLING = INVENTOR_WRAPPER | {
 INVENTOR_ROD = INVENTOR_WRAPPER | {
     ("inventor", "sketch.design-constraint-native", "warning", "feature_history_retained"),
 }
+INVENTOR_BELL = INVENTOR_ROD | {
+    ("inventor", "feature.circular-pattern-operands-native", "warning", "feature_history_retained"),
+}
 INVENTOR_BUTTON = INVENTOR_WRAPPER | {
     ("inventor", "feature.edge-selection-native", "warning", "feature_history_retained"),
     ("inventor", "feature.circular-pattern-mode-unread", "warning", "feature_history_retained"),
@@ -681,6 +684,8 @@ def wrapper_candidate(report):
 
 def wrapper_states(step):
     # Distinct candidate profiles, not a general rule for Inventor history.
+    if step.get("CONICAL_SURFACE") == 8:
+        return 8
     if step.get("TOROIDAL_SURFACE") == 20 and step.get("ADVANCED_FACE") == 54:
         return 7
     if step.get("TOROIDAL_SURFACE") == 18 or step.get("CONICAL_SURFACE") == 4:
@@ -956,6 +961,20 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
                             "native.inventor.pm_graphics_faces": 180,
                         }.items())):
                     return False
+            elif states == 8:
+                if (any(step.get(k) != n for k, n in {
+                        "PLANE": 12, "CYLINDRICAL_SURFACE": 6, "CIRCLE": 25, "LINE": 15,
+                        "B_SPLINE_CURVE_WITH_KNOTS": 6,
+                    }.items()) or step.get("TOROIDAL_SURFACE") or step.get("VERTEX_LOOP")
+                        or any(model.get(k) != n for k, n in {
+                            "faces": 26, "edges": 54, "vertices": 39, "loops": 43, "coedges": 108,
+                            "surfaces": 26, "curves": 46, "points": 39, "pcurves": 0,
+                            "procedural_curves": 6, "procedural_surfaces": 0,
+                            "native.inventor.feature_history_states": 8, "native.inventor.history_states": 8,
+                            "native.inventor.pm_dc_pattern_features": 1, "native.inventor.pm_graphics_faces": 80,
+                        }.items())):
+                    return False
+                decode_policy = INVENTOR_BELL
             elif states == 9:
                 if (any(step.get(k) != n for k, n in {
                         "PLANE": 5, "CYLINDRICAL_SURFACE": 9, "CIRCLE": 24, "LINE": 8,
@@ -1144,7 +1163,8 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
         and allowed(decode_losses, decode_policy, match_kind=legacy or decode_policy is INVENTOR_RELATIONS
                     or decode_policy is INVENTOR_THREAD or decode_policy is INVENTOR_WRAPPER
                     or decode_policy is INVENTOR_COUPLING or decode_policy is INVENTOR_RING
-                    or decode_policy is INVENTOR_ROD or decode_policy is INVENTOR_BUTTON)
+                    or decode_policy is INVENTOR_ROD or decode_policy is INVENTOR_BUTTON
+                    or decode_policy is INVENTOR_BELL)
         and allowed(export_losses, export_policy)
     )
 
@@ -1280,6 +1300,9 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
                     if states == 7:
                         import inventor_shoe
                         shoe_bounds, shoe_fits = inventor_shoe.verify(doc, result, faces, tight_bounds)
+                    elif states == 8:
+                        import inventor_bell
+                        inventor_bell.verify(doc, result, body, faces)
                     elif states == 9:
                         import inventor_button
                         inventor_button.verify(doc, result, body, faces)
@@ -1308,10 +1331,11 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
             rod = states == 5 and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 4
             intake = states == 5 and not (cover or rod)
             rounded = cover or states == 7 or (states in (2, 4) and not two_cones)
+            cones = 8 if states == 8 else 4 if rod else 2 if two_cones else int(thread or states == 3 or intake)
             args.append(face_checks(entities, result, body["body"], {}, chamfer or rounded,
                                     shared_planes=legacy or (bool(relations) and not rod) or intake,
                                     shared_cylinders=extension == "ipt",
-                                    expected_cones=4 if rod else 2 if two_cones else int(thread or states == 3 or intake)))
+                                    expected_cones=cones))
         elif extension == "ipt" and inventor_blend_count(result):
             sys.path.insert(0, "/reader")
             import inventor_blends
@@ -1391,6 +1415,7 @@ def sandbox(source, flags, check_display, legacy):
             if extension == "ipt":
                 for module in ("inventor_blends.py", "inventor_pitch.py", "inventor_boot.py",
                                "inventor_button.py", "inventor_button_history.py",
+                               "inventor_bell.py", "inventor_bell_history.py",
                                "inventor_shoe.py", "inventor_shoe_history.py",
                                "inventor_shoe_fit.py", "inventor_shoe_mesh.py",
                                "inventor_meridian.py", "inventor_revolve.py"):

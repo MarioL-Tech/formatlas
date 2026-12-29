@@ -52,6 +52,21 @@ original fitted curve. Native endpoints are checked separately. No
 vertices are moved. This does not enable general spline reconstruction,
 feature replay or measurements.
 
+### Clutch bell with three flats
+
+One version-24 layout shows the saved cup, three flats, bevels and
+stepped bore. Formatlas checks the pattern axis, count and seed chord
+against the finished part. It does not interpret the pattern control
+byte or treat the pattern as a separate saved body. The eight bound
+edits end with a chamfer, and the current position follows that edit.
+
+The six curves where the flats cross the bevel must follow both the
+planes and the cone over their entire lengths. The reader checks all
+26 face areas and 54 edge bounds, including the narrower flat widths
+along the bevel. It displays the checked STEP transfer, not geometry
+generated from the sketch. This does not enable measurements or
+general pattern support.
+
 ### Compression button with four holes
 
 One version-24 layout can show the saved flange, stepped bore and four
