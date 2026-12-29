@@ -1,4 +1,4 @@
-use super::{Component, HashSet, Job, is_group};
+use super::{Component, Job, Range, is_group};
 use crate::{dimensions::Dimensions, loaders::LoadResult, step::Geometry};
 use eframe::egui;
 
@@ -24,7 +24,11 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    pub(super) fn new(rows: &[Component], index: usize, hidden: &HashSet<usize>) -> Self {
+    pub(super) fn new(
+        rows: &[Component],
+        index: usize,
+        mut ranges: Option<&[Range<usize>]>,
+    ) -> Self {
         let mut mask = String::with_capacity(rows.len());
         let mut leaves = 0;
         let mut shown = 0;
@@ -40,7 +44,14 @@ impl Selection {
                 continue;
             }
             let member = rows[index].indices.contains(&row.indices.start);
-            let enabled = !hidden.contains(&i);
+            // Draw ranges cover complete leaves in index order. Consume
+            // each once, even when it spans several sibling groups.
+            let enabled = ranges.as_mut().is_none_or(|ranges| {
+                if ranges.first().is_some_and(|r| r.end <= row.indices.start) {
+                    *ranges = &ranges[1..];
+                }
+                ranges.first().is_some_and(|r| r.start <= row.indices.start)
+            });
             // Compare loaded labels, not part identity or search substrings.
             if leaf && row.name == rows[index].name {
                 same_name.total += 1;
@@ -264,6 +275,7 @@ impl Properties {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     fn rows() -> Vec<Component> {
         [
@@ -311,10 +323,10 @@ mod tests {
         for name in ["block", "Block plate", "Block "] {
             rows[3].name = name.into();
             for i in [1, 3] {
-                let s = Selection::new(&rows, i, &panel.hidden);
+                let s = Selection::new(&rows, i, panel.visible.as_deref());
                 assert_eq!(s.same_name.next, None);
             }
-            let s = Selection::new(&rows, 2, &panel.hidden);
+            let s = Selection::new(&rows, 2, panel.visible.as_deref());
             assert_eq!(
                 (s.same_name.shown, s.same_name.total, s.same_name.next),
                 (2, 2, Some(5))
@@ -323,20 +335,44 @@ mod tests {
     }
 
     #[test]
+    fn selection_follows_merged_separate_and_empty_draw_ranges() {
+        let rows = rows();
+        let mut panel = super::super::Panel::default();
+        for bits in 0..8 {
+            let shown = [1, 2, 4].map(|bit| bits & bit != 0);
+            panel.apply_saved_visibility(&rows, &shown);
+            let selection = |i| Selection::new(&rows, i, panel.visible.as_deref());
+            let root = selection(0);
+            let mask: String = shown
+                .map(|b| if b { '1' } else { '0' })
+                .into_iter()
+                .collect();
+            assert_eq!(root.mask, mask);
+            assert_eq!(selection(1).outside, shown[2]);
+            for (j, i) in [2, 3, 5].into_iter().enumerate() {
+                let part = selection(i);
+                assert_eq!(part.shown, usize::from(shown[j]));
+                assert_eq!(part.same_name.shown, root.shown);
+                assert_eq!(part.outside, root.shown > part.shown);
+            }
+        }
+    }
+
+    #[test]
     fn component_scope_uses_only_visible_leaves_in_the_selected_branch() {
         let rows = rows();
-        let hidden = HashSet::from([2]);
-        let group = Selection::new(&rows, 1, &hidden);
+        let visible = Some(std::slice::from_ref(&(9..21)));
+        let group = Selection::new(&rows, 1, visible);
         assert_eq!((group.leaves, group.shown, group.outside), (2, 1, true));
         assert_eq!(group.mask, "010");
-        let part = Selection::new(&rows, 5, &hidden);
+        let part = Selection::new(&rows, 5, visible);
         assert_eq!(
             (part.path.as_str(), part.parent),
             ("Root › Pair › Block", Some(4))
         );
         assert_eq!(part.mask, "001");
-        assert_eq!(Selection::new(&rows, 2, &hidden).shown, 0);
-        let root = Selection::new(&rows, 0, &hidden);
+        assert_eq!(Selection::new(&rows, 2, visible).shown, 0);
+        let root = Selection::new(&rows, 0, visible);
         assert_eq!(root.mask, "011");
         assert!(!root.outside);
     }
@@ -347,11 +383,14 @@ mod tests {
 
         let rows = rows();
         let mut panel = Panel::default();
-        assert_eq!(Selection::new(&rows, 0, &panel.hidden).first_hidden, None);
+        assert_eq!(
+            Selection::new(&rows, 0, panel.visible.as_deref()).first_hidden,
+            None
+        );
         panel.apply_saved_visibility(&rows, &[false, false, true]);
         for (i, expected) in [(0, Some(2)), (1, Some(2)), (2, None), (4, None)] {
             assert_eq!(
-                Selection::new(&rows, i, &panel.hidden).first_hidden,
+                Selection::new(&rows, i, panel.visible.as_deref()).first_hidden,
                 expected
             );
         }
@@ -409,7 +448,7 @@ mod tests {
     #[test]
     fn parent_is_the_actual_ancestor_even_when_names_and_ranges_repeat() {
         let rows = rows();
-        let hidden = HashSet::from([2]);
+        let visible = Some(std::slice::from_ref(&(9..21)));
         let expected = [
             (None, 4),
             (Some(0), 1),
@@ -419,7 +458,7 @@ mod tests {
             (Some(4), 3),
         ];
         for (i, (parent, triangles)) in expected.into_iter().enumerate() {
-            let selection = Selection::new(&rows, i, &hidden);
+            let selection = Selection::new(&rows, i, visible);
             assert_eq!(selection.parent, parent);
             assert_eq!(selection.visible_triangles, triangles);
         }
@@ -469,7 +508,7 @@ mod tests {
     #[test]
     fn component_answers_are_scoped_to_both_row_and_filter() {
         let rows = rows();
-        let current = Selection::new(&rows, 4, &HashSet::new());
+        let current = Selection::new(&rows, 4, None);
         let mut state = Properties {
             result: Some(Ok("saved".into())),
             target: Some((4, "001".into())),
@@ -477,10 +516,14 @@ mod tests {
         };
         state.update(Some(&current));
         assert!(state.result.is_some());
-        state.update(Some(&Selection::new(&rows, 5, &HashSet::new())));
+        state.update(Some(&Selection::new(&rows, 5, None)));
         assert!(state.result.is_none() && state.target.is_none());
         state.target = Some((1, "110".into()));
-        state.update(Some(&Selection::new(&rows, 1, &HashSet::from([2]))));
+        state.update(Some(&Selection::new(
+            &rows,
+            1,
+            Some(std::slice::from_ref(&(9..21))),
+        )));
         assert!(state.target.is_none());
         state.target = Some((1, "110".into()));
         state.update(None);

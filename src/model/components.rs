@@ -286,7 +286,7 @@ impl Panel {
         if self.selection.as_ref().map(|s| s.index) != self.selected {
             self.selection = self
                 .selected
-                .map(|i| properties::Selection::new(rows, i, &self.hidden));
+                .map(|i| properties::Selection::new(rows, i, self.visible.as_deref()));
         }
     }
 
