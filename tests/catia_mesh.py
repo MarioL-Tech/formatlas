@@ -144,7 +144,7 @@ def planar_scene(rep):
     return b"\xa3\xff" + pack("<I", len(data) + 4) + data
 
 
-def fixture(compact=False, *, planar=False):
+def fixture(compact=False, *, planar=False, bounds=(0., 0., 0., 1., 1., 1.)):
     rep, surf = tetrahedron(compact, planar=planar)
     if planar:
         display, prt = planar_scene(rep), visibility["planar_fixture"]()
@@ -152,7 +152,10 @@ def fixture(compact=False, *, planar=False):
         display, prt = split_scene(rep), visibility["split_fixture"]()
     else:
         display, prt = scene(rep), visibility["fixture"]()
-    inner = package([("MainDataStream", display), ("SurfacicReps", surf)])
+    entries = [("MainDataStream", display), ("SurfacicReps", surf)]
+    if bounds is not None:
+        entries.insert(0, ("MainDataStream", pack("<BI22x6f12x", 255, 62, *bounds)))
+    inner = package(entries)
     seen = pack("<2I16x", 1, 4) if compact or planar else pack("<5I16x", 4, 1, 2, 3, 4)
     return package([
         ("Data", declaration(b"CATPrtCont", 1) + declaration(b"CATSeeBodyCont", 2)),
@@ -557,7 +560,7 @@ class SavedDisplay(unittest.TestCase):
 
     def test_planar_short_coordinates_without_curved_handles(self):
         good = fixture(planar=True)
-        rep, surf, layout, mixed = reader.representation(good)
+        rep, surf, layout, mixed, _ = reader.representation(good)
         self.assertEqual((layout, mixed), (reader.PLANAR, False))
         self.assertTrue(reader.preview(good).startswith(b"formatlas-mesh-v4\n4 12 detail mm "))
         for offset in (6, 12, 66, rep.index(b"\1\1\x06\2\2")+2):
@@ -984,6 +987,31 @@ class SavedDisplay(unittest.TestCase):
             damaged[scene_start+i] ^= 1
             with self.subTest(i=i), self.assertRaises((ValueError, KeyError, IndexError)):
                 reader.preview(damaged)
+
+    def test_display_box_matches_unscaled_saved_vertices(self):
+        with self.assertRaises(ValueError):
+            reader.preview(fixture(bounds=None))
+        for i in range(6):
+            for value in (-1., .5, 2., math.nan, math.inf):
+                bounds = [0., 0., 0., 1., 1., 1.]
+                bounds[i] = value
+                with self.subTest(i=i, value=value), self.assertRaises(ValueError):
+                    reader.preview(fixture(bounds=bounds))
+
+    def test_tool_box_allows_only_one_outward_float_step(self):
+        axes = [(-1., 1.)] * 3
+        for i in range(6):
+            for step in (-1, 1, 2):
+                box = [-1.] * 3 + [1.] * 3
+                bits, = struct.unpack("<I", pack("<f", box[i]))
+                box[i], = struct.unpack("<f", pack("<I", bits+step))
+                if step == 1:
+                    reader.check_display_box(box, axes, reader.TOOL)
+                else:
+                    with self.assertRaises(ValueError):
+                        reader.check_display_box(box, axes, reader.TOOL)
+                with self.assertRaises(ValueError):
+                    reader.check_display_box(box, axes, reader.PLANAR)
 
     def test_decodes_all_faces_in_stored_units(self):
         magic, header, payload = reader.preview(fixture()).split(b"\n", 2)
