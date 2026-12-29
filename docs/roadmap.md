@@ -260,6 +260,47 @@ cycles. The 1,964-triangle imported part has four repeated directed
 sides at coincident positions; position alone cannot distinguish
 its contact edges. No welding or new layout admission.
 
+**SOLIDWORKS [compound servo gear](solidworks.md#compound-servo-gear)
+(#213, non-graphical).** The standalone 40/8-tooth gear changed from
+refusal to a checked conversion. In paired runs on 73 public SLDPRTs,
+22 now open and 51 refuse. All 21 previous mesh dumps matched exactly.
+The gear and two aliases returned 4,700 triangles and 5,278 slots
+without a measurement source. Eight truncations failed. In a separate
+test with no companion files mounted, both loaders returned ten rows
+and 24,188 triangles for the assembly under two names. The broader
+125 outcomes held. The package passed 263 Rust and 289 Python tests.
+Desktop verification remains open.
+
+The saved body chain follows construction order. The resolved list
+uses last-edit order with creation stamps: the second boss comes
+after the cut. The state check rejected 1,362 distinct altered files,
+including 46 also tested through part opening. Two later truncations
+passed that check but failed in the helper. The upper cap spans one
+binary64 step. The upper walls end at its lower limit and the bore
+at its upper limit. Checking those roles separately caught changes
+that rounding all three together missed. The helper checks rejected
+4,315 individual report changes and accepted 18 face orderings.
+
+Independent offline checks matched 337 sketch curves and 578 planar
+solid edges to the two tooth profiles and through bore. Integration
+gave 101.022477 mm³ and 269.842466 mm². Matched all 292 converted
+patches and 2,638 boundary segments on 866 inter-face trims, plus
+one periodic seam. Detected 10,552 segment changes. No improper
+contact in 51,296 candidate triangle pairs. These checks do not
+rebuild missing profile loops or authorize measurements.
+
+A similar **32/7-tooth gear remains refused**. Its small wheel has
+one shoulder at radius 1.5 mm and six at 1.6 mm. Matching all 274
+sketch curves required the stored angles 6.42857° and 12.857°, not
+ideal fractions of a turn. Two of 470 planar edges share a corner
+0.0000007515 mm from the predicted station at the join. It matches
+the circle's zero-parameter point, not the axial line through the
+opposite end. Independent integration reproduced the 0.183649 mm⁵
+gap between the two nearby principal moments. The decoder leaves
+two directions undefined, but these moments are not equal. Moving
+the atypical tooth to any of six other stations preserves area and
+volume while shifting the centroid by more than 0.0005 mm.
+
 **SOLIDWORKS [three-sketch servo arm](solidworks.md#saved-solids-with-incomplete-sketch-history)
 (#212, non-graphical).** One of 73 public SLDPRTs changed from
 refusal to a checked conversion: 21 now open, 52 refuse. All 20
