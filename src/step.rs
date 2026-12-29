@@ -15,6 +15,7 @@ const COLORS: &[u8] = b"formatlas-colors-v1\n";
 const TRIANGLE_LIMIT: usize = 3_000_000;
 const VERTEX_LIMIT: usize = 4_500_000;
 const VERTEX_BYTES: usize = 6 * size_of::<f32>();
+const VERTEX_BLOCK: usize = 16_384; // 384 KiB per read and validation pass.
 const INDEX_BYTES: usize = size_of::<u32>();
 const MAX_CACHE_BYTES: u64 = (VERTEX_LIMIT * (VERTEX_BYTES + 4)
     + TRIANGLE_LIMIT * 3 * INDEX_BYTES
@@ -387,20 +388,34 @@ fn decode_stream(mut input: impl BufRead, len: usize) -> LoadResult<Geometry> {
         .ok_or(SIZE_ERROR)?;
     let mut vertex_data = vec![[0.0_f32; 6]; vertices];
     let mut indices = vec![0_u32; triangles * 3];
-    input
-        .read_exact(bytemuck::cast_slice_mut(&mut vertex_data))
-        .map_err(|_| SIZE_ERROR)?;
+    // Scan each block while hot. Accumulate in file order across blocks
+    // and report invalid vertices only after checking the optional tables.
+    let mut valid = glam::BVec4A::TRUE;
+    let mut low = glam::Vec4::INFINITY;
+    let mut high = -low;
+    for block in vertex_data.chunks_mut(VERTEX_BLOCK) {
+        input
+            .read_exact(bytemuck::cast_slice_mut(block))
+            .map_err(|_| SIZE_ERROR)?;
+        #[cfg(target_endian = "big")]
+        for value in block.iter_mut().flatten() {
+            *value = f32::from_bits(value.to_bits().swap_bytes());
+        }
+        for vertex in block {
+            // Overlapping loads include all six position and normal lanes.
+            let point = glam::Vec4::from_slice(vertex);
+            let tail = glam::Vec4::from_slice(&vertex[2..]);
+            valid &= point.is_finite_mask() & tail.is_finite_mask();
+            low = low.min(point);
+            high = high.max(point);
+        }
+    }
     input
         .read_exact(bytemuck::cast_slice_mut(&mut indices))
         .map_err(|_| SIZE_ERROR)?;
     #[cfg(target_endian = "big")]
-    {
-        for value in vertex_data.iter_mut().flatten() {
-            *value = f32::from_bits(value.to_bits().swap_bytes());
-        }
-        for index in &mut indices {
-            *index = index.swap_bytes();
-        }
+    for index in &mut indices {
+        *index = index.swap_bytes();
     }
     // The component table can also start here. Keep its prefix when
     // there is no color block, even with a one-byte input buffer.
@@ -436,18 +451,6 @@ fn decode_stream(mut input: impl BufRead, len: usize) -> LoadResult<Geometry> {
     }
     let components = components::decode(&table, triangles * 3)?;
     let vertices = vertex_data;
-    // Two overlapping four-lane loads cover all six position/normal
-    // values. Keep the validity mask packed until the end of the scan.
-    let mut valid = glam::BVec4A::TRUE;
-    let mut low = glam::Vec4::INFINITY;
-    let mut high = -low;
-    for vertex in &vertices {
-        let point = glam::Vec4::from_slice(vertex);
-        let tail = glam::Vec4::from_slice(&vertex[2..]);
-        valid &= point.is_finite_mask() & tail.is_finite_mask();
-        low = low.min(point);
-        high = high.max(point);
-    }
     if !valid.all() {
         return Err("Invalid STEP mesh vertex.".into());
     }
@@ -781,6 +784,28 @@ mod tests {
         let mesh = decode(&bytes).unwrap();
         assert_eq!(mesh.display_bounds, [Vec3::ZERO, Vec3::new(1., 1., 0.)]);
         assert_eq!(mesh.vertices[2][3..], [f32::MAX; 3]);
+    }
+
+    #[test]
+    fn vertex_blocks_share_bounds_and_keep_earlier_errors() {
+        let count = VERTEX_BLOCK + 1;
+        let mut bytes = format!("formatlas-mesh-v4\n1 {count} detail mm 1\n").into_bytes();
+        let start = bytes.len();
+        bytes.resize(start + count * VERTEX_BYTES, 0);
+        bytes[start + 4..][..4].copy_from_slice(&1_f32.to_le_bytes());
+        let last = start + VERTEX_BLOCK * VERTEX_BYTES;
+        bytes[last - VERTEX_BYTES..][..4].copy_from_slice(&(-1_f32).to_le_bytes());
+        bytes[last..][..4].copy_from_slice(&1_f32.to_le_bytes());
+        for index in [0, VERTEX_BLOCK - 1, VERTEX_BLOCK] {
+            bytes.extend((index as u32).to_le_bytes());
+        }
+        let mesh = decode(&bytes).unwrap();
+        assert_eq!(mesh.display_bounds, [-Vec3::X, Vec3::new(1., 1., 0.)]);
+        for offset in [last - 4, last + VERTEX_BYTES - 4] {
+            bytes[offset..][..4].copy_from_slice(&f32::NAN.to_le_bytes());
+            assert_eq!(decode(&bytes).err().unwrap(), "Invalid STEP mesh vertex.");
+            bytes[offset..][..4].fill(0);
+        }
     }
 
     #[test]
