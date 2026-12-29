@@ -260,6 +260,44 @@ cycles. The 1,964-triangle imported part has four repeated directed
 sides at coincident positions; position alone cannot distinguish
 its contact edges. No welding or new layout admission.
 
+**SOLIDWORKS [three-sketch servo arm](solidworks.md#saved-solids-with-incomplete-sketch-history)
+(#212, non-graphical).** One of 73 public SLDPRTs changed from
+refusal to a checked conversion: 21 now open, 52 refuse. All 20
+previous previews retained identical mesh data. Two additional names
+opened with the same 3,068 triangles and 3,230 slots; eight truncation
+jobs failed. All 125 broader outcomes held and the package passed
+262 Rust and 287 Python tests. No native measurements or assembly
+change. Visual checks still await desktop recovery.
+
+An eight-record state from a different part named a cut instead of a
+third sketch. A count-only extension accepted the swap and also took
+the four-sketch arm's state. Both layouts now require matching IDs,
+creation stamps and catalog roles. The active header must repeat
+Header2 except for the verified object-handle shift. The resolved
+history must include the interleaved extrusions. Across the two arms
+the state check refused 1,760 distinct altered files. Four further
+truncations beyond the checked records reached the helper and failed
+there. Sixty state refusals also went through part opening.
+
+The three-sketch arm's 97 raw face keys and enclosures agree with the
+original faces. All 118 face attributes checked against the three
+extrusion identities and stamps. The body name matches the first boss,
+not the last modifier. The display strips have 22 positions over
+0.001 mm from their carriers; they are not the preview. All 97
+converted patches matched individually, with maximum slot residual
+below 0.00000031 mm. Checked 1,606 segments along 269 inter-face
+trims and eight periodic seams. Detected 6,424 diagnostic segment
+changes. No improper contact in 32,371 candidate triangle pairs.
+
+The saved loop lists in the normalized sketches are empty. Comparing
+their nonconstruction curves separately with the solid's four levels
+gave 225 matches, bisecting the inner socket arcs for comparison only.
+Of 80 rotations at 4.5° spacing, exactly the 20 equivalent phases
+matched the socket floor and rim. Rejected 1,182 coordinate or radius
+changes. Independent sections gave 178.956166 mm³ and 407.402612 mm²,
+with all 97 analytical areas accounted for. The packed mesh differs
+by −777 and −271 ppm respectively. This is not a sketch solver.
+
 **SOLIDWORKS per-face checks after #211 (non-graphical).** Rotating
 only the positions and normals by half a turn around each axis of
 the part box still passed the previous aggregate checks in all 15
