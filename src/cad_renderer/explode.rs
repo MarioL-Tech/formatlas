@@ -9,12 +9,14 @@ use crate::{loaders::Job, step::Geometry};
 
 struct Bounds {
     indices: Range<usize>,
+    limits: [Vec3; 2],
     center: Vec3,
     half: Vec3,
 }
 
 pub struct Placement {
     indices: Range<usize>,
+    limits: [Vec3; 2],
     // Same operation in the vertex shader and occurrence picker:
     // (original position + xyz) * w, with one common scale for all parts.
     transform: Vec4,
@@ -31,6 +33,13 @@ pub fn pieces<'a>(
     range: Range<usize>,
     placements: &mut Option<&'a [Placement]>,
 ) -> impl Iterator<Item = (Range<usize>, Vec4)> + use<'a> {
+    pick_pieces(range, placements).map(|(range, transform, _)| (range, transform))
+}
+
+pub fn pick_pieces<'a>(
+    range: Range<usize>,
+    placements: &mut Option<&'a [Placement]>,
+) -> impl Iterator<Item = (Range<usize>, Vec4, Option<[Vec3; 2]>)> + use<'a> {
     // Short alternating runs are common with visibility masks. Keep
     // logarithmic lookup for large gaps (e.g. isolating the last part).
     fn advance(rows: &[Placement], target: usize) -> usize {
@@ -48,9 +57,13 @@ pub fn pieces<'a>(
     }
     placements
         .is_none()
-        .then_some((range, Vec4::W))
+        .then_some((range, Vec4::W, None))
         .into_iter()
-        .chain(selected.iter().map(|p| (p.indices.clone(), p.transform)))
+        .chain(
+            selected
+                .iter()
+                .map(|p| (p.indices.clone(), p.transform, Some(p.limits))),
+        )
 }
 
 fn bounds(model: &Geometry, mut cancelled: impl FnMut() -> bool) -> Option<Vec<Bounds>> {
@@ -79,6 +92,8 @@ fn bounds(model: &Geometry, mut cancelled: impl FnMut() -> bool) -> Option<Vec<B
         let (lo, hi) = (lo.truncate(), hi.truncate());
         parts.push(Bounds {
             indices: row.indices.clone(),
+            // Reconstructing these from center ± half can round inward.
+            limits: [lo, hi],
             center: (lo + hi) * 0.5,
             half: (hi - lo) * 0.5,
         });
@@ -121,6 +136,7 @@ fn arrange(parts: &[Bounds], axis: Option<usize>, amount: f32) -> Arc<[Placement
         .zip(offsets)
         .map(|(p, delta)| Placement {
             indices: p.indices.clone(),
+            limits: p.limits,
             transform: delta.extend(radius.recip()),
         })
         .collect()
@@ -277,6 +293,10 @@ mod tests {
         // Out of spatial order, two coincident copies and a distant part.
         std::array::from_fn(|i| Bounds {
             center: Vec3::splat([0.6, -0.5, -0.5][i]),
+            limits: [
+                Vec3::splat([0.5, -0.6, -0.6][i]),
+                Vec3::splat([0.7, -0.4, -0.4][i]),
+            ],
             half: Vec3::splat(0.1),
             indices: 3 * i..3 * i + 3,
         })
@@ -325,6 +345,7 @@ mod tests {
         let poses: Vec<_> = (0..100)
             .map(|i| Placement {
                 indices: 3 * i..3 * i + 3,
+                limits: [Vec3::ZERO; 2],
                 transform: Vec4::new(i as f32, 0., 0., 1.),
             })
             .collect();

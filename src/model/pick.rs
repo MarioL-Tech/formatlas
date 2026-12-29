@@ -145,10 +145,20 @@ pub(super) fn occurrence(
     let mut closest = 1.0;
     let mut element = None;
     let ranges = visible.unwrap_or(std::slice::from_ref(&all));
-    for (range, transform) in ranges
+    for (range, transform, limits) in ranges
         .iter()
-        .flat_map(|r| explode::pieces(r.clone(), &mut placements))
+        .flat_map(|r| explode::pick_pieces(r.clone(), &mut placements))
     {
+        // Explosion already scanned each leaf. Reject misses before
+        // building any shared blocks, including blocks spanning many parts.
+        if let Some(bbox) = limits
+            && !intersects(bbox, transform, origin, direction)
+        {
+            if cancelled() {
+                return None;
+            }
+            continue;
+        }
         // A block can straddle leaves. Bound the full block but only
         // scan the requested slice, with this leaf's transform.
         for block in range.start / BLOCK..range.end.div_ceil(BLOCK) {
@@ -403,6 +413,57 @@ mod tests {
             let visible = Some(std::slice::from_ref(&range));
             assert_eq!(click(&model, 0., visible, Vec4::ZERO), Some(owner));
         }
+    }
+
+    #[test]
+    fn exploded_bounds_keep_grazing_hits_and_skip_missed_blocks() {
+        // Center minus half-width rounds above 0.1. A ray along the
+        // left edge must still reach the exact triangle test.
+        let edge = [
+            Vec3::new(0.1, -0.5, 0.),
+            Vec3::new(0.8, 0., 0.),
+            Vec3::new(0.1, 0.5, 0.),
+        ];
+        let mut model = geometry(&[edge; 4096]);
+        model.components.truncate(2);
+        model.components[1].indices = 0..model.indices.len();
+        let poses = explode::spread_for_test(&model, 0);
+        let cache = Bounds::default();
+        let pick = |x| {
+            occurrence(
+                &model,
+                &cache,
+                None,
+                (Vec3::new(x, 0., 2.), -4. * Vec3::Z),
+                Vec4::ZERO,
+                Some(&poses),
+                || false,
+            )
+        };
+        assert_eq!(pick(0.), None);
+        assert!(cache.0.get().is_none());
+        assert_eq!(pick(0.1), Some(1));
+    }
+
+    #[test]
+    fn cancelling_on_a_missed_exploded_part_discards_the_earlier_hit() {
+        let model = geometry(&[triangle(0., 0.); 2]);
+        let poses = explode::spread_for_test(&model, 0);
+        let mut checks = 0;
+        let result = occurrence(
+            &model,
+            &Bounds::default(),
+            None,
+            (Vec3::new(-0.5, 0., 2.), -4. * Vec3::Z),
+            Vec4::ZERO,
+            Some(&poses),
+            || {
+                checks += 1;
+                checks == 2
+            },
+        );
+        assert_eq!(checks, 2);
+        assert_eq!(result, None);
     }
 
     #[test]
