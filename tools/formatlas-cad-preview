@@ -588,7 +588,43 @@ def display_properties(result, *, legacy_solid=False, sketch=False, chamfer=Fals
             and all(lo < hi for lo, hi in zip(bounds[:3], bounds[3:]))
             and bounds == body_bounds):
         raise ValueError(UNSUPPORTED)
-    return " ".join(map(str, ("formatlas-display-check-v2", version, faces, volume, area, *bounds)))
+    return " ".join(map(str, ("formatlas-display-check-v3", version, faces, volume, area, *bounds)))
+
+
+def display_check(result):
+    """Append original trim bounds only for the saved-mesh route."""
+    header = display_properties(result)
+    body, = result["measure"]["bodies"]
+    if body["faces"] > FACE_LIMIT:
+        raise ValueError(UNSUPPORTED)
+    # --faces returns face rows instead of body rows. Require the same
+    # decode and the complete outer shell before emitting either part.
+    second = measure(Path("/tmp/faces.json"), "sldprt", "--faces")
+    measured = second["measure"]
+    doc = measured["document"]
+    faces = measured["faces"]
+    if not (original_geometry(second, result, "sldprt") and second["command"] == "measure"
+            and second["ir_version"] == result["ir_version"]
+            and second["decode_report"] == result["decode_report"]
+            and measured["input"] == result["measure"]["input"] and measured["caveats"] == []
+            and doc["work"]["exhausted"] is False and doc["unavailable"] == {}
+            and doc["orientation"] == result["measure"]["document"]["orientation"]
+            and doc["faces"] == len(faces) == body["faces"]):
+        raise ValueError(UNSUPPORTED)
+    seen = set()
+    lines = [header]
+    for face in faces:
+        if not (face["body"] == body["body"] and face["shell"] == body["shells"][0]["shell"]
+                and face["face"] and face["face"] not in seen and face["status"] == "measured"
+                and face["orientation"]["consistent"] is True and face["caveats"] == []
+                and face["placement"] == body["placement"]):
+            raise ValueError(UNSUPPORTED)
+        seen.add(face["face"])
+        box = tight_bounds(face["measures"]["bbox"])
+        if not all(type(v) in (int, float) for v in box) or any(lo > hi for lo, hi in zip(box[:3], box[3:])):
+            raise ValueError(UNSUPPORTED)
+        lines.append(" ".join(map(str, box)))
+    return "\n".join(lines)
 
 
 def body_record(body, bounds):
@@ -1521,12 +1557,12 @@ def main(args):
                         FileNotFoundError, subprocess.CalledProcessError, SystemExit):
                     if legacy != "11000":
                         raise
-                    print(display_properties(measured))
+                    print(display_check(measured))
             elif legacy and measured["measure"]["document"]["unavailable"]:
                 display_properties(measured, legacy_solid=True)
                 preview(operand, legacy_body=measured)
             else:
-                print(display_properties(measured))
+                print(display_check(measured))
         else:
             preview(operand)
 

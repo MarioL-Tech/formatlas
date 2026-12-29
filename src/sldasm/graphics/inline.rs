@@ -155,19 +155,7 @@ fn identity(
 
 fn face_box(data: &mut &[u8], mesh: &mut Mesh) -> Option<[DVec3; 2]> {
     face(data, mesh, false)?;
-    fields(data, &[0, 0, 1])?;
-    let center = vector(data)?;
-    let high = vector(data)?;
-    let low = vector(data)?;
-    let radius = f64::from_le_bytes(take(data, 8)?.try_into().ok()?);
-    if !high.cmpge(low).all()
-        || !center.abs_diff_eq((low + high) * 0.5, 1e-9)
-        || !radius.is_finite()
-        || (radius - (high - low).length() * 0.5).abs() > 1e-9
-    {
-        return None;
-    }
-    Some([low, high])
+    super::face_bounds(data)
 }
 
 fn empty_arrays(data: &mut &[u8]) -> Option<()> {
