@@ -2527,6 +2527,32 @@ passed 103 Rust, 20 Python and 23 native tests.
   Their Y/Z values round exactly to the saved corner coordinates;
   X is zero on the incident plane. This corroborates the displayed
   corners, not the out-of-range parameter values on the other chart.
+
+  On eleven circular edges, including the other two out-of-range
+  cases (1476465 and 1476545), evaluating between edge parameters
+  reproduced all 158 interior binary32 points. Using joint limits
+  instead missed 24 points on four edges. Expressing both charts as
+  a center, two radial vectors and a signed sweep gave a numerical
+  separation bound below 8e-12 mm after aligning direction. Rejected
+  1,520 chart and display perturbations. This compares the two arcs
+  over equal fractions of travel, not the stored parameter map.
+
+  Lifted all 141 distinct endpoint records through their first
+  chart. For 121 the rounded coordinates matched exactly; 19 more
+  differed only in components below 1e-12 mm in magnitude. Those
+  140 rejected 6,300 wrong corners and 840 coordinate perturbations.
+  The first record listed at each of the 46 corners passed, but
+  that does not prove a general precedence rule.
+
+  The exception is 1476427 at corner 1476462 on edge 1476431.
+  Exact rational evaluation of the stored quintic rules out fixing
+  it by changing the start within that span while retaining the
+  observed subdivision into thirds. The Z controls increase strictly.
+  At start 6.89050, Z is below the corner's rounding interval, but
+  both interior Z values already exceed their rounding intervals.
+  Earlier starts therefore miss the corner and later starts miss
+  the interior. Keep the saved corner separate from the sampling
+  origin in further tests. No geometry edits or new reader support.
 - **CAD-12 — V5R21 spur gear remains blocked:** the second apparent
   face marker is inside a packet. Starting after the packed normal
   table gives 334 faces. Both edge tables (844 and 152 entries),
