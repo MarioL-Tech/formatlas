@@ -925,6 +925,18 @@ Keep measurement pins temporary and tab-local by default.
   alternating occurrence names exercised five real changes and 115
   no-ops on 4,500 cylinders (1,116,000 triangles). All 519 package
   tests passed. No GUI checks during recovery.
+- **CAD-11 — Same name (#200):** selected component properties show
+  visible and total counts for repeated exact labels. Jump to the
+  next such leaf across branches, wrapping in tree order. A jump
+  can clear a filter but does not show a hidden part or end isolation.
+  Labels are not part identities. Checked 7,776 generated selections
+  through depth 32 and caught five faulty variants. On 17 loaded
+  trees, 24,408 selections yielded 24,054 jumps, including 5,343
+  hidden targets and 33 wraps. All preserved visibility and selected
+  the expected index range. A separate 4,500-cylinder STEP with
+  alternating names gave 13,500 jumps and six wraps across three masks.
+  All 125 loader outcomes held and 524 package tests passed. No live
+  button or wrapping check during desktop recovery.
 - **CAD-11 — Hide matches (#198):** hide two or more directly matching
   visible parts across branches, leaving at least one other part in
   view. Keep unrelated children, previous hides, query and folds.
@@ -2261,6 +2273,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   not exercise the tab loader. Feature 79 has zero current and backup
   layer IDs. DispDataTable remains unreadable. Do not infer visibility
   from the active body or from agreement with the saved properties.
+- **CAD-12 — Creo 9 feature history versus surface order (offline):**
+  replayed the body list in AllFeatur against VisibGeom surface IDs
+  and next pointers at converter-reported offsets. In bars 1–5,
+  feature 79 inserts 82, 87, 92, 94, 96 and 98 in that order. Bar 6
+  initially has the same list, but a later change removes 96 and
+  appends 124 (feature 116). Surface 96 occurs in NovisGeom; 124
+  comes first in storage but last in the linked list. The count alone
+  would miss this replacement. Detected 1,350 targeted substitutions.
+  This checks a specific body history, not layer visibility, a
+  general history decoder or a new 3D preview.
 - **CAD-12 — Creo 9 thumbnail versus saved views (offline):** for the
   five single-protrusion bars, decoded nine scaled orthogonal view
   bases each. View 0 repeats its basis in the local, world and
