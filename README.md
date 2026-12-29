@@ -143,6 +143,13 @@ parts. It clears the search if needed but leaves visibility and isolation
 unchanged. Choose **Show** separately to include that component and
 end isolation.
 
+For repeated component names, **Same name** shows how many are visible
+across the whole tree, including the selected row. **Next #** cycles
+through those components in tree order, including hidden ones. It clears
+the search if needed without changing visibility or isolation. Names
+must match exactly, including case. A shared name does not prove that
+two components are the same part.
+
 **Most triangles** selects the visible component with the most display triangles, taking
 the first in tree order on ties. It includes folded and filtered-out
 descendants and clears the search if needed to reveal the component.
