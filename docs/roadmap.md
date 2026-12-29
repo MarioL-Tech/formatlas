@@ -886,6 +886,20 @@ Keep measurement pins temporary and tab-local by default.
   alternating occurrence names exercised five real changes and 115
   no-ops on 4,500 cylinders (1,116,000 triangles). All 519 package
   tests passed. No GUI checks during recovery.
+- **CAD-11 — Hide matches (#198):** hide two or more directly matching
+  visible parts across branches, leaving at least one other part in
+  view. Keep unrelated children, previous hides, query and folds.
+  A successful hide ends isolation. Checked 4,096 generated states
+  through depth 32, five faulty variants and 4,170 isolation cases.
+  On 17 loaded trees, verified 277 changes and 1,763 no-ops, including
+  visible ranges and component CSV counts. Of 32 nested STEP cases,
+  six changed visibility, leaving one or two original solids (92 mm²
+  and 48 mm³ each). Restoring the prior mask restored the exact CSV.
+  On 4,500 alternating cylinders, hid 2,250 copies. In the assembled
+  view and four exploded layouts, 610 targeted CPU picks hit before
+  hiding, 305 still hit afterwards and 305 missed. All 610 fully
+  clipped picks missed. The 125 loader outcomes held and 521 package
+  tests passed. No live button or wrapping checks during recovery.
 - **CAD-11 — Show matches (#188):** restore a nonempty proper subset
   of hidden leaves from Hidden only results across the loaded tree.
   Ignore context groups and preserve the query and folds. Compared 306
