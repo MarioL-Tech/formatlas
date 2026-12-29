@@ -36,18 +36,20 @@ pub(super) struct Visuals {
     pub data: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct PartStamp {
     pub version: u32,
     pub created: u32,
     pub modified: u32,
     pub sketch_candidate: bool,
+    pub gear_path: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PartLayout {
     Legacy(u32),
     Sketch(u32),
+    Gear10000,
     Chamfer11000,
     Imported10000,
 }
@@ -435,7 +437,19 @@ fn members(
             }
             let (layout, features) =
                 super::graphics::part::read_state(&inflate(payload, h, 64 * 1024)?, stamp.version)?;
-            if layout == PartLayout::Sketch(10000) {
+            if stamp.gear_path.is_some() != (layout == PartLayout::Gear10000) {
+                return None;
+            }
+            if matches!(layout, PartLayout::Sketch(10000) | PartLayout::Gear10000) {
+                let gear = if let Some(path) = stamp.gear_path.as_deref() {
+                    Some(super::graphics::part::history::Gear {
+                        path,
+                        manager: single(&configs, MIB)?,
+                        header: single(&config_headers, 1024)?,
+                    })
+                } else {
+                    None
+                };
                 super::graphics::part::history::check(
                     &features,
                     part_header.as_deref()?,
@@ -443,6 +457,7 @@ fn members(
                     &single(&keywords, 64 * 1024)?,
                     &single(&resolved, MIB)?,
                     saved,
+                    gear,
                 )?;
             }
             Some(layout)
@@ -628,6 +643,7 @@ pub(super) mod tests {
                 created: 11,
                 modified: 42,
                 sketch_candidate: false,
+                gear_path: None,
             })
         };
         let model = ("ModelStamps", &b"\x0b\0\0\0\x2a\0\0\0\x05\0\0\0"[..]);

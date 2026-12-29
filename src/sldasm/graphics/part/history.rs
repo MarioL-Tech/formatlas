@@ -5,6 +5,15 @@ use std::collections::BTreeMap;
 use super::{Document, Feature, Node, ParsingOptions, fields, string, uint, word};
 use crate::sldasm::container::Stamps;
 
+mod gear;
+pub(in crate::sldasm) use gear::Gear;
+
+struct Entry {
+    feature: Feature,
+    name: String,
+    updated: usize,
+}
+
 // Header2 lists the system entries 0..18 and 21..24 before the first sketch.
 const SYSTEM: usize = 23;
 
@@ -15,6 +24,7 @@ pub(in crate::sldasm) fn check(
     keywords: &[u8],
     resolved: &[u8],
     stamps: &Stamps,
+    gear: Option<Gear<'_>>,
 ) -> Option<()> {
     // The catalog names the feature kinds, but is not in creation order.
     let doc = Document::parse_with_options(
@@ -57,14 +67,13 @@ pub(in crate::sldasm) fn check(
         return None;
     }
 
-    let logs = creation_log(
-        header,
-        active,
-        stamps.modified,
-        visual.len().checked_sub(4)?,
-    )?;
+    // Both bosses are also present in the gear's visual state.
+    let sketches = visual
+        .len()
+        .checked_sub(if gear.is_some() { 6 } else { 4 })?;
+    let mut logs = creation_log(header, active, stamps.modified, sketches, gear.as_ref())?;
     let mut refs = visual.iter().rev();
-    for (i, (feature, name)) in logs.iter().enumerate().skip(1) {
+    for (i, Entry { feature, name, .. }) in logs.iter().enumerate().skip(1) {
         let node = catalog.remove(&feature.id)?;
         let sketch = i >= SYSTEM && (i - SYSTEM).is_multiple_of(2);
         let role = match feature.id {
@@ -73,13 +82,23 @@ pub(in crate::sldasm) fn check(
             _ if sketch => "Sketch",
             _ => "Extrusion",
         };
+        let boss = gear.is_some() && (i == SYSTEM + 1 || i == SYSTEM + 3);
+        if gear.is_some() && i >= SYSTEM {
+            // Only the second boss and cut name a child in this catalog.
+            let child = (!sketch && i > SYSTEM + 1).then(|| logs[i - 1].feature.id.to_string());
+            if node.has_attribute("Profile")
+                || node.attribute("DissectableChildren") != child.as_deref()
+            {
+                return None;
+            }
+        }
         if !node.has_tag_name(role)
             || node.attribute("Name")? != name
             || ((2..=4).contains(&feature.id) && node.attribute("Type")? != "Plane")
             || (feature.id == 5 && node.attribute("Type")? != "Origin")
             || (i == SYSTEM + 1 && node.attribute("Type")? != "Boss-Extrude")
             || (i >= SYSTEM && i != SYSTEM + 1 && node.attribute("Type").is_some())
-            || ((sketch || (2..=5).contains(&feature.id)) && refs.next()? != feature)
+            || ((sketch || boss || (2..=5).contains(&feature.id)) && refs.next()? != feature)
         {
             return None;
         }
@@ -87,9 +106,21 @@ pub(in crate::sldasm) fn check(
     if !catalog.is_empty() || refs.next().is_some() {
         return None;
     }
-    // The active configuration must repeat the complete sequence of
-    // sketch/extrusion pairs, including the operations absent from VisualStates.
-    resolved_history(resolved, &logs[SYSTEM..])
+    let operations = &mut logs[SYSTEM..];
+    if let Some(gear) = gear {
+        gear.verify(header, stamps, operations)?;
+        // The list uses last-edit order but identifies each operation by
+        // its original creation stamp. The second boss was edited last.
+        operations.sort_by_key(|row| row.updated);
+        resolved_history(resolved, operations, 0x807d, 0x80c8)
+    } else {
+        let (component, item) = if sketches == 3 {
+            (0x807b, 0x80c6)
+        } else {
+            (0x8080, 0x80cc)
+        };
+        resolved_history(resolved, operations, component, item)
+    }
 }
 
 fn creation_log(
@@ -97,7 +128,8 @@ fn creation_log(
     active: &[u8],
     modified: usize,
     sketches: usize,
-) -> Option<Vec<(Feature, String)>> {
+    gear: Option<&Gear<'_>>,
+) -> Option<Vec<Entry>> {
     // Config-0 embeds this header under moPart_c. Only its serialized
     // object handles differ: two additional objects precede the header.
     let active = active
@@ -131,7 +163,8 @@ fn creation_log(
             handle(&mut data, 8)?;
         }
         let events = word(&mut data)?;
-        if !matches!(events, 1 | 2) {
+        let edited_boss = gear.is_some() && i == SYSTEM + 3;
+        if (edited_boss && events != 3) || (!edited_boss && !matches!(events, 1 | 2)) {
             return None;
         }
         if i == 0 {
@@ -144,12 +177,18 @@ fn creation_log(
         if created == 0 || string(&mut data)? != "Created" {
             return None;
         }
-        if events == 2 {
+        let mut updated = created;
+        for _ in 1..events {
             handle(&mut data, 10)?;
             data = data.strip_prefix(b"\x01\0\0\0\0\0")?;
-            if uint(&mut data)? == 0 || string(&mut data)? != "Modified" {
+            let time = uint(&mut data)?;
+            if time == 0
+                || string(&mut data)? != "Modified"
+                || (gear.is_some() && i >= SYSTEM && time <= updated)
+            {
                 return None;
             }
+            updated = time;
         }
         let id = uint(&mut data)?;
         if let Some(system_id) = system_ids.next() {
@@ -160,30 +199,44 @@ fn creation_log(
             return None;
         }
         previous = id;
-        log.push((Feature { id, created }, string(&mut data)?));
+        log.push(Entry {
+            feature: Feature { id, created },
+            name: string(&mut data)?,
+            updated,
+        });
     }
-    if data.len() != 262 {
-        return None;
-    }
-    // The trailer repeats the model update and the last operation's
-    // creation stamp. The two remaining object references also shift.
-    fields(&mut &data[10..], &[modified])?;
-    fields(&mut &data[158..], &[4, log.last()?.0.created])?;
-    handle(&mut &data[60..], if sketches == 3 { 78 } else { 83 })?;
-    handle(&mut &data[166..], 6)?;
+    fields(&mut data.get(10..)?, &[modified])?;
+    let last = if let Some(gear) = gear {
+        let mut ext = data.get(14..)?.strip_prefix(
+            b"\xff\xff\x01\0\x0d\0moExtObject_c\xff\xff\x01\0\x11\0moCStringHandle_c",
+        )?;
+        if string(&mut ext)? != gear.path {
+            return None;
+        }
+        handle(&mut ext, 80)?;
+        let title = string(&mut ext)?;
+        if ext.len() != 186 || title != gear.path.rsplit(['/', '\\']).next()?.rsplit_once('.')?.0 {
+            return None;
+        }
+        log[SYSTEM + 3].updated
+    } else {
+        if data.len() != 262 {
+            return None;
+        }
+        handle(&mut &data[60..], if sketches == 3 { 78 } else { 83 })?;
+        log.last()?.feature.created
+    };
+    let tail = &data[data.len() - 104..];
+    fields(&mut &tail[..], &[4, last])?;
+    handle(&mut &tail[8..], 6)?;
     if !active.starts_with(&expected) {
         return None;
     }
     Some(log)
 }
 
-fn resolved_history(resolved: &[u8], log: &[(Feature, String)]) -> Option<()> {
-    let (component, item) = match log.len() {
-        6 => (0x807b, 0x80c6),
-        8 => (0x8080, 0x80cc),
-        _ => return None,
-    };
-    // Both layouts begin with the same two folders, then a 186-byte
+fn resolved_history(resolved: &[u8], log: &[Entry], component: usize, item: usize) -> Option<()> {
+    // These layouts begin with the same two folders, then a 186-byte
     // history folder header before the counted operation list.
     let folder = resolved
         .get(394..)?
@@ -192,7 +245,7 @@ fn resolved_history(resolved: &[u8], log: &[(Feature, String)]) -> Option<()> {
     if word(&mut data)? != log.len() {
         return None;
     }
-    for (i, (feature, _)) in log.iter().enumerate() {
+    for (i, Entry { feature, .. }) in log.iter().enumerate() {
         if i == 0 {
             data = data.strip_prefix(b"\xff\xff\x01\0\x17\0moHistoryFeatItemData_c")?;
         } else if word(&mut data)? != item {

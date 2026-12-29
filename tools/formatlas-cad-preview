@@ -499,6 +499,23 @@ def chamfer_history(losses):
             "of a chamfer: " + match[1])
 
 
+def gear_history(losses):
+    # Two bosses without stored loops, not conflicting profiles. The
+    # assumed cut must be the third operation in the same feature archive.
+    if [q["code"]["value"]["code"] for q in losses] != [
+            "feature.extrude-cut-assumed", "design.extrude-profile-unchecked",
+            "design.sketch-helper-left-out", "design.sketch-relation-native"]:
+        return False
+    cut = re.fullmatch(
+        r"1 moICE_c extrusion\(s\) write form code 11 in every lane and state their Boolean operation "
+        r"by no type token or trailer: (sldprt:model:feature#[0-9]+):1\. Assumed: they subtract, "
+        r"as most moICE_c form codes that state an operation do\.", losses[0]["message"])
+    return cut is not None and losses[1]["message"] == (
+        "2 extrudes pick their whole sketch, whose closed regions the decoder did not compare with "
+        f'the stored profile: {cut[1]}:2 "Boss-Extrude1" (no stored profile loop), '
+        f'{cut[1]}:0 "Boss-Extrude2" (no stored profile loop)')
+
+
 def imported_notes(losses, *, measure=False):
     expected = ["feature.archive-layout-assumed"]
     if not measure:
@@ -899,7 +916,7 @@ def ring_report(model, step, losses):
 
 
 def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=False, chamfer=False,
-              imported=False):
+              imported=False, gear=False):
     source = report["decode_report"]
     primary = source["identity"]["dialects"]["primary"]
     check = report["check_report"]
@@ -925,6 +942,18 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
             version = primary["declared"]["sw_version"]
             decode_policy = (SKETCH_SOLID_DECODE[version] if sketch else
                              LEGACY_SKETCH if version == "10000" else LEGACY_SOLID_DECODE)
+            if gear:
+                if (version != "10000" or not gear_history(decode_losses)
+                        or any(model[k] != count for k, count in {
+                            "faces": 292, "surfaces": 292, "edges": 867, "curves": 867,
+                            "vertices": 578, "points": 578, "loops": 295, "coedges": 1734,
+                            "pcurves": 1734, "procedural_curves": 0, "procedural_surfaces": 0,
+                            "design.features": 10, "design.sketches": 3, "native.sldprt.features": 29,
+                        }.items())):
+                    return False
+                decode_policy = SKETCH_SOLID_DECODE[version] | {
+                    ("sldprt", "design.extrude-profile-unchecked", "info", "decode_diagnostic"),
+                }
             if imported:
                 # Only a candidate: the exact warning target, native modifier,
                 # configuration, display and both meshes are checked below.
@@ -1244,7 +1273,81 @@ def chamfer_carriers(faces, report):
             raise ValueError(UNSUPPORTED)
 
 
-def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, imported=False):
+def gear_sections(faces, body):
+    """Check the two wheels and common bore on the original, not the display."""
+    low, high = tight_bounds(body["bbox"])[2::3]
+    if not low < 0 < high:
+        raise ValueError(UNSUPPORTED)
+    # The upper planar trim spans one binary64 step. The upper wheel
+    # ends at the lower limit of this trim, the bore at the upper one.
+    top = math.nextafter(high, 0)
+    caps, bore = [], []
+    wheels = {(low, 0): 8, (0, top): 40}
+    walls = dict.fromkeys(wheels, 0)
+    centered = {level: [] for level in wheels}
+    flanks = {level: [] for level in wheels}
+    for face in faces:
+        carrier = face["carrier"]
+        params = carrier["parameters"]
+        plane = carrier["kind"] == "plane"
+        direction = params["normal" if plane else "axis_direction"]
+        if (carrier["placement"]["class"] != "identity" or direction["status"] != "measured"
+                or direction["unit"] != "1"):
+            raise ValueError(UNSUPPORTED)
+        vector = direction["value"]
+        dz = abs(vector["z"])
+        radial = math.hypot(vector["x"], vector["y"])
+        if dz == 1 and radial != 0:
+            raise ValueError(UNSUPPORTED)
+        bounds = tight_bounds(face["measures"]["bbox"])
+        z = tuple(bounds[2::3])
+        if plane and dz == 1:
+            caps.append(z)
+            continue
+        if z not in wheels and z != (low, high):
+            raise ValueError(UNSUPPORTED)
+        if plane:
+            if dz != 0 or not math.isclose(radial, 1, rel_tol=1e-12) or z not in wheels:
+                raise ValueError(UNSUPPORTED)
+            walls[z] += 1
+            continue
+        if carrier["kind"] != "cylinder" or dz != 1:
+            raise ValueError(UNSUPPORTED)
+        point = params["axis_point"]
+        if point["status"] != "measured" or point["unit"] != "mm":
+            raise ValueError(UNSUPPORTED)
+        center = point["value"]
+        offset = math.hypot(center["x"], center["y"])
+        if not math.isfinite(offset):
+            raise ValueError(UNSUPPORTED)
+        radius = display_quantity(params["radius"], "mm")
+        # The large root axes are about 4.56e-16 mm off the Z axis.
+        coaxial = offset < 1e-12
+        if z == (low, high):
+            area = display_quantity(face["measures"]["area"], "mm2")
+            if (not coaxial or bounds[:2] != [-radius, -radius] or bounds[3:5] != [radius, radius]
+                    or not math.isclose(area, math.tau * radius * (high - low), rel_tol=1e-12)):
+                raise ValueError(UNSUPPORTED)
+            bore.append(radius)
+        else:
+            (centered if coaxial else flanks)[z].append(radius)
+    if sorted(caps) != [(low, low), (0, 0), (top, high)] or len(bore) != 1:
+        raise ValueError(UNSUPPORTED)
+    # Each tooth has two radial walls and two curved flanks, one tip
+    # and one root. The central cut passes through both levels.
+    inner = bore[0]
+    for z, n in wheels.items():
+        if not (walls[z] == len(centered[z]) == len(flanks[z]) == 2 * n):
+            raise ValueError(UNSUPPORTED)
+        radii = sorted(centered[z])
+        roots, tips = radii[:n], radii[n:]
+        if not (inner < min(roots) and max(roots) < min(tips)
+                and all(max(group) - min(group) < 1e-12 for group in (roots, tips, flanks[z]))):
+            raise ValueError(UNSUPPORTED)
+        inner = max(tips)
+
+
+def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, imported=False, gear=False):
     # Only CFB3 Inventor parts are supported. The converter can otherwise
     # accept a truncated last sector when the missing bytes are padding.
     if extension == "ipt" and Path("/input.ipt").stat().st_size % 512:
@@ -1265,7 +1368,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
     result = json.loads(report.read_bytes())
     legacy = legacy_body is not None
     if not supported(result, extension, cache_app, legacy=legacy, sketch=sketch, chamfer=chamfer,
-                     imported=imported):
+                     imported=imported, gear=gear):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
@@ -1362,6 +1465,8 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
                 doc = solidworks_import.read(result)
             if chamfer:
                 chamfer_carriers(faces["faces"], result)
+            if gear:
+                gear_sections(faces["faces"], body)
             args.append(body_checks([body]))
             cover = states == 5 and normalized_inventor(result)
             rod = states == 5 and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 4
@@ -1481,7 +1586,8 @@ def main(args):
     sketch = SKETCH_VERSIONS.get(flag)
     chamfer = flag == "--chamfer-part=11000"
     imported = flag == "--imported-part=10000"
-    legacy = "10000" if imported else "11000" if chamfer else sketch or LEGACY_VERSIONS.get(flag)
+    gear = flag == "--gear-part=10000"
+    legacy = "10000" if imported or gear else "11000" if chamfer else sketch or LEGACY_VERSIONS.get(flag)
     if mode and not (check_display or legacy):
         sys.exit(UNSUPPORTED)
     if __file__ != "/preview.py":
@@ -1545,7 +1651,10 @@ def main(args):
                     sys.exit(UNSUPPORTED)
             # Keep the existing 11000 paths independent. A failed conversion
             # can only request the original display checks, not approve a mesh.
-            if imported:
+            if gear:
+                display_properties(measured, legacy_solid=True)
+                preview(operand, legacy_body=measured, gear=True)
+            elif imported:
                 display_properties(measured, legacy_solid=True, imported=True)
                 preview(operand, legacy_body=measured, imported=True)
             elif (sketch or chamfer) and (legacy == "10000" or not measured["measure"]["document"]["unavailable"]):

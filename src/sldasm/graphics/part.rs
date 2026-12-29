@@ -31,6 +31,7 @@ pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static 
     let (mode, version) = match layout {
         Sketch(10000) => ("--sketch-part=10000", 10000),
         Sketch(11000) => ("--sketch-part=11000", 11000),
+        Gear10000 => ("--gear-part=10000", 10000),
         Chamfer11000 => ("--chamfer-part=11000", 11000),
         Imported10000 => ("--imported-part=10000", 10000),
         Legacy(10000) => ("--legacy-part=10000", 10000),
@@ -84,6 +85,7 @@ pub(in crate::sldasm) fn read_state(
     let layout = match (version, count) {
         (10000, 6 | 7) => container::PartLayout::Legacy(version),
         (10000, 8 | 9) | (11000, 11) => container::PartLayout::Sketch(version),
+        (10000, 10) => container::PartLayout::Gear10000,
         (11000, 12) => container::PartLayout::Chamfer11000,
         _ => return None,
     };
@@ -205,17 +207,22 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
         .rsplit_once('.')
         .filter(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case("sldprt"))
         .map(|(stem, _)| stem);
+    let mut gear_path = None;
     let version = match root.attribute("swVersion")? {
         "9000" => 9000,
         "10000" => {
             let stem = stem?;
             // A short model name may omit the extension, but do not
             // ignore any directory when matching a qualified model path.
-            if model.attribute("swConfigurationFlags")? != "-2143288960"
-                || state.attribute("swReference")? != stem
-                || (name != path && (path.contains(['/', '\\']) || name != stem))
-            {
+            if state.attribute("swReference")? != stem {
                 return None;
+            }
+            match model.attribute("swConfigurationFlags")? {
+                "-2143288960" if name == path || (!path.contains(['/', '\\']) && name == stem) => {}
+                // This flag is also used on other layouts. Require the gear's
+                // visual, configuration and history records before dispatch.
+                "-2143289216" if name == path => gear_path = Some(path.to_owned()),
+                _ => return None,
             }
             10000
         }
@@ -246,6 +253,7 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
             version,
             created,
             modified,
+            gear_path,
             sketch_candidate: version == 11000
                 && model.attribute("swConfigurationFlags") == Some("-2143289216")
                 && stem.is_some()
@@ -535,7 +543,11 @@ mod tests {
             v.extend(b"\x05\x80");
             v.extend(&unit);
             // Leave room between sketch IDs for their extrusions.
-            let key = if id > 25 { 25 + 2 * (id - 25) } else { id };
+            let key = if id > 25 && count != 10 {
+                25 + 2 * (id - 25)
+            } else {
+                id
+            };
             words(&mut v, &[key, key + 100, 1, 1, 2]);
             if id == first {
                 v.extend(b"\x07\x80\x01\0\0\0\0\0");
@@ -641,7 +653,10 @@ mod tests {
                 Some(container::PartLayout::Sketch(version))
             );
             assert!(single_state(&v, 21000 - version).is_none());
-            assert!(single_state(&visual(version, 10), version).is_none());
+            assert_eq!(
+                single_state(&visual(version, 10), version),
+                (version == 10000).then_some(container::PartLayout::Gear10000)
+            );
             for i in [31, 69, 133, v.len() - 12, v.len() - 10, v.len() - 1] {
                 let mut bad = v.clone();
                 bad[i] ^= 1;

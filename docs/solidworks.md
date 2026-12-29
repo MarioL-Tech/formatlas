@@ -283,6 +283,25 @@ area and tight bounds. Several hole bottoms can share a plane, but each
 face must match separately. Area and volume must agree within 0.001%,
 bounds within 0.001 mm. The preview has no native CAD measurements.
 
+### Compound servo gear
+
+The version-10000 servo gear with 40 teeth above the join and eight
+below it also opens as a standalone saved solid. Its two equal moments
+allow the same two undefined principal directions as above. The
+converter cannot compare the bosses to stored profile loops and
+assumes a cut when interpreting the third extrusion. Formatlas does
+not replay those operations. It checks the original solid for the two
+levels, the separate root, tip and flank radii, and the common through
+bore. All 292 trimmed faces must pass the conversion checks.
+
+The ten-record state includes both bosses as well as three sketches.
+The configuration flags and stamps must agree across the XML and both
+configuration records. The three body records link to the extrusions
+in construction order. The resolved list instead places the second
+boss last, matching the edit times. A stored path is compared as text
+only. This check does not need the assembly, approve conflicting
+profiles or enable measurements.
+
 ### Saved solids with incomplete sketch history
 
 Selected single-state layouts can show the saved solid even when a
