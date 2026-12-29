@@ -2085,6 +2085,41 @@ passed 103 Rust, 20 Python and 23 native tests.
     the separate disk's face 1460911 and FastLoad key 1460913.
     Membership cannot justify dropping the disk. This checks stored
     relationships, not scene precedence, polygon counts or area.
+- **CAD-12 — NX FastLoad surface records (offline, after #206):**
+  all 41 indexed FastLoad documents in the 11 NIST parts bind
+  `JT_LLPROP_LWPA` on their range LOD to a local type-24 segment.
+  Decoded two JT integer packets and four arrays of doubles for each.
+  The first four face slots are literal, later slots are differences.
+  The analytic records give frames in metres and, depending on type,
+  radii and cone half angles. Of 2,560 slots, 2,515 analytic types
+  agree with independent UG_PART face codes, 41 have codes 0x1b/0x1c
+  and no analytic entry, and four in secondary FTC-06 lists lack a
+  usable face record. Rejected 738 binding changes and 2,556 wrong
+  analytic-type substitutions.
+  - Across the 11 primary lists, all 2,402 analytic frames and
+    parameters matched the partition faces as multisets within 1e−12
+    in metres, direction components and radians. Only 2,285 matches
+    were unique by parameters. All 46,944 signed scalar perturbations
+    failed against the paired surface. This does not establish trims.
+  - Join to DisplayJT by face ID, **not** list order. In ten parts
+    with decoded graphics, comparing edge endpoints and pole vertices
+    within 0.001 mm and resolving ties by the surface records gave
+    2,140 one-to-one group matches. Of 9,658 face/vertex incidences,
+    only FTC-10 group 25 exceeded 0.00005 mm (see below). Where the
+    primary scene names `FacesWithPolesCSL` and graphics were decoded,
+    all 43 listed poles matched a station in the corresponding group
+    within 0.000008 mm. FTC-07 has a surface list but no decoded
+    display polygons here. No count, tolerance or visibility exception.
+  - **Conflicting records:** FTC-06 keys 53335 and 61791 repeat
+    torus face IDs 70099 and 70119 from primary key 2125. Their major
+    radii are 12.7 and 8.255 mm instead of 19.05 and 14.605 mm. Both
+    versions fit each cylinder-side circle, but only the primary pair
+    fits the plane-side circles. Checked 360 stations on each of four
+    native circles. The 416 saved group positions fit the primary tori
+    within 0.000008 mm; the alternatives miss by up to 3.925 mm.
+    CTC-04's extra disk frame matches the separate stream-2 plane;
+    group 134 uses a coplanar reversed face with opposite support axis.
+    Neither a shared ID nor matching geometry proves effective state.
 - **CAD-12 — NX FTC-06 (offline, still refused):** the three indexed
   DisplayJT entries are not three meshes. The first two 456-byte
   documents each have a partition and childless range LOD, no shape
