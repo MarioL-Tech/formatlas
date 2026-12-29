@@ -94,6 +94,10 @@ When a search matches several but not all parts, **Isolate matches**
 shows just those parts across branches, including hidden copies.
 A matching group name does not include unrelated children. The button
 is absent if those parts are already isolated or **Hidden only** is on.
+To remove repeated parts from view instead, use **Hide matches**.
+Its count includes only visible parts that match directly. It appears
+when at least two can be hidden and another part will remain visible.
+This keeps the search and any previously hidden parts, and ends isolation.
 When parts are hidden, **Hidden only** limits matches to those parts.
 Combine it with a name or row number, then select **Show** to restore
 one copy. When only some hidden parts match, **Show matches** restores
