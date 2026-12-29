@@ -24,6 +24,7 @@ pub(super) struct Panel {
     folded: Option<Arc<[usize]>>,
     filtered: Option<component_tree::SearchRows>,
     isolate_matches: Option<usize>,
+    hide_matches: Option<usize>,
     pub(super) hidden: HashSet<usize>,
     before_isolation: Option<HashSet<usize>>,
     pub visible: Option<Arc<[Range<usize>]>>,
@@ -38,6 +39,7 @@ pub(super) struct Panel {
 #[derive(Clone, Copy)]
 enum Action {
     Hide,
+    HideMatches,
     Show,
     ShowMatches,
     Isolate,
@@ -138,6 +140,7 @@ impl Panel {
         self.hidden_only = false;
         self.filtered = None;
         self.isolate_matches = None;
+        self.hide_matches = None;
         let before = self.collapsed.len();
         component_tree::reveal(index, |i| rows[i].depth, &mut self.collapsed);
         if self.collapsed.len() != before {
@@ -173,14 +176,19 @@ impl Panel {
             return Some(self.set_hidden(rows, hidden));
         }
         let mut hidden = HashSet::new();
-        let matches = if let Action::IsolateMatches = action {
-            self.isolate_matches?;
-            let hits = &self.filtered.as_ref()?.direct[..];
-            // Unmatched rows bound the hidden leaves, even in nested trees.
-            hidden.reserve(rows.len() - hits.len());
-            hits
-        } else {
-            &[]
+        let matches = match action {
+            Action::IsolateMatches => {
+                self.isolate_matches?;
+                let hits = &self.filtered.as_ref()?.direct[..];
+                // Unmatched rows bound the hidden leaves, even in nested trees.
+                hidden.reserve(rows.len() - hits.len());
+                hits
+            }
+            Action::HideMatches => {
+                hidden.reserve(self.hidden.len() + self.hide_matches?);
+                &self.filtered.as_ref()?.direct[..]
+            }
+            _ => &[],
         };
         let selection = &rows[self.selected.unwrap_or(0)].indices;
         let mut matches = matches.iter().copied().peekable();
@@ -195,6 +203,7 @@ impl Panel {
             let member = selection.contains(&row.indices.start);
             let hide = match action {
                 Action::Hide => member || self.hidden.contains(&i),
+                Action::HideMatches => matched || self.hidden.contains(&i),
                 Action::Show => !member && self.hidden.contains(&i),
                 Action::Isolate => !member,
                 Action::IsolateVisible => !member || self.hidden.contains(&i),
@@ -242,7 +251,7 @@ impl Panel {
             self.hidden_only = !self.hidden.is_empty();
             self.filter_changed(rows);
         } else {
-            self.refresh_isolate_matches(rows);
+            self.refresh_match_actions(rows);
         }
         if self.hidden.is_empty() {
             self.visible = None;
@@ -325,6 +334,13 @@ impl Panel {
             {
                 action = Some(Action::IsolateMatches);
             }
+            if let Some(count) = self.hide_matches
+                && ui.button(format!("Hide matches ({count})"))
+                    .on_hover_text("Hide visible matching parts across the tree. Other parts stay as they are. Ends isolation.")
+                    .clicked()
+            {
+                action = Some(Action::HideMatches);
+            }
             if self.before_isolation.is_some()
                 && ui
                     .button("Exit isolation")
@@ -373,25 +389,27 @@ impl Panel {
                 },
             )
         });
-        self.refresh_isolate_matches(rows);
+        self.refresh_match_actions(rows);
     }
 
     // Recompute only on search or visibility edits, not on every frame.
-    fn refresh_isolate_matches(&mut self, rows: &[Component]) {
-        self.isolate_matches = self.filtered.as_ref().and_then(|hits| {
-            if self.hidden_only {
-                return None;
-            }
-            let mut parts = hits.direct.iter().filter(|&&i| !is_group(rows, i));
-            let count = parts.clone().count();
-            if count < 2 {
-                return None;
-            }
-            let leaves = (0..rows.len()).filter(|&i| !is_group(rows, i)).count();
-            let already_isolated =
-                leaves - self.hidden.len() == count && !parts.any(|i| self.hidden.contains(i));
-            (count < leaves && !already_isolated).then_some(count)
-        });
+    fn refresh_match_actions(&mut self, rows: &[Component]) {
+        self.isolate_matches = None;
+        self.hide_matches = None;
+        let Some(hits) = self.filtered.as_ref().filter(|_| !self.hidden_only) else {
+            return;
+        };
+        let parts = hits.direct.iter().filter(|&&i| !is_group(rows, i));
+        let count = parts.clone().count();
+        if count < 2 {
+            return;
+        }
+        let leaves = (0..rows.len()).filter(|&i| !is_group(rows, i)).count();
+        let visible = leaves - self.hidden.len();
+        let shown = parts.filter(|i| !self.hidden.contains(i)).count();
+        let already_isolated = visible == count && shown == count;
+        self.isolate_matches = (count < leaves && !already_isolated).then_some(count);
+        self.hide_matches = (shown >= 2 && shown < visible).then_some(shown);
     }
 
     fn select_match(&mut self, rows: &[Component], index: usize) {
@@ -617,6 +635,71 @@ mod tests {
             panel.apply(&rows, Action::IsolateMatches).as_deref(),
             Some("0101")
         );
+    }
+
+    #[test]
+    fn hide_matches_counts_only_visible_leaves_and_preserves_other_parts() {
+        let rows = [
+            (0, 0..18, "Root"),
+            (1, 0..9, "Bolt kit"),
+            (2, 0..3, "Bolt"),
+            (2, 3..6, "Nut"),
+            (2, 6..9, "Bolt"),
+            (1, 9..15, "Kit"),
+            (2, 9..12, "BOLT"),
+            (2, 12..15, "Pin"),
+            (1, 15..18, "Cap"),
+        ]
+        .map(|(depth, indices, name)| Component {
+            depth,
+            indices,
+            name: name.into(),
+        });
+        let mut panel = Panel {
+            query: "bolt".into(),
+            ..Default::default()
+        };
+        panel.collapsed.insert(1);
+        panel.filter_changed(&rows);
+        assert_eq!(panel.hide_matches, Some(3));
+        panel.apply_saved_visibility(&rows, &[true, false, false, true, false, false]);
+        assert!(panel.apply(&rows, Action::HideMatches).is_none());
+        panel.apply_saved_visibility(&rows, &[true, true, false, false, false, false]);
+        assert!(panel.apply(&rows, Action::HideMatches).is_none());
+        panel.apply_saved_visibility(&rows, &[true, true, false, true, false, true]);
+        assert_eq!(panel.hide_matches, Some(2));
+        assert_eq!(panel.isolate_matches, Some(3));
+        panel.selected = Some(1);
+        assert_eq!(
+            panel.apply(&rows, Action::HideMatches).as_deref(),
+            Some("010001")
+        );
+        assert_eq!(panel.visible.as_deref().unwrap(), [3..6, 15..18]);
+        assert!(panel.selected.is_none() && panel.hide_matches.is_none());
+        assert_eq!(panel.query, "bolt");
+        assert!(panel.collapsed.contains(&1));
+        assert!(panel.apply(&rows, Action::HideMatches).is_none());
+        panel.hidden_only = true;
+        panel.filter_changed(&rows);
+        assert!(panel.hide_matches.is_none());
+        assert_eq!(
+            panel.apply(&rows, Action::ShowMatches).as_deref(),
+            Some("111101")
+        );
+        panel.hidden_only = false;
+        panel.filter_changed(&rows);
+        panel.selected = Some(1);
+        panel.apply(&rows, Action::Isolate).unwrap();
+        assert_eq!(panel.hide_matches, Some(2));
+        assert_eq!(
+            panel.apply(&rows, Action::HideMatches).as_deref(),
+            Some("010000")
+        );
+        assert!(panel.apply(&rows, Action::ExitIsolation).is_none());
+        panel.apply(&rows, Action::All).unwrap();
+        assert_eq!(panel.hide_matches, Some(3));
+        panel.reveal(&rows, 8);
+        assert!(panel.apply(&rows, Action::HideMatches).is_none());
     }
 
     #[test]
