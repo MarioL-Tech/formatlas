@@ -1196,6 +1196,19 @@ Keep measurement pins temporary and tab-local by default.
     bounds and UI time, and does not predict speed on distinct shapes.
   - 39 native tests, 427 package tests and 111 loader outcomes checked.
     No visual verification during desktop recovery.
+- **CAD-11 — ordered selection visibility (#204):** use the renderer's
+  ordered ranges of complete leaves instead of a hash lookup for
+  each leaf. Compared every selection field on 13,594 generated
+  cases, 24,408 selections across 17 loaded trees and 13,503 more
+  on the 4,500-cylinder STEP. Five faulty variants failed. Checked
+  all 112 row/mask combinations on nested STEP: 71 nonempty scopes
+  returned the expected original areas and volumes; 41 were empty.
+  The 125 loader outcomes held and 530 package tests passed.
+  On 5,119 leaves with alternating visibility, three optimized CPU
+  trials gave median selection times of 63–93 → 24–42 µs (ten paired
+  batches of 160 per trial). All-visible results were mixed. This
+  measures rebuilding properties, not a click, redraw or file load.
+  No desktop tests during recovery.
 - **CAD-11 — component properties (#116):** the 3D tree identifies the
   selected occurrence by row and path, counts visible descendants and
   shows display triangle totals. On STEP, **Measure selection** checks
