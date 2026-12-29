@@ -117,6 +117,23 @@ picture each. The other 123 outcomes held, including all eight supplied
 3D controls. The 125 jobs now include four galleries and 36 refusals.
 The paired NIST check below also held, including all 104 pictures.
 
+**SOLIDWORKS part checkpoint after #193 (non-graphical).** Loaded
+73 distinct public SLDPRTs with numbered lowercase and mixed-case
+aliases (146 file jobs). The set includes the 11 NIST parts below.
+All source hashes held. Compared with the earlier imported-part
+reader, neither acceptance nor triangle counts changed:
+
+| Result | Files | Triangles | Vertex slots |
+| --- | ---: | ---: | ---: |
+| Saved mesh, metres | 5 | 11,954 | 16,214 |
+| Saved solid preview, millimetres | 15 | 28,114 | 22,778 |
+| Refused with STEP guidance | 53 | — | — |
+
+Both names produced identical labels, vertex and normal bits, scale,
+detail level, indices and color arrays, or the same refusal. No
+component tree or native measurement source on either preview path.
+This tests loader consistency, not independent solid accuracy.
+
 **Inventor assembly checkpoint after #192 (non-graphical).** Loaded
 80 distinct public IAMs twice each, under their original names and a
 mixed-case alias. The 20 saved meshes matched the #163 helper output
@@ -1152,6 +1169,17 @@ STEP reader and matches local placements against the original transfer.
   preparation on those meshes cost an extra 0.01–0.16 ms; shuffled
   triangle soup took 1,562 vs 1,536 ms in a paired stress run.
   All 361 package tests passed. No live tab or frame timing checks.
+- **CAD-13 — indexed saved searches (#193):** exact SOLIDWORKS
+  Structure row and part numbers use existing occurrence indices.
+  Follow parents only until reaching a path already included by
+  an earlier hit. Hidden and Suppressed still filter direct matches,
+  not context. Matched both lists in 417 queries on six saved
+  assemblies and 137,547 comparisons on 60 generated trees. Four
+  broken variants failed. In three paired CPU runs at 4,096 rows,
+  finding 64 copies took 0.59–1.29 µs instead of 25.75–48.61 µs;
+  finding all 4,096 took 14–27 instead of 58–95 µs. These are
+  uncached searches, not frame timings or whole-file loads.
+  All 516 package tests passed.
 - **CAD-13 — picked component lookup (#192):** binary search the
   ordered index starts after finding the closest visible triangle.
   Parents sharing a start precede the leaf. Checked ownership for all
