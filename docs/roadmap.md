@@ -211,6 +211,25 @@ detail level, indices and color arrays, or the same refusal. No
 component tree or native measurement source on either preview path.
 This tests loader consistency, not independent solid accuracy.
 
+**SOLIDWORKS part geometry after #199 (non-graphical).** The legacy
+saved-mesh path now checks all three corner normals against the
+triangle before and after packing, using the inline assembly checks.
+The old reader accepted 58 sampled normal reversals across the five
+saved meshes and a synthetic subdivision that collapsed when packed.
+The new reader rejected all of them. Replaying all 73 originals
+before and after gave identical vertex, normal, index and scale data
+for the same 20 previews, with 53 refusals. The broader 125 loader
+outcomes also held; 523 offline package tests passed.
+
+All 40,068 packed triangles used their full vertex arrays, had
+positive agreement at every corner and balanced reverse sides.
+An exact offline check of 382,792 candidate pairs found no overlap
+or intersection beyond shared vertices and edges. In 19 parts each
+directed side was unique and all 18,948 vertex links were single
+cycles. The 1,964-triangle imported part has four repeated directed
+sides at coincident positions; position alone cannot distinguish
+its contact edges. No welding or new layout admission.
+
 **Inventor assembly checkpoint after #192 (non-graphical).** Loaded
 80 distinct public IAMs twice each, under their original names and a
 mixed-case alias. The 20 saved meshes matched the #163 helper output
