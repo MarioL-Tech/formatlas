@@ -130,7 +130,15 @@ including hidden rows. Row and parent numbers distinguish repeated
 copies. The CSV shows both total and visible counts for components and
 display triangles. Group totals include their descendants; sum only component rows
 to avoid double-counting. Visibility reflects this tab when you request
-the export. SOLIDWORKS assemblies instead export their saved Parts list.
+the export.
+
+The last three columns identify the first component row with the same
+exact loaded name and give the total and visible counts for that name.
+They are blank on groups. Counts repeat on each matching row, so keep
+only rows where **Row** equals **First same-name row** for one entry
+per name. Compare row numbers rather than exported labels: removing
+directories can make different names look alike. A name is not a part ID.
+SOLIDWORKS assemblies instead export their saved Parts list.
 Neither inventory is a manufacturing BOM.
 
 Select a row to see its tree path, component count and display triangle
