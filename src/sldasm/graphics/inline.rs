@@ -312,15 +312,10 @@ fn check_surface(mesh: &Mesh, join: Option<Join>) -> Option<()> {
     closed(mesh, &endpoints)?;
     let mut volume = 0.;
     let origin = mesh.vertices.first()?.0.as_dvec3();
-    for t in mesh.indices.chunks_exact(3) {
-        let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.vertices[i as usize].0.as_dvec3());
-        let normal = (b - a).cross(c - a);
-        if t.iter()
-            .any(|&i| normal.dot(mesh.vertices[i as usize].1.as_dvec3()) <= 0.)
-        {
-            return None;
-        }
-        volume += (a - origin).dot(normal);
+    for triangle in mesh.indices.as_chunks::<3>().0 {
+        let vertices = triangle.map(|i| mesh.vertices[i as usize]);
+        let normal = super::checked_normal(vertices)?;
+        volume += (vertices[0].0.as_dvec3() - origin).dot(normal);
     }
     (volume > 0.).then_some(())
 }
@@ -377,18 +372,7 @@ fn packed(
             }
         }
     }
-    for t in geometry.indices.chunks_exact(3) {
-        let [a, b, c] = [t[0], t[1], t[2]]
-            .map(|i| glam::Vec3::from_slice(&geometry.vertices[i as usize]).as_dvec3());
-        let normal = (b - a).cross(c - a);
-        for &i in t {
-            let n = glam::Vec3::from_slice(&geometry.vertices[i as usize][3..]);
-            if normal.dot(n.as_dvec3()) <= 0. {
-                return None;
-            }
-        }
-    }
-    Some(())
+    super::check_packed_normals(geometry)
 }
 
 pub(in crate::sldasm) fn decode(

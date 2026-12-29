@@ -318,12 +318,11 @@ fn checked(mesh: Mesh, [volume, area, x0, y0, z0, x1, y1, z1]: [f64; 8]) -> Opti
     super::closed(&mesh, &keys)?;
     let mut six_volume = 0.;
     let mut double_area = 0.;
-    for t in mesh.indices.chunks_exact(3) {
-        let [a, b, c] = [t[0], t[1], t[2]].map(|j| mesh.vertices[j as usize].0);
-        let [a, b, c] = [a, b, c].map(|p| p.as_dvec3());
-        let cross = (b - a).cross(c - a);
+    for triangle in mesh.indices.as_chunks::<3>().0 {
+        let vertices = triangle.map(|i| mesh.vertices[i as usize]);
+        let cross = super::checked_normal(vertices)?;
         double_area += cross.length();
-        six_volume += (a - min).dot(cross);
+        six_volume += (vertices[0].0.as_dvec3() - min).dot(cross);
     }
     // Approximate display triangles must agree with the original properties
     // within 0.1%. This tolerance is NOT used for the solid reader.
@@ -332,7 +331,7 @@ fn checked(mesh: Mesh, [volume, area, x0, y0, z0, x1, y1, z1]: [f64; 8]) -> Opti
     if (area_mm2 / area - 1.).abs() > 0.001 || (volume_mm3 / volume - 1.).abs() > 0.001 {
         return None;
     }
-    geometry(
+    let packed = geometry(
         mesh.vertices
             .into_iter()
             .map(|(p, n)| (p.as_dvec3(), n))
@@ -341,7 +340,9 @@ fn checked(mesh: Mesh, [volume, area, x0, y0, z0, x1, y1, z1]: [f64; 8]) -> Opti
         vec![],
         min,
         max,
-    )
+    )?;
+    super::check_packed_normals(&packed)?;
+    Some(packed)
 }
 
 #[cfg(test)]
@@ -639,6 +640,57 @@ mod tests {
         }
         bytes.extend(b"\xff\xff\x01\0\x10\0uoBodyPropInfo_c\x03\0\0\0\0\0\0\0");
         bytes
+    }
+
+    #[test]
+    fn saved_strips_require_agreement_at_every_corner() {
+        for (older, version) in [(true, 9000), (false, 11000)] {
+            let reply = format!(
+                "formatlas-display-check-v2 {version} 4 166666666.667 2366025.404 0 0 0 1000 1000 1000"
+            );
+            let data = tetrahedron(older);
+            // First face is in the XY plane, pointing down. Change one
+            // unit normal without touching the positions or properties.
+            let normal = find(&data, super::super::STRIPS).unwrap() + 20 + 52 + 16;
+            for corner in [1, 2, 0] {
+                let at = normal + 12 * corner;
+                let mut changed = data.clone();
+                assert_eq!(super::super::point(&changed[at..at + 12]), -Vec3::Z);
+                changed[at + 8..at + 12].copy_from_slice(&1f32.to_le_bytes());
+                assert!(decode(&changed, reply.as_bytes(), version).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn saved_strip_subdivision_must_survive_display_packing() {
+        // Split both faces along OX. The short segment pairs exactly
+        // in source coordinates but can disappear after centering.
+        let split = |distance: f32| {
+            let (o, x, y, z) = (Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z);
+            let p = x * distance;
+            let mut mesh = Mesh::default();
+            for [a, b, c] in [
+                [o, y, p],
+                [p, y, x],
+                [o, p, z],
+                [p, x, z],
+                [o, z, y],
+                [x, y, z],
+            ] {
+                let normal = (b - a).cross(c - a).normalize();
+                for position in [a, b, c] {
+                    mesh.indices.push(mesh.vertices.len() as u32);
+                    mesh.vertices.push((position, normal));
+                }
+            }
+            checked(
+                mesh,
+                [166666666.667, 2366025.404, 0., 0., 0., 1000., 1000., 1000.],
+            )
+        };
+        assert!(split(1e-5).is_some());
+        assert!(split(1e-9).is_none());
     }
 
     #[test]
