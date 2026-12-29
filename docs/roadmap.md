@@ -174,6 +174,26 @@ triangle (zero-based 2,034) opposing all three vertex normals
 (cosines −0.43 to −0.47), despite no intersection failures. Retained
 the current mesher and the original face and normal checks.
 
+**Separate NIST Inventor 2021 check after #198 (offline).** Replayed
+the helper on all eleven IPTs. Six detailed millimetre packets retained
+their counts and five refused with STEP guidance. All hashes held.
+The six use all 90,134 slots. Of 114,834 triangles, 32 collapse at a
+cone tip: two in CTC-01, twenty in CTC-04 and ten in CTC-05. Fresh
+instrumented transfers reproduced those three packets byte for byte.
+Each collapse uses three different indices but two coincident positions.
+Matched each to a separate native point edge, its cone apex and the
+exact packed position. The largest displacement from the original point
+was under 0.000014 mm. Rejected 192 signed 0.001 mm perturbations.
+
+Excluding those triangles only for comparison, all 344,406 directed
+sides paired uniquely. Every mesh was connected, all 57,201 vertex
+links formed single cycles and all corner normals agreed positively
+with winding. No improper intersections in 1,114,513 candidate pairs.
+All six Euler characteristics matched native topology (895 faces,
+2,028 edges). Against the original-body measurements, mesh area differed
+by −561 to +48 ppm and signed volume by −1,064 to +63 ppm. No geometry
+edits, native measurement authority or desktop check.
+
 **SOLIDWORKS part checkpoint after #193 (non-graphical).** Loaded
 73 distinct public SLDPRTs with numbered lowercase and mixed-case
 aliases (146 file jobs). The set includes the 11 NIST parts below.
