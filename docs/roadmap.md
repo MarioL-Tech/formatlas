@@ -1228,6 +1228,26 @@ Keep measurement pins temporary and tab-local by default.
   depth 32, including 1,776 selection property comparisons. All 125
   loader outcomes held. Package: 253 Rust and 274 Python tests.
   No export dialog test during recovery.
+- **CAD-11 — [Measure same name](https://github.com/MarioL-Tech/formatlas/pull/209):**
+  select a visible STEP component to measure all visible occurrences
+  with that exact loaded name, not just the current search results.
+  Names need not identify the same part. Build the mask on request:
+  constructing it on every selection cost about 5–7 µs extra on a
+  generated 5,119-component tree. Visibility edits invalidate even
+  an answer for the same row and count. In 48 controlled deliveries,
+  dropped 32 stale answers or errors and kept 16 current ones.
+  - Five nested STEP variants, 560 row/visibility combinations:
+    88 sums over 216 placements and 28 bounds-only shell results.
+    Checked individual measurements, active tool scope and unchanged
+    CSV. With identical labels on different shapes, got 11 sums and
+    seven refusals to sum when a shell was included. Eight queries
+    across 4,500 cylinders matched analytical bounds, area and volume
+    for 1,500 to 2,250 visible occurrences.
+  - Checked 13,594 generated selections, six faulty variants, 24,408
+    selections on 17 loaded trees and 13,503 on the alternating
+    cylinder assembly. All 125 background loader outcomes held.
+    Package: 258 Rust and 286 Python tests. Button layout and live
+    interaction still need verification after desktop recovery.
 - **CAD-11 — STEP selection sums (#170):** Measure selection adds
   surface area and volume for visible occurrences when each leaf
   contains one valid closed solid. It counts overlaps and contact
@@ -2220,6 +2240,23 @@ passed 103 Rust, 20 Python and 23 native tests.
     that exact binary32 total despite losing 53.70 mm² and six whole
     groups. Count, incidence, area and resource checks stay in force.
     The packaged reader still refused without partial output.
+  - **Seam follow-up:** matched 19,776 directed group-border segments
+    to 679 native edges in 381 rings using the owning faces, loop
+    order and per-group endpoints. Of the 15,852 segments without an
+    exact reverse, 7,654 face subdivided chords and 6,664 belong to
+    two subdivided paths. Ordered reciprocal projections kept these
+    paths within 0.00001420 mm in the saved display, 0.00002087 mm
+    after diagnostic binary32 packing. The membership check rejected
+    1,358 reversed paths and 18,418 single-station omissions.
+  - The remaining 1,534 segments are on spans that still fail the
+    0.00005 mm comparison, before **and** after packing. On nine
+    circles and six ellipses (1,508 segments), different subdivisions
+    leave gaps up to 0.01186 mm. Seven lines account for 26 segments.
+    At each of four corners, three groups follow the native vertex;
+    the other follows both evaluated line endpoints within 0.00000751 mm
+    in the saved display. Its two positions are 0.000268–0.000402 mm
+    apart. The source records support different answers. No welding,
+    trim substitution or closure exception.
 - **CAD-12 — NX FTC-06 (offline, still refused):** the three indexed
   DisplayJT entries are not three meshes. The first two 456-byte
   documents each have a partition and childless range LOD, no shape
