@@ -2134,6 +2134,32 @@ passed 103 Rust, 20 Python and 23 native tests.
   28 full circles and 16 arcs on each side with opposite signed sweeps.
   These independent subdivisions explain the adjacency gaps, not the
   declared polygon count. Do not weld the mesh or enable this display.
+- **CAD-12 — NX display face groups (#205):** one connected shell
+  can still have disconnected pieces sharing a face label. Require
+  each group to be connected by its own edges in both seam graphs,
+  not just at a vertex. The original and packed graphs for the four
+  supported NX 1980 controls passed independent disjoint-set checks
+  (921 groups, 37,776 triangles). Of 17 pairs of labels exchanged
+  after conversion, 16 still produced byte-identical output with the
+  previous reader. The new group check refused all 16. Checked 131,409
+  synthetic graph labelings and three 30,000-node cases. The packaged
+  helpers agreed on four exact packets and seven refusals. The 125
+  background loader outcomes held; 531 package tests passed. No GUI
+  during recovery. No native face identity, visibility or new layout inferred.
+  - **Area ordering (offline):** across 17 decoded NIST and MTC
+    displays, 152,337 triangles in 2,565 groups, reproduced all 17
+    declared binary32 areas by changing only the order of addition
+    within 21 groups in total. For CTC-04's main shape a cyclic
+    shift in group 61 alone erased the eight-step discrepancy.
+    For FTC-11 sorting three groups by triangle area sufficed.
+    Rechecked by integer round-to-nearest-even after converting each
+    area to square metres. These are constructed orders, not recovered
+    exporter sequences. In 13 displays, 137 positive contributions
+    in total were too small to change their running sums; leaving
+    them out still reproduced the declarations. This tests the area
+    field alone. In the unchanged reader order, 132 contributions
+    likewise rounded away, not necessarily matching the declared sum.
+    Keep the original order, count and topology checks.
 - **CAD-12 — NX CTC-04 remains blocked:** the DisplayJT index points
   to two separate JT documents. The first has 16,661 triangles and
   405 groups for 405 partition faces. The second is a planar disk
