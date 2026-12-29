@@ -260,6 +260,28 @@ cycles. The 1,964-triangle imported part has four repeated directed
 sides at coincident positions; position alone cannot distinguish
 its contact edges. No welding or new layout admission.
 
+**SOLIDWORKS per-face checks after #211 (non-graphical).** Rotating
+only the positions and normals by half a turn around each axis of
+the part box still passed the previous aggregate checks in all 15
+trials across five saved meshes. The new reader rejected all 15.
+Each saved enclosure now has to match one distinct original face
+within 0.000001 mm and contain its own strips at stored precision.
+The helper measures the faces separately from the body. The limit
+of 512 faces bounds the comparison in either order.
+
+All 330 matches agreed with an independent join by native face key;
+the largest bound difference was below 1.2e−13 mm. Comparing the
+16,214 position slots directly with double-precision limits would
+exclude 8,651. Rounding the limits to binary32 left 45, all covered
+by the existing comparison near coordinate zero. No vertex changed.
+Rejected 330 duplicate keys, 330 exchanged box pairs and 330 moved
+centers that the previous reader accepted. All 330 altered helper
+replies failed; 40 reordered replies preserved the geometry. The
+73-file comparison kept the same 20 previews with identical vertex,
+normal, index and scale data, and 53 refusals. All 125 background
+loader outcomes held and 548 package tests passed. No new layout,
+native measurement authority or verification of exact trim coverage.
+
 **Inventor assembly checkpoint after #192 (non-graphical).** Loaded
 80 distinct public IAMs twice each, under their original names and a
 mixed-case alias. The 20 saved meshes matched the #163 helper output
@@ -3605,6 +3627,26 @@ passed 103 Rust, 20 Python and 23 native tests.
   on the ring. This establishes saved-state agreement, not the native
   body show/hide rule. The ring lacks an explicit solid-body entry in
   VisualStates. Keep refusing it; no reader or desktop change.
+
+- **CAD-12 — SOLIDWORKS body references (offline):** across the
+  11 NIST parts, all 2,330 display rows joined to faces of the sole
+  shell by `SWEntUnchanged.field0`. Checked the raw partition attribute
+  lists, display body atoms and state counts. Detected 6,990 single
+  field changes. The 2,356 `FACE_ID_2001.field2` attributes do not
+  form a one-to-one index. Of 30 explicit body references in CTC-04,
+  FTC-07 and FTC-10, 28 matched one attribute each; the other two
+  matched two and twenty respectively. The VisualStates and CMgr
+  face sequences agree. On CTC-04 the body list starts at 119, not
+  current atom 121. ResolvedFeatures repeats all 17 references with
+  the same list except for a first entry of 120. Rejected 380 edits
+  to the compared records. No general visibility rule follows.
+
+  In this overlapping set 2,173 enclosures uniquely matched the
+  independently measured tight face bounds. Another 72 tight bounds
+  disagreed, 79 were conservative and six unavailable. A CTC-02
+  enclosure extends over 10 mm beyond its measured face, though the
+  stored vertices fit the saved enclosure. All six FTC-11 enclosures
+  match; that does not resolve its whole-mesh or visibility failures.
 
 - **CAD-12 — FTC-11 section versus body visibility:** the extra 531
   bytes in MBD_B are four class references and a 523-byte section
