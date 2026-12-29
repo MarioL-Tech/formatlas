@@ -136,6 +136,44 @@ point as a vertex rather than a full edge and the loop-free torus
 as Euler zero. All 27 matched. This checks topology, not dimensional
 accuracy, effective visibility or the absence of self-intersections.
 
+**Inventor preview fidelity after #196 (offline, same 27 parts).**
+Checked 2,071,485 candidate triangle pairs at exact packed positions,
+again excluding only the collapsed apex triangle. No duplicates,
+crossings, coplanar overlaps or contact beyond shared vertices and
+edges. A separate arbitrary-precision Python check agreed on all
+pair counts for the intake plate and rear cover.
+
+Fresh STEP transfers with an instrumented OCCT helper reproduced
+25 packets byte for byte. Checked their face spans against CADIR in
+order. For the directly revolved boot and seal, matched strips to
+carriers and face bounds instead. Across all 553 faces the largest
+vertex distance to a supporting surface was under 0.000027 mm.
+That is **not** a triangle error limit. On the rear cover's concave
+0.381 mm round, even checking all edge midpoints and centroids missed
+the peak: 0.03796 mm sampled versus about 0.038366 mm on closer review.
+
+For all 284,869 triangles, bounded radial interpolation error using
+a common projected direction for the lower bound and interpolated
+vertex radii for the upper bound. Repeated the norm check in the
+torus meridian and subdivided uncertain triangles. The initial
+0.038 mm torus check failed. Numerical upper estimates in mm were
+below 0.03837 for tori, 0.010 for cylinders, 0.008 for cones and
+0.000022 for planes. Three curved controls with on-surface vertices
+but excessive chord error failed as intended. These are one-way
+checks against **untrimmed** supports, not certified tolerances.
+Compared with cadmpeg's original-body results, mesh area differed
+by −627 to +21 ppm and signed volume by −1,809 to +213 ppm.
+No native dimensions from these previews. No desktop test.
+
+Rejected a global OCCT 7.9.3 meshing change in a disposable build.
+Enabling surface-deflection checks on all analytic surfaces changed
+nine packets and reduced the largest sampled midpoint gap from
+0.03796 to 0.01870 mm. But the rear cover's worst relative face-area
+error grew from 0.41% to 0.63%. The intake plate gained a noncollapsed
+triangle (zero-based 2,034) opposing all three vertex normals
+(cosines −0.43 to −0.47), despite no intersection failures. Retained
+the current mesher and the original face and normal checks.
+
 **SOLIDWORKS part checkpoint after #193 (non-graphical).** Loaded
 73 distinct public SLDPRTs with numbered lowercase and mixed-case
 aliases (146 file jobs). The set includes the 11 NIST parts below.
