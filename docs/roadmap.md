@@ -319,6 +319,26 @@ Keep measurement pins temporary and tab-local by default.
     multiple fans within one body. Keep each occurrence selectable as
     a whole. Production assembly state, reuse and placement checks
     are still needed; this is not 3D admission or revision substitution.
+  - **Crossings by body (offline, after #192):** counted body spans
+    agree with the standalone face-key partitions. An exact sweep
+    of the ten source prototypes found 14 transverse triangle pairs
+    within individual bodies. All disappear with the existing
+    near-zero comparison key (not a geometry edit). Separately,
+    checked the copied Rust reader's placed binary32 output without
+    that key: 296,938 triangles across 52 occurrences, 2,003,377
+    candidate pairs, no transverse crossings within a body. The
+    26,039 crossings between bodies of the same occurrence were
+    confined to the lens and twelve bearings. This excludes neither
+    coplanar overlap nor contact between occurrences.
+  - Counting each prototype once before placement, 7,546 of 10,184
+    cross-body pairs join faces with identical supporting spheres
+    or cylinders in the standalone records. In the other 2,638
+    pairs one triangle has a vertex on its own body's boundary
+    with a face supported by the other triangle's sphere or cylinder.
+    This does not prove exact trimmed contact: saved vertices deviate
+    by up to 0.00393 mm on the shared supports, and some lens normals
+    point the same way. Do not weld bodies or infer interference,
+    visibility or a solid from these crossings.
   - **Reuse references (assembly-only diagnostic):** counting serialized
     objects from the root part class (55), empty part (56) and first
     occurrence (57) gives first prototype 58. Count each occurrence,
