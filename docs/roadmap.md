@@ -1646,6 +1646,23 @@ Keep measurement pins temporary and tab-local by default.
   isolation and after restoration with search active, using nested STEP
   and two Inventor trees. Package: 209 Rust and 170 Python tests. No
   export dialog test during desktop recovery.
+- **CAD-11 — per-component display colors (#234):** component details
+  and columns 14–15 of [Components CSV](export.md) report the number of
+  styled display triangles and their sRGB color, or Mixed. Count each
+  copy separately, even when hidden. Unstyled triangles do not count.
+  Leave both fields blank for groups and absent color tables. No material
+  inference or change to the saved SOLIDWORKS inventories.
+  - Compared 63,441 rows in 198 snapshots to the old 13 CSV columns
+    and an independent tally of all indexed corners. Checked 1,621
+    selections and 36 file writes with overwrite refusals. Included
+    22 IAM packets, FreeCAD, large STEP trees, 2.16 million colored
+    triangles and generated trees through depth 32.
+  - A second run included same-name STEP copies in different colors,
+    unstyled copies, black or magenta on just two of twelve triangles
+    and an unsupported color. Checked 97,655 additional generated
+    sequences and detected nine faulty variants. All 125 background
+    loader outcomes held. Package: 281 Rust and 304 Python tests.
+    No desktop or dialog test during recovery.
 - **CAD-11 — same-name inventory counts (#202):** appended columns
   9–11 to [Components CSV](export.md). Use the first exact-name
   component row, even when hidden, to count each name just once.
