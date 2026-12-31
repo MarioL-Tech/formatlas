@@ -795,8 +795,8 @@ def tag(name):
 
 
 def compact_view(storage, native, *, planar=False, mirrored=False, nested=False, split=False, contact=False,
-                 paired=False, winding=False):
-    """One Default view, camera, empty settings and optionally per-part appearances."""
+                 paired=False, winding=False, single=False):
+    """One Default view, camera, checked settings and optionally per-part appearances."""
     view, = native["design_view_representations"]
     state, = native["ufrx"]
     default = "既定" if planar or mirrored or nested or split else "Default"
@@ -816,13 +816,18 @@ def compact_view(storage, native, *, planar=False, mirrored=False, nested=False,
     selected = struct.pack("<IH", 0, first)+tag(default)
     selected += struct.pack(f"<4I{count}I", 0x30000002, count, 19 if mirrored else count, 0, *members)
     selected += bytes.fromhex("0015000011040200003000000000" if default == "既定" else "0035000009040200003000000000")
-    if nested or split or contact or paired or winding:
+    if nested or split or contact or paired or winding or single:
         require(view["suffix_len"] == 14 and view["suffix_sha256"] == hashlib.sha256(selected[-14:]).hexdigest())
     require(payload(rows[0], len(root)) == root and payload(rows[1], len(selected)) == selected)
     camera = payload(rows[2], 119)
     require(camera[:6] == struct.pack("<IH", 0, first+1) and camera[-1] == 1
             and all(math.isfinite(x) for x in struct.unpack_from("<14d", camera, 6)))
     size = rows[3]["payload_len"]
+    if single:
+        # Do not interpret the settings as visibility. The complete member
+        # list above must have only the camera and this settings record.
+        require(payload(rows[3], 30) == struct.pack("<IHII3H10x", 0, 4, 1, 8, 0x8004, 0, 0x8003))
+        return
     if split:
         settings = struct.pack("<IHII6H", 0, 4, 1, 18, 0x8006, 0, 0, 0x8007, 0, 0x8004)+bytes(24)
         require(payload(rows[3], 50) == settings)
@@ -1057,7 +1062,8 @@ def body_boxes(record, style=tag("既定")):
     return bodies
 
 
-def derived_records(storage, native, *, nested=False, split=False, contact=False, slots=None, winding=False):
+def derived_records(storage, native, *, nested=False, split=False, contact=False, slots=None, winding=False,
+                    single=False):
     """Reconcile the raw view catalog and the counted UFRx occurrence records."""
     state, = native["ufrx"]
     source = storage.openstream("UFRxDoc").read(MIB+1)
@@ -1066,16 +1072,19 @@ def derived_records(storage, native, *, nested=False, split=False, contact=False
     start = 156+2*struct.unpack_from("<I", source, 84)[0]
     original = state["original_file_name"]
     require(0 < len(original) <= 512)
-    default = tag("Default" if contact or winding else "既定")
-    embedded = int(not (nested or contact or winding))
+    default = tag("Default" if contact or winding or single else "既定")
+    embedded = int(not (nested or contact or winding or single))
     catalog = tag(original)+bytes(6)+struct.pack("<I", 1)+default+tag("DesignView")
     count, refs = (42, 7) if slots else (6, 4) if contact else (3, 3) if nested else (13, 6)
-    if winding:
+    if single:
+        count = refs = 1
+    elif winding:
         # Sparse IDs: the catalog stores 9 and 6, but the counted
         # tables contain five occurrences and three references.
         count, refs = 5, 3
     catalog += struct.pack("<I", 2)+default+struct.pack(
-        "<IHIHHII", 2, 31 if contact else 29, 9 if winding else count, 0, 1, 6 if winding else refs, embedded)
+        "<IHIHHII", 2, 31 if contact else 29, 9 if winding else count,
+        int(single), 1, 6 if winding else refs, embedded)
     catalog += bytes.fromhex("e1810fe6d011b349077ec39300000006")*2+struct.pack("<II", 0, refs)
     require(source.startswith(catalog, start))
     # One OLE Package attachment, outside the occurrence table. Check only
@@ -1178,13 +1187,14 @@ FORMATS = {
 
 
 class Scene:
-    def __init__(self, data, buffer, extended, patterned=False, texture=None, *, paired=False, winding=False):
+    def __init__(self, data, buffer, extended, patterned=False, texture=None, *, paired=False, winding=False,
+                 revision36=False):
         self.paired = paired
         self.winding = winding
         self.data = data
         self.buffer = buffer
         self.extended = extended
-        self.effect_padding = 6 if extended or patterned or texture else 5
+        self.effect_padding = 6 if extended or patterned or texture or revision36 else 5
         self.texture = texture
         self.overlay = 0
         self.allow_seam_normals = False
@@ -1500,7 +1510,7 @@ def placed(vertex, matrix):
 
 
 def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=False, roster=None,
-         group=None, split=False, contact=False, pairs=None):
+         group=None, split=False, contact=False, pairs=None, single=False):
     if group is None:
         ids, extended = metadata(aux, meta, parts, pattern, contact=contact, pairs=pairs)
     else:
@@ -1508,7 +1518,11 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
         require(roster is not None)
         ids, extended = list(parts), False
     winding = compact and roster is not None
-    if winding:
+    if single:
+        require(not (extended or pattern or texture or compact or group or split or contact or pairs)
+                and ids == [1] and roster is not None and list(roster) == ids and list(roster[1]) == [2]
+                and parts[1][2] == IDENTITY)
+    elif winding:
         require(texture and not (extended or pattern or split or group or contact or pairs)
                 and tuple(ids) == tuple(roster) == WINDING_KEYS)
     elif pairs:
@@ -1520,7 +1534,8 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
         require(not (extended or pattern or texture) and list(roster) == ids)
     require(not compact or winding or (texture and not extended and 2 <= len(ids) <= 3))
     require(pairs or not texture or (not pattern and (extended or compact) and ids == list(parts)))
-    scene = Scene(world, buffer, extended, bool(pattern), texture, paired=bool(pairs), winding=winding)
+    scene = Scene(world, buffer, extended, bool(pattern), texture, paired=bool(pairs), winding=winding,
+                  revision36=single)
     vertices, indices = [], []
     slivers = {}
     prototypes = {}
@@ -1551,6 +1566,8 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
                 draw = IDENTITY
         had_overlay = scene.overlay
         faces = scene.group(draw, prototype, False)
+        if single:
+            require(len(faces) == 5)
         if winding:
             expected = (3, 2) if key == 2 else (2, 1) if key in (3, 5) else (7, 0)
             require((len(faces), scene.overlay-had_overlay) == expected)
@@ -1681,10 +1698,13 @@ def preview():
         else:
             buffer, world = streams(data, names, 24*MIB)
         roster = group = pairs = None
-        if compact or planar or mirrored or nested or split or contact or paired:
+        if count == 1 or compact or planar or mirrored or nested or split or contact or paired:
             require(result["decode_report"]["coverage"]["assembly_feature_items"] == 0)
             links, = streams(read("LWUFRx"), ("LWUFRx",), MIB)
-            if nested:
+            if count == 1:
+                import inventor_flat
+                roster = inventor_flat.single_assembly(storage, native, parts, links)
+            elif nested:
                 import inventor_nested
                 group = parts[1][0]
                 parts, roster = inventor_nested.assembly(storage, native, parts, links, aux, meta)
@@ -1705,4 +1725,4 @@ def preview():
             if planar:
                 require(len(meta) == 4+164*(len(parts)+1))
     return mesh(parts, aux, meta, buffer, world, keys[1:], texture, compact=compact, roster=roster,
-                group=group, split=split, contact=contact, pairs=pairs)
+                group=group, split=split, contact=contact, pairs=pairs, single=count == 1)

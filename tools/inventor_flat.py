@@ -1,8 +1,9 @@
-"""Flat Inventor displays with retained projected constraint references."""
+"""Flat Inventor displays with checked placement and prototype records."""
 
 import hashlib
 import math
 import struct
+import sys
 from collections import Counter
 
 from inventor_assembly import (IDENTITY, WINDING_KEYS, body_boxes, cache_links, compact_inserts, compact_view,
@@ -159,6 +160,96 @@ def assembly(storage, native, parts, data):
                 prefix += bytes(4)+style
             require(item["type_id"] == kind and value[6:] == prefix+tail)
     return roster
+
+
+def single_cache_summary(data):
+    """Require the revision-36, one-document property set before reading effect trailers."""
+    # DocumentSummaryInformation and UserDefinedProperties, with the
+    # dictionary and both integer properties in the second section.
+    sections = (bytes.fromhex("02d5cdd59c2e1b10939708002b2cf9ae") + struct.pack("<I", 68)
+                + bytes.fromhex("05d5cdd59c2e1b10939708002b2cf9ae") + struct.pack("<I", 108))
+    locale = struct.pack("<4I", 2, 1200, 19, 1033)
+    header = struct.pack("<HHI16xI", 0xfffe, 0, 0x2000a, 2) + sections
+    standard = struct.pack("<6I", 40, 2, 1, 24, 0x80000000, 32) + locale
+    custom = struct.pack("<12I", 156, 5, 0, 48, 1, 124, 0x80000000, 132, 2, 140, 3, 148)
+    custom += struct.pack("<I", 2)
+    for key, name in enumerate(("SCHEMA_REV", "DOCUMENT_COUNT"), 2):
+        custom += struct.pack("<I", key) + tag(name+"\0") + bytes(2)
+    require(data == header + standard + custom + locale + struct.pack("<4I", 3, 36, 3, 1))
+
+
+def single_placement(storage, native):
+    """The DCx occurrence points to its grounding and back; GRx uses the same node."""
+    owner, = native["assembly_occurrences"]
+    ground, = native["assembly_groundings"]
+    dc, read = record_payloads(storage, native, "am_dc")
+    require(owner["node_index"] == 10 and owner["record_ordinal"] == 20 and owner["ordinal_key"] == 4
+            and owner["related_references"] == [ORIGIN+8] and ground["record_ordinal"] == 8
+            and ground["flags"] == 0x2000200
+            and ground["segment_token"] == owner["segment_token"] == dc[20]["token"])
+    marker = 0x30000002
+    header = struct.pack("<IHIIIIii", 0, 32, 0, 512, ORIGIN+2, 10, -1, -1)
+    links = struct.pack("<9IHI", marker, 0, 4, marker, 1, 1, 0, ORIGIN+8, ORIGIN+32, 512, 1)
+    require(dc[20]["type_id"] == "604d8790d011f8d10008cabc0663dc09"
+            and read(dc[20], 84) == header+links+tag("DCx")+b"\1\0"
+            and dc[8]["type_id"] == "614d8790d011f8d10008cabc0663dc09"
+            and read(dc[8], 34) == struct.pack(
+                "<IH7I", 0, 34, ORIGIN+23, ground["flags"], ORIGIN+2, 11, 0xffffffff, 3, ORIGIN+20))
+
+    place, = native["assembly_placements"]
+    graphics, draw = record_payloads(storage, native, "am_graphics")
+    row = graphics[11]
+    require(place["record_ordinal"] == 11 and place["graphics_index"] == 9
+            and place["attribute_reference"] == place["owner_reference"] == 0
+            and place["object_reference"] == ORIGIN+10
+            and place["transform_encoding"] == [0x8421, 0x7bde] and not place["transform_prefix"]
+            and row["token"] == place["segment_token"] and row["type_id"] == "a26371cad011b2d30008bfbb21eddc09")
+    header = struct.pack("<IH2IBIBBI", 0, 159, 0, 0, 1, 0x7bde8421, 0, 7, 1)
+    # This placement has an empty range, not a second set of body bounds.
+    limit = sys.float_info.max
+    empty = struct.pack("<6d", limit, limit, limit, -limit, -limit, -limit)
+    require(draw(row, 97) == header+tag("GRx")+struct.pack("<H3I", 1, 9, ORIGIN+10, 1)+empty)
+
+
+def single_assembly(storage, native, parts, data):
+    """One grounded, identity-placed external part in the saved Default scene."""
+    single_cache_summary(storage.openstream("CacheGraphics/\x05DocumentSummaryInformation").read(265))
+    state, = native["ufrx"]
+    require(list(parts) == [1] and parts[1][2] == IDENTITY and flat_references(native, parts) == [1]
+            and state["representation"] is None and state["detail"] is None
+            and not native.get("am_dc_constraints"))
+    compact_view(storage, native, single=True)
+    single_placement(storage, native)
+    records, _ = derived_records(storage, native, single=True)
+    raw = records[1]
+    ref, = native["external_references"]
+    occ, = native["ufrx_occurrences"]
+    require(ref["reference_id"] == occ["reference_id"] == occ["header_value"] == 1
+            and all(len(ref[key]) == 32 and bytes.fromhex(ref[key]) != bytes(16)
+                    for key in ("database_id", "document_id"))
+            and occ["title"] is None and raw[178:194] == bytes.fromhex(ref["document_id"])
+            and raw[286:-533] == tag(parts[1][0]))
+    item = cache_links(data, [1])[1]
+    for (code, at), pos in zip(FIELDS, (-224, -197, -170, -143, -116, -89, -62)):
+        require(item[at-1] == code and raw[pos-6:pos] == struct.pack("<BIB", code, 1, code)
+                and raw[pos:pos+16] == item[at:at+16] == item[at+16:at+32])
+
+    rx, read = record_payloads(storage, native, "am_rx")
+    counts = Counter(row["type_id"] for row in rx.values())
+    require(len(rx) == 10 and counts[POSE] == counts[LINK] == 1
+            and rx[2]["type_id"] == POSE and rx[5]["type_id"] == LINK)
+    marker = 0x30000002
+    require(rx[0]["type_id"] == "4bc660ecb3421a6666667597cde2a14a"
+            and read(rx[0], 51) == struct.pack("<IH11IB", 0, 1, marker, 1, 1, 0, ORIGIN+2,
+                                               marker, 0, marker, 0, 0, ORIGIN+3, 0))
+    pose = struct.pack("<IHIII", 0, 6, ORIGIN+5, 515, 0x7bde8421)
+    require(read(rx[2], 142) == pose + struct.pack("<72xB30xB8x3I", 2, 1, 1, 0, 11))
+    record = read(rx[5], 204)
+    header = struct.pack("<IHHI", 0, 4, 512, 1) + tag("AmRx") + struct.pack("<HI", 1, ORIGIN+7)
+    require(record[:78] == header + item[22:38] + item[154:170] + item[88:104])
+    boxes = body_boxes(record, tag("Brass - Satin"))
+    require(list(boxes) == [2])
+    return {1: boxes}
 
 
 def winding_bounds(record, matrix):
