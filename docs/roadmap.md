@@ -534,6 +534,24 @@ part access, general visibility inference or native measurements.
   loader outcomes held. Offline package: 270 Rust and 297 Python tests
   passed. Desktop acceptance remains pending.
 
+**Inventor bearing case 4 (offline, still refused).** The browser
+repeats the slash-bearing component label with an occurrence suffix.
+The detailed list also contains a slash, and the reference has no
+display name. There is a separate geometry problem:
+
+- The placement maps local XYZ to YZX. Meta, the 24 face draws and
+  the edge draw agree. All 7,560 triangles agree with their normals,
+  but 66 seam segments each have two uses in each direction without
+  an indexed mate. Both existing surface checks refuse this mesh.
+- Following only unambiguous edges separates eight connected sets:
+  two rings (1,926 and 1,710 triangles) and six sets of 654 each.
+  Each set closes with positive signed volume on its own. Across
+  them, two independent intersection checks found the same 155
+  transverse triangle pairs among 58,202 overlapping-box candidates.
+  All crossings were between a ring and a smaller set. The same 155
+  pairs crossed after placement and binary32 display packing. Neither
+  renaming the part nor testing each set separately fixes this.
+
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
 file loader under their original names and mixed-case aliases (138 jobs).
