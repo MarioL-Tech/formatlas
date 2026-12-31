@@ -2054,6 +2054,26 @@ passed 103 Rust, 20 Python and 23 native tests.
   All 511 partial final sectors refused after a one-byte truncation
   had returned an identical preview. Only this IAM changed; 20 of
   80 opened.
+- **CAD-03 — Inventor winding handle (shipped, [#220](https://github.com/MarioL-Tech/formatlas/pull/220)).**
+  The arm, two spindles and two grips open as five selectable parts.
+  Checked the Default view, sparse occurrence and reference IDs, three
+  prototype identities, saved poses, rotated bounds, four inserts and
+  eight circular rims. Four duplicate material draws add no geometry.
+  Independent decoding of the saved buffers matched 49,800 indices and
+  all 10,292 placed vertices within 0.000002 mm. Each grip retains one
+  narrow facet that disagrees with a smooth normal. No transverse
+  interior crossing was found within any of the five placed meshes.
+  These are display triangles, not a source for dimensions.
+
+  On the same 80 IAMs, 21 now open, the previous 20 packets match
+  byte for byte and 59 remain refused. Checked both filename cases,
+  component ranges, three inventory snapshots per success, and 150
+  isolate/restore cycles across 31 nonempty winding-handle masks.
+  Rejected 3,870 changes to saved records, placements, draws and rims,
+  plus 1,069 catalog and occurrence changes, including changes with
+  recomputed record hashes. Renaming two unshared mesh IDs left the
+  packet unchanged. All 125 broader loader results and the offline
+  package checks (269 Rust, 294 Python) passed. No desktop test.
 - **CAD-03 — 2021 HaptHexa coxa and tibia (blocked).** In each,
   three render nodes labelled zero contain unindexed 20 mm lines
   through the origin along Z, Y and X. Coxa has 44 matching AmRx
