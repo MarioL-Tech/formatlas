@@ -505,6 +505,21 @@ shuffled IAM requests and 3,600 synthetic requests including cancellation,
 clipping and explosion. Four broken variants failed. All 520 package
 tests passed and 125 loader outcomes held. No desktop timing or GPU test.
 
+**CAD-13 — small-leaf edge preparation (#214).** Sort 32–8,191
+corners using one exact endpoint key per corner and less than 64 KiB
+of scratch. The previous sort is retained outside that range or if
+the scratch allocation fails; the large bucket path is unchanged.
+The focused regression went from 14,808 key reads to 744.
+
+Paired builds produced identical 2,123,159 line segments across
+16,432 scopes in 80 models, and retained all 125 loader outcomes.
+Compared 2,000 sorts and 2,384 cancellation stops with two compiler
+builds. An independent comparison matched 150 models and 60 stops.
+All 264 Rust and 289 Python package tests passed. In three quieter
+paired runs on 5,119 generated cylinders, headless edge preparation
+took 328–335 ms before and 201–208 ms after (median per variant).
+No cold import, rendering or interaction timing claim.
+
 ## Next and blocked
 
 **Next: CAD-12, major native CAD formats.** Prioritize SOLIDWORKS parts
