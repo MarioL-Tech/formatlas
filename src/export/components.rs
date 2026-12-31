@@ -1,6 +1,6 @@
 //! A snapshot of the loaded tree, not the assembly's external references.
 use super::{LoadResult, csv_text};
-use crate::step::Component;
+use crate::step::{Component, ComponentStyle, Geometry};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Inventory(Vec<Row>);
@@ -23,6 +23,7 @@ struct Row {
     triangles: usize,
     visible_triangles: usize,
     same_name: Option<NameCounts>,
+    style: Option<ComponentStyle>,
 }
 
 fn label(name: &str) -> String {
@@ -46,7 +47,17 @@ fn label(name: &str) -> String {
 }
 
 impl Inventory {
-    pub(crate) fn snapshot(components: &[Component], hidden: &HashSet<usize>) -> Self {
+    pub(crate) fn snapshot(model: &Geometry, hidden: &HashSet<usize>) -> Self {
+        let mut inventory = Self::from_rows(&model.components, hidden);
+        if !model.colors.is_empty() {
+            for (i, row) in inventory.0.iter_mut().enumerate() {
+                row.style = model.component_style(i);
+            }
+        }
+        inventory
+    }
+
+    pub(super) fn from_rows(components: &[Component], hidden: &HashSet<usize>) -> Self {
         let mut ancestors = Vec::new();
         let mut rows = Vec::with_capacity(components.len());
         let mut names = HashMap::new();
@@ -82,6 +93,7 @@ impl Inventory {
                 triangles,
                 visible_triangles,
                 same_name: None,
+                style: None,
             });
             ancestors.push(i);
         }
@@ -118,6 +130,8 @@ impl Inventory {
                 "Visible same-name components",
                 "Same-name display triangles",
                 "Visible same-name display triangles",
+                "Styled display triangles",
+                "Display sRGB",
             ])
             .map_err(|e| e.to_string())?;
         for (i, row) in self.0.into_iter().enumerate() {
@@ -136,6 +150,8 @@ impl Inventory {
                     row.same_name.map(|n| n.visible),
                     row.same_name.map(|n| n.triangles),
                     row.same_name.map(|n| n.visible_triangles),
+                    row.style.as_ref().map(|s| s.triangles),
+                    row.style.map(|s| s.srgb),
                 ))
                 .map_err(|e| e.to_string())?;
         }

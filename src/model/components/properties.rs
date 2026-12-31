@@ -1,6 +1,7 @@
 use super::{Component, HashSet, Job, Range, is_group};
 use crate::{dimensions::Dimensions, loaders::LoadResult, step::Geometry};
 use eframe::egui;
+use std::cell::OnceCell;
 
 #[derive(Default)]
 struct SameName {
@@ -28,10 +29,29 @@ pub(super) struct Selection {
     same_name: SameName,
     visible_triangles: usize,
     most_triangles: Option<(usize, usize)>,
+    color_detail: OnceCell<Option<String>>,
     pub(super) outside: bool,
 }
 
 impl Selection {
+    // The mesh is immutable. Don't rescan its triangles on redraw.
+    fn color_detail(&self, model: &Geometry) -> Option<&str> {
+        self.color_detail
+            .get_or_init(|| {
+                let style = model.component_style(self.index)?;
+                let total = model.components[self.index].indices.len() / 3;
+                Some(if style.triangles == 0 {
+                    "No styled triangles".into()
+                } else {
+                    format!(
+                        "Color: {} · {} / {total} styled",
+                        style.srgb, style.triangles
+                    )
+                })
+            })
+            .as_deref()
+    }
+
     pub(super) fn isolate_same_name_count(&self, hidden: usize) -> Option<usize> {
         // The visibility mask has one ASCII digit per leaf, including hidden ones.
         // A group has no same-name count. Leave the entire tree to Show all.
@@ -150,6 +170,7 @@ impl Selection {
             same_name,
             visible_triangles,
             most_triangles,
+            color_detail: OnceCell::new(),
             outside,
         }
     }
@@ -249,6 +270,11 @@ impl Properties {
                         .on_hover_text(
                             "Component visibility only, before clipping. Not a CAD face count.",
                         );
+                        if let Some(detail) = s.color_detail(model) {
+                            ui.label(detail).on_hover_text(
+                                "Saved sRGB on this component's display triangles, even if hidden. Mixed means several colors. Unstyled triangles don't count. Not a material.",
+                            );
+                        }
                         if let Some(i) = s.same_name.next {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(format!(
@@ -370,6 +396,34 @@ mod tests {
             indices,
         })
         .collect()
+    }
+
+    #[test]
+    fn color_detail_belongs_to_the_placement_not_its_name_or_visibility() {
+        let mut bytes = b"formatlas-mesh-v4\n3 9 detail mm 1\n".to_vec();
+        bytes.extend([0; 9 * 24]);
+        for i in 0u32..9 {
+            bytes.extend(i.to_le_bytes());
+        }
+        bytes.extend(b"formatlas-colors-v1\n");
+        for rgba in [[0; 4], [102, 51, 204, 255], [0; 4]] {
+            bytes.extend(rgba.repeat(3));
+        }
+        bytes.extend(b"formatlas-components-v1\n0\t0\tFrame\n1\t2\tPin\n1\t1\tPin\n");
+        let model = crate::step::decode(&bytes).unwrap();
+        let rows = &model.components;
+        let mut panel = super::super::Panel::default();
+        panel.apply_saved_visibility(rows, &[false, true]);
+        for (i, expected) in [
+            (1, Some("Color: #6633CC · 1 / 2 styled")),
+            (2, Some("No styled triangles")),
+            (0, None),
+        ] {
+            panel.reveal(rows, i);
+            panel.refresh_selection(rows);
+            let s = panel.selection.as_ref().unwrap();
+            assert_eq!(s.color_detail(&model), expected);
+        }
     }
 
     #[test]
