@@ -2417,6 +2417,28 @@ passed 103 Rust, 20 Python and 23 native tests.
     identifier fields at 30, 46 and 62 match its cache link; none of
     the corresponding three AmDc body identifiers occur in the
     LWUFRx stream. Do not select one roster over the other.
+- **CAD-03 — HaptHexa single leg (IAM 52, offline, blocked).**
+  The three top-level occurrences are coxa 1, tibia 3 and femur 9.
+  Their 36, 34 and 42 local child transforms matched the separate
+  assembly saves. For the 125 body nodes with three wrappers, composing
+  Meta placements reproduced both binary32 matrix copies on all 350
+  draws. Adding the four products left to right matched; Python 3.13
+  `sum` differed near zero on all 102 femur draws. This comparison
+  excludes a separate two-wrapper node at 3:63.
+  - AmDc also lists 32 one-level paths 10–41 absent from Meta and
+    the cache links. Their origins match the **local**, not placed,
+    femur fasteners 9:11–9:42 in a different order. Maximum separation
+    was below 5e−13 mm; all 992 other pairings were over 6.1 mm apart.
+    All 32 body tails match, and the same 302-byte cache record occurs
+    on another 16 coxa placements. These are not unique identities.
+  - Only 24 full transforms agree. Rows 20–27 differ by about 90.93°
+    around local Z. The shared 234-triangle fastener is not rotationally
+    invariant: at three heights the six socket corners were about
+    0.116 mm from the other section outline after that rotation.
+    Direct 3D placement confirmed the discrepancy. Do not relabel or
+    discard paths by nearest origin, or substitute a standalone assembly.
+    The packaged leg, coxa and tibia remained refused; the standalone
+    femur preview was byte-identical.
 - **CAD-03 — 2021 HaptHexa coxa and tibia (blocked).** In each,
   three render nodes labelled zero contain unindexed 20 mm lines
   through the origin along Z, Y and X. Coxa has 44 matching AmRx
