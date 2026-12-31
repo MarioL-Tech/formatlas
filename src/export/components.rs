@@ -10,6 +10,8 @@ struct NameCounts {
     first_row: usize,
     total: usize,
     visible: usize,
+    triangles: usize,
+    visible_triangles: usize,
 }
 
 struct Row {
@@ -54,6 +56,8 @@ impl Inventory {
                 .get(i + 1)
                 .is_some_and(|next| next.depth > component.depth);
             let visible = !group && !hidden.contains(&i);
+            let triangles = component.indices.len() / 3;
+            let visible_triangles = if visible { triangles } else { 0 };
             // Match selection properties before redaction: two directory
             // prefixes can produce identical CSV labels for distinct names.
             if !group {
@@ -61,11 +65,14 @@ impl Inventory {
                     first_row: i + 1,
                     total: 0,
                     visible: 0,
+                    triangles: 0,
+                    visible_triangles: 0,
                 });
                 counts.total += 1;
                 counts.visible += usize::from(visible);
+                counts.triangles += triangles;
+                counts.visible_triangles += visible_triangles;
             }
-            let triangles = component.indices.len() / 3;
             rows.push(Row {
                 parent: ancestors.last().copied(),
                 name: label(&component.name),
@@ -73,7 +80,7 @@ impl Inventory {
                 leaves: usize::from(!group),
                 shown: usize::from(visible),
                 triangles,
-                visible_triangles: if visible { triangles } else { 0 },
+                visible_triangles,
                 same_name: None,
             });
             ancestors.push(i);
@@ -109,6 +116,8 @@ impl Inventory {
                 "First same-name row",
                 "Same-name components",
                 "Visible same-name components",
+                "Same-name display triangles",
+                "Visible same-name display triangles",
             ])
             .map_err(|e| e.to_string())?;
         for (i, row) in self.0.into_iter().enumerate() {
@@ -125,6 +134,8 @@ impl Inventory {
                     row.same_name.map(|n| n.first_row),
                     row.same_name.map(|n| n.total),
                     row.same_name.map(|n| n.visible),
+                    row.same_name.map(|n| n.triangles),
+                    row.same_name.map(|n| n.visible_triangles),
                 ))
                 .map_err(|e| e.to_string())?;
         }

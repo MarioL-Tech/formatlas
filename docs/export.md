@@ -28,12 +28,16 @@ not linked files, material quantities or measured geometry. Labels omit
 directory prefixes and guard spreadsheet formula prefixes.
 
 Columns 9–11 repeat the first row, total count and visible count for
-each exact loaded component name across the tree. Groups have three
-empty fields. Keep rows where `Row` equals `First same-name row`
-before adding the name counts. For example, if rows 3 and 6 have the
-same name and only row 6 is visible, both end with `3,2,1`. Retain
-row 3 even though it is hidden. Names are compared before stripping
-directories; equal CSV labels need not refer to the same name.
+each exact loaded component name across the tree. Columns 12–13 give
+the total and visible display triangles for that name. Groups leave
+all five fields empty. Keep rows where `Row` equals `First same-name row`
+before adding or sorting the name totals.
+
+For example, rows 3 and 6 share a name and have 12 and 30 triangles.
+If only row 6 is visible, both rows end with `3,2,1,42,30`. Keep row 3
+even though it is hidden. The totals use each occurrence's own triangle
+count. Names are compared before stripping directories; equal CSV labels
+need not refer to the same name.
 
 Inventor-to-STEP depends on
 finding a suitable open-source Inventor reader; a thumbnail or tessellated

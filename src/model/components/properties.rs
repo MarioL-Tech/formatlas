@@ -6,6 +6,8 @@ use eframe::egui;
 struct SameName {
     total: usize,
     shown: usize,
+    triangles: usize,
+    visible_triangles: usize,
     next: Option<usize>,
 }
 
@@ -92,10 +94,15 @@ impl Selection {
                 }
                 ranges.first().is_some_and(|r| r.start <= row.indices.start)
             });
-            // Compare loaded labels, not part identity or search substrings.
+            let count = row.indices.len() / 3;
+            // Equal labels need not mean equal geometry or display detail.
             if leaf && row.name == rows[index].name {
                 same_name.total += 1;
-                same_name.shown += usize::from(enabled);
+                same_name.triangles += count;
+                if enabled {
+                    same_name.shown += 1;
+                    same_name.visible_triangles += count;
+                }
                 if i < index {
                     first.get_or_insert(i);
                 } else if i > index {
@@ -107,7 +114,6 @@ impl Selection {
             leaves += usize::from(member);
             shown += usize::from(visible);
             if visible {
-                let count = row.indices.len() / 3;
                 visible_triangles += count;
                 // Skip a selected leaf itself. Keep the first occurrence on ties.
                 if i != index && most_triangles.is_none_or(|(_, best)| count > best) {
@@ -231,6 +237,18 @@ impl Properties {
                                 jump = Some(i);
                             }
                         });
+                        let total = rows[s.index].indices.len() / 3;
+                        ui.weak(if s.visible_triangles == total {
+                            format!("{total} display triangles")
+                        } else {
+                            format!(
+                                "{} / {total} display triangles visible",
+                                s.visible_triangles
+                            )
+                        })
+                        .on_hover_text(
+                            "Component visibility only, before clipping. Not a CAD face count.",
+                        );
                         if let Some(i) = s.same_name.next {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(format!(
@@ -245,19 +263,12 @@ impl Properties {
                                     jump = Some(i);
                                 }
                             });
+                            ui.weak(format!(
+                                "Same-name triangles: {} / {} visible",
+                                s.same_name.visible_triangles, s.same_name.triangles
+                            ))
+                            .on_hover_text("Display triangles across all components with this name, before clipping. Each component contributes its own count.");
                         }
-                        let total = rows[s.index].indices.len() / 3;
-                        ui.weak(if s.visible_triangles == total {
-                            format!("{total} display triangles")
-                        } else {
-                            format!(
-                                "{} / {total} display triangles visible",
-                                s.visible_triangles
-                            )
-                        })
-                        .on_hover_text(
-                            "Component visibility only, before clipping. Not a CAD face count.",
-                        );
                         if let Some((i, count)) = s.most_triangles {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label("Most triangles:");
@@ -378,6 +389,7 @@ mod tests {
             let s = panel.selection.as_ref().unwrap();
             let names = &s.same_name;
             assert_eq!((names.shown, names.total, names.next), (1, 3, Some(target)));
+            assert_eq!((names.visible_triangles, names.triangles), (1, 7));
             assert_eq!(s.mask, if s.index == 3 { "010" } else { "000" });
             panel.select_match(&rows, target);
             assert!(panel.query.is_empty());
@@ -394,9 +406,34 @@ mod tests {
             }
             let s = Selection::new(&rows, 2, panel.visible.as_deref());
             assert_eq!(
+                (s.same_name.visible_triangles, s.same_name.triangles),
+                (6, 6)
+            );
+            assert_eq!(
                 (s.same_name.shown, s.same_name.total, s.same_name.next),
                 (2, 2, Some(5))
             );
+        }
+    }
+
+    #[test]
+    fn same_name_detail_changes_when_the_visible_copy_changes() {
+        use super::super::Panel;
+
+        let rows = rows();
+        let mut panel = Panel::default();
+        for (mask, expected) in [
+            ([true, false, false], 3),
+            ([false, true, false], 1),
+            ([false, false, false], 0),
+        ] {
+            panel.apply_saved_visibility(&rows, &mask);
+            panel.reveal(&rows, 5);
+            panel.refresh_selection(&rows);
+            let selection = panel.selection.as_ref().unwrap();
+            assert_eq!(selection.visible_triangles, 0);
+            assert_eq!(selection.same_name.triangles, 7);
+            assert_eq!(selection.same_name.visible_triangles, expected);
         }
     }
 
