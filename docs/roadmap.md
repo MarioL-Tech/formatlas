@@ -423,7 +423,8 @@ streams. A separate compound stream inventory found no saved graphics
 paths. It is refused before mesh decoding; an occurrence list alone
 cannot supply the geometry. No linked part was opened.
 
-The public front-drive transfer shaft assembly (roster case 8) fails
+**Shaft refusals before #222.** The public front-drive transfer
+shaft assembly (roster case 8) failed
 earlier than tessellation output: all five saved draw effects end in
 six zero bytes after `01`, not the five expected on this layout. A
 separate diagnostic matched the body identifiers, bounds and ten draw
@@ -451,7 +452,7 @@ width selector. The two shafts have byte-identical 30-byte view
 settings with two nonzero lanes, `0x8004` and `0x8003`. Two accepted
 controls have 30-byte settings with just `0x8007`, so the size alone
 does not identify the view layout. No wider admission or visibility
-inference; both shafts remain refused.
+inference at this stage. See #222 below for case 14.
 
 **Inventor cache revision cross-check (offline only).** The separate
 `CacheGraphics` document summary contains a named `SCHEMA_REV`
@@ -506,6 +507,32 @@ schema 15; neither was compared.
   edges. No additional contact, overlap or crossing. Cases 8 and 14
   have identical browser payloads but distinct document, database
   and cache identities. The browser label cannot select the mesh.
+
+**CAD-03 — [Single grounded Inventor shaft](inventor.md) (shipped,
+[#222](https://github.com/MarioL-Tech/formatlas/pull/222)).**
+`Shaft1.iam` (case 14) opens as one selectable occurrence with
+3,910 saved triangles. The sole Default view must contain exactly
+the camera and checked settings record. The reader matches the
+grounding in both directions, the identity placement, original part
+reference, seven cache fields, body and six draws. The cache must
+declare revision 36 and one document. Single transferred occurrences
+now require this layout rather than generic draw framing. No linked
+part access, general visibility inference or native measurements.
+
+- Independent decoding matched all 11,730 indices and 4,432 packed
+  vertices, with maximum position error below 0.0000007 mm. The
+  same-label case 8 has identical Meta and 25 identical browser
+  records, but a different graphics attribute and the normal conflicts
+  above. It remains refused. Six substitutions from that case failed.
+- Refused 1,518 targeted changes to catalog, occurrence, view, grounding,
+  placement, cache, draw and mesh data, including recalculated occurrence
+  hashes. Shortening all six trailers would pass the generic mesh
+  decoder. The new route rejected all 63 nonempty combinations.
+- On the same 80 IAMs, 22 now open and 58 are refused. All 21 previous
+  packets matched byte for byte. Checked both filename cases, component
+  ranges and three inventory snapshots per success. All 125 broader
+  loader outcomes held. Offline package: 270 Rust and 297 Python tests
+  passed. Desktop acceptance remains pending.
 
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
