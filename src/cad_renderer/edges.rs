@@ -116,7 +116,19 @@ fn sorted_corners(
     let items = range.start as u32..range.end as u32;
     if range.len() < vertices || range.len() < 8192 {
         corners.extend(items);
-        corners.sort_unstable_by_key(|&i| key(i));
+        // Most assembly leaves fit here. Resolve both endpoints once
+        // per corner instead of chasing indices on every comparison.
+        // Keep scratch below 64 KiB and skip allocation for tiny leaves.
+        let mut keys = Vec::new();
+        if (32..8192).contains(&range.len()) && keys.try_reserve_exact(range.len()).is_ok() {
+            keys.extend(corners.iter().map(|&i| {
+                let [a, b] = key(i);
+                (u64::from(a) << 32) | u64::from(b)
+            }));
+            corners.sort_unstable_by_key(|&i| keys[i as usize - range.start]);
+        } else {
+            corners.sort_unstable_by_key(|&i| key(i));
+        }
         return Ok(corners);
     }
 
@@ -440,6 +452,29 @@ mod tests {
             corners.sort_unstable();
             assert!(corners.into_iter().eq(range.map(|i| i as u32)));
         }
+    }
+
+    #[test]
+    fn small_leaf_sort_reads_each_corner_key_once() {
+        let range = 30_000..30_744;
+        // Distinct IDs can share their low 16 bits, and both endpoints
+        // matter. Keep absolute corner numbers even for a later leaf.
+        let key = |i: u32| [(i % 7) << 16, (12 << 16) + i % 19];
+        let reads = std::cell::Cell::new(0);
+        let mut corners = sorted_corners(
+            range.clone(),
+            1_000_000,
+            |i| {
+                reads.set(reads.get() + 1);
+                key(i)
+            },
+            || false,
+        )
+        .unwrap();
+        assert_eq!(reads.get(), range.len());
+        assert!(corners.windows(2).all(|p| key(p[0]) <= key(p[1])));
+        corners.sort_unstable();
+        assert!(corners.into_iter().eq(range.map(|i| i as u32)));
     }
 
     #[test]
