@@ -3481,6 +3481,33 @@ passed 103 Rust, 20 Python and 23 native tests.
     below the curve minimum. That extension remains unexplained.
     This verifies sampled positions, not continuous agreement between
     trims or effective visibility. FTC-08 remains refused.
+- **CATIA FTC-08 between display stations (offline).** Starting at
+  solid allocation 702735, followed 325 loops directly in the native
+  CGM stream without reading display coordinates or station counts.
+  The 705 edges reduce to 379 lines and 326 circular arcs. On 22
+  edges both uses reference the same curve rather than independent
+  definitions.
+  - Compared linear endpoint differences or the centre, initial
+    radial and tangent vectors, and sweep of each arc. Bounded the
+    contribution of sweep differences by the angle difference times
+    the sum of the vector lengths. Included residual chart drift.
+    For the two great circles used the nonlinear angular relation
+    above, not the piecewise-linear map used for shading.
+  - For 703 edges the resulting full-span separation estimate was
+    below 7.73e−13 mm. On 684530 and 684544 the two lines stay about
+    0.0000300421 mm apart over their entire 3.429 mm length, in
+    opposite Y directions relative to plane 683831. This is not a
+    corner-selection error. Do not weld those seams or treat either
+    repeated joint field as a general tolerance.
+  - Repeated with 35- and 60-digit interval arithmetic after binary64
+    parameter decoding. Direct carrier evaluation at 46,530 positions
+    agreed with the reduced forms within 5.73e−14 mm. All 652 trials
+    taking the complementary arc or adding a revolution retained both
+    endpoints but failed the span check. Shifting only the starting
+    phase by one turn preserved all 326 traces. Geometry alone still
+    cannot verify the unwrapped chart, the two lower V extensions,
+    effective visibility or the intended joint tolerances. No reader
+    or measurement change.
 - **CATIA FTC-08 independent result roster (offline).** The declared
   `CATBRepModeContainer` names 19000 in the current-feature position.
   Its eight root entries include all six construction groups, including
