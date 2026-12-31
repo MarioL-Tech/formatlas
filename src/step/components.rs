@@ -12,6 +12,43 @@ pub struct Component {
     pub indices: Range<usize>,
 }
 
+pub(crate) struct ComponentStyle {
+    pub triangles: usize,
+    pub srgb: String,
+}
+
+impl super::Geometry {
+    pub(crate) fn component_style(&self, index: usize) -> Option<ComponentStyle> {
+        let row = &self.components[index];
+        if self.colors.is_empty()
+            || self
+                .components
+                .get(index + 1)
+                .is_some_and(|next| next.depth > row.depth)
+        {
+            return None;
+        }
+        // The decoder requires all three corners to agree. Count each
+        // indexed triangle once, never unused vertices or the fallback blue.
+        let mut triangles = 0;
+        let mut first = None;
+        let mut mixed = false;
+        for face in self.indices[row.indices.clone()].chunks_exact(3) {
+            let rgba = self.colors[face[0] as usize];
+            if rgba[3] != 0 {
+                triangles += 1;
+                mixed |= *first.get_or_insert(rgba) != rgba;
+            }
+        }
+        let srgb = match first {
+            None => String::new(),
+            Some(_) if mixed => "Mixed".into(),
+            Some([r, g, b, _]) => format!("#{r:02X}{g:02X}{b:02X}"),
+        };
+        Some(ComponentStyle { triangles, srgb })
+    }
+}
+
 // Rows follow the same depth-first traversal as the indexed face mesh.
 // Leaves own consecutive triangles. Groups cover exactly their descendants.
 pub(super) fn decode(bytes: &[u8], indices: usize) -> LoadResult<Vec<Component>> {

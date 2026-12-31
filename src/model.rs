@@ -90,7 +90,7 @@ impl Model {
         if self.can_export()
             && let CadMesh::Step(g) = self.mesh.as_ref()
         {
-            let tree = Inventory::snapshot(&g.components, &self.components.hidden);
+            let tree = Inventory::snapshot(g, &self.components.hidden);
             self.export.request(path, ExportTarget::Components(tree));
         }
     }

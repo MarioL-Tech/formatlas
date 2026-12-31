@@ -34,10 +34,19 @@ all five fields empty. Keep rows where `Row` equals `First same-name row`
 before adding or sorting the name totals.
 
 For example, rows 3 and 6 share a name and have 12 and 30 triangles.
-If only row 6 is visible, both rows end with `3,2,1,42,30`. Keep row 3
+If only row 6 is visible, columns 9–13 on both rows read `3,2,1,42,30`. Keep row 3
 even though it is hidden. The totals use each occurrence's own triangle
 count. Names are compared before stripping directories; equal CSV labels
 need not refer to the same name.
+
+Columns 14–15 describe each occurrence, including hidden ones:
+`Styled display triangles` counts triangles with a loaded color.
+`Display sRGB` gives that color as `#RRGGBB` or says `Mixed` if several
+colors occur. For example, `2,#000000` on a 12-triangle component
+means two black triangles and ten unstyled ones. A fully unstyled
+component has a zero count and no color. Both fields are blank on
+groups and when no color table loaded. These values exclude default
+blue, lighting and selection highlights. They do not identify materials.
 
 Inventor-to-STEP depends on
 finding a suitable open-source Inventor reader; a thumbnail or tessellated

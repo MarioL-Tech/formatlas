@@ -9,6 +9,7 @@ use crate::loaders::{LoadResult, run_with_stdin, source_stamp};
 
 mod components;
 pub use components::Component;
+pub(crate) use components::ComponentStyle;
 
 const MAGIC: &[u8] = b"formatlas-mesh-v4\n";
 const COLORS: &[u8] = b"formatlas-colors-v1\n";
@@ -682,6 +683,9 @@ mod tests {
         assert_eq!(mesh.colors, cached.colors);
         assert_eq!(mesh.colors.len(), 96);
         for i in [2, 3, 5, 6] {
+            let style = cached.component_style(i).unwrap();
+            assert_eq!(style.triangles, 12);
+            assert_eq!(style.srgb, "Mixed");
             let mut caps = 0;
             for &index in &cached.indices[cached.components[i].indices.clone()] {
                 let expected = if cached.vertices[index as usize][5] > 0.99 {

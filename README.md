@@ -132,7 +132,7 @@ display triangles. Group totals include their descendants; sum only component ro
 to avoid double-counting. Visibility reflects this tab when you request
 the export.
 
-The last five columns identify the first component row with the same
+Columns 9–13 identify the first component row with the same
 exact loaded name and give the total and visible counts of components
 and display triangles for that name. They are blank on groups.
 Counts repeat on each matching row, so keep
@@ -141,6 +141,8 @@ per name. Sort those rows by **Visible same-name display triangles**
 to find which names contribute the most detail in this view.
 Compare row numbers rather than exported labels: removing
 directories can make different names look alike. A name is not a part ID.
+The [last two columns](docs/export.md) report the loaded display colors
+of each component, not a total for its name.
 SOLIDWORKS assemblies instead export their saved Parts list.
 Neither inventory is a manufacturing BOM.
 
@@ -174,6 +176,13 @@ has that name, use **Show all** instead.
 triangles, taking the first in tree order on ties. It includes folded and filtered-out
 descendants and clears the search if needed to reveal the component.
 This measures display detail, not physical size.
+
+When a STEP assembly loads with colors, select a component to see its
+saved sRGB color and how many display triangles use a saved color.
+**Mixed** means more than one color on that copy. Unstyled triangles
+don't count, even though they appear blue. Hiding a part or switching
+to **Uniform blue** doesn't change these details. They describe the
+loaded preview, not a material or paint specification.
 
 On STEP assemblies, **Measure selection** checks the original CAD geometry
 of the selected component or group. If two or more visible components

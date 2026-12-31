@@ -219,7 +219,7 @@ mod tests {
             name: name.into(),
             indices,
         });
-        let bytes = Inventory::snapshot(&rows, &Default::default())
+        let bytes = Inventory::from_rows(&rows, &Default::default())
             .csv()
             .unwrap();
         let mut reader = csv::Reader::from_reader(&bytes[..]);
@@ -243,7 +243,7 @@ mod tests {
             name: name.into(),
             indices,
         });
-        let bytes = Inventory::snapshot(&rows, &[1, 2].into_iter().collect())
+        let bytes = Inventory::from_rows(&rows, &[1, 2].into_iter().collect())
             .csv()
             .unwrap();
         let mut reader = csv::Reader::from_reader(&bytes[..]);
@@ -259,7 +259,54 @@ mod tests {
         assert_eq!(records.len(), expected.len());
         for (i, row) in records.iter().enumerate() {
             assert_eq!(&row[3], if i == 3 { "'=bolt" } else { "'=Bolt" });
-            assert_eq!(row.iter().skip(8).collect::<Vec<_>>(), expected[i]);
+            assert_eq!(row.iter().skip(8).take(5).collect::<Vec<_>>(), expected[i]);
+            assert_eq!(row.iter().skip(13).collect::<Vec<_>>(), ["", ""]);
+        }
+    }
+
+    #[test]
+    fn component_colors_follow_indexed_triangles_even_on_hidden_copies() {
+        let mut bytes = b"formatlas-mesh-v4\n10 12 detail mm 1\n".to_vec();
+        bytes.extend([0; 12 * 24]);
+        // Two black triangles reuse the same slots. The last three
+        // vertices carry an unused color and belong to no triangle.
+        for start in [3u32, 6, 3, 0, 3, 6, 6, 0, 3, 6] {
+            for i in start..start + 3 {
+                bytes.extend(i.to_le_bytes());
+            }
+        }
+        bytes.extend(b"formatlas-colors-v1\n");
+        for rgba in [[12, 34, 56, 255], [0, 0, 0, 255], [0; 4], [255; 4]] {
+            bytes.extend(rgba.repeat(3));
+        }
+        bytes.extend(b"formatlas-components-v1\n0\t0\tRoot\n1\t0\tPair\n2\t3\tPin\n2\t1\tPin\n1\t1\tPin\n1\t2\tPin\n1\t3\tPin\n");
+        let mesh = crate::step::decode(&bytes).unwrap();
+        let bytes = Inventory::snapshot(&mesh, &[2].into_iter().collect())
+            .csv()
+            .unwrap();
+        let mut reader = csv::Reader::from_reader(&bytes[..]);
+        let records = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(&records[2][5], "0");
+        assert_eq!(
+            reader
+                .headers()
+                .unwrap()
+                .iter()
+                .skip(13)
+                .collect::<Vec<_>>(),
+            ["Styled display triangles", "Display sRGB"]
+        );
+        assert_eq!(records.len(), 7);
+        for (row, expected) in records.iter().zip([
+            ["", ""],
+            ["", ""],
+            ["2", "#000000"],
+            ["1", "#0C2238"],
+            ["1", "#000000"],
+            ["0", ""],
+            ["2", "Mixed"],
+        ]) {
+            assert_eq!(row.iter().skip(13).collect::<Vec<_>>(), expected);
         }
     }
 
@@ -279,7 +326,7 @@ mod tests {
             (vec![3], [3, 2, 2, 0, 1]),
             (vec![2, 3, 4], [0; 5]),
         ] {
-            let bytes = Inventory::snapshot(&rows, &hidden.into_iter().collect())
+            let bytes = Inventory::from_rows(&rows, &hidden.into_iter().collect())
                 .csv()
                 .unwrap();
             let mut reader = csv::Reader::from_reader(&bytes[..]);
@@ -296,7 +343,7 @@ mod tests {
     fn freecad_csv_uses_loaded_labels_instead_of_brep_slot_numbers() {
         let path = Path::new("tests/fixtures/placements.FCStd");
         let model = crate::step::open(path, crate::step::Format::FreeCad).unwrap();
-        let bytes = Inventory::snapshot(&model.components, &[2].into_iter().collect())
+        let bytes = Inventory::snapshot(&model, &[2].into_iter().collect())
             .csv()
             .unwrap();
         let mut reader = csv::Reader::from_reader(&bytes[..]);
@@ -319,7 +366,7 @@ mod tests {
         let bytes = loaders::run("formatlas-step-mesh", &[], &source).unwrap();
         let mesh = crate::step::decode(&bytes).unwrap();
         let mut hidden = [3, 5, 6].into_iter().collect();
-        let export = ExportTarget::Components(Inventory::snapshot(&mesh.components, &hidden));
+        let export = ExportTarget::Components(Inventory::snapshot(&mesh, &hidden));
         hidden.clear();
         let name = export.suggested_name(&source);
         assert_eq!(name, "Assembly-components.csv");
@@ -328,17 +375,17 @@ mod tests {
         let expected = concat!(
             "Row,Parent row,Type,Label,Components,Visible components,Display triangles,Visible display triangles,",
             "First same-name row,Same-name components,Visible same-name components,",
-            "Same-name display triangles,Visible same-name display triangles\r\n",
-            "1,,Group,Frame,4,1,48,12,,,,,\r\n",
-            "2,1,Group,Left / Pair,2,1,24,12,,,,,\r\n",
-            "3,2,Component,Long / Block,1,1,12,12,3,2,1,24,12\r\n",
-            "4,2,Component,Turned / Block,1,0,12,0,4,2,0,24,0\r\n",
-            "5,1,Group,Right / Pair,2,0,24,0,,,,,\r\n",
-            "6,5,Component,Long / Block,1,0,12,0,3,2,1,24,12\r\n",
-            "7,5,Component,Turned / Block,1,0,12,0,4,2,0,24,0\r\n",
+            "Same-name display triangles,Visible same-name display triangles,Styled display triangles,Display sRGB\r\n",
+            "1,,Group,Frame,4,1,48,12,,,,,,,\r\n",
+            "2,1,Group,Left / Pair,2,1,24,12,,,,,,,\r\n",
+            "3,2,Component,Long / Block,1,1,12,12,3,2,1,24,12,,\r\n",
+            "4,2,Component,Turned / Block,1,0,12,0,4,2,0,24,0,,\r\n",
+            "5,1,Group,Right / Pair,2,0,24,0,,,,,,,\r\n",
+            "6,5,Component,Long / Block,1,0,12,0,3,2,1,24,12,,\r\n",
+            "7,5,Component,Turned / Block,1,0,12,0,4,2,0,24,0,,\r\n",
         );
         for path in [&dest, &dir.path().join("wrong.txt")] {
-            let all = ExportTarget::Components(Inventory::snapshot(&mesh.components, &hidden));
+            let all = ExportTarget::Components(Inventory::snapshot(&mesh, &hidden));
             assert!(all.write(&source, path).is_err());
         }
         assert_eq!(std::fs::read_to_string(dest).unwrap(), expected);
