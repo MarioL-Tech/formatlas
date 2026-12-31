@@ -2044,6 +2044,21 @@ STEP reader and matches local placements against the original transfer.
     explosion. These are elapsed times per pass from batches of CPU
     work without GL calls, not file-opening times or frame rates.
     All 125 background loader outcomes held and 559 package tests passed.
+- **CAD-13 — Explode slider (#235):** keep one unscaled offset per
+  leaf for the current layout. Changing the slider refits the view and
+  produces a fresh placement snapshot without sorting the parts again.
+  Changing the axis still recomputes spacing. In three paired optimized
+  runs on 5,119 cylinders, X updates took 23–24 µs rather than 191–195,
+  Y/Z 23–25 rather than 43–47 and radial 23–25 rather than 30–33.
+  Switching axes every update did not consistently improve. These are
+  CPU layout times, not frame rates or measured desktop latency.
+  - Compared 10,616,000 placements on 22 IAM and three STEP packets
+    with the prior code. All transform bits, ranges and limits matched.
+    Another 12,876,000 generated placements matched, including ties,
+    signed zero and subnormal coordinates. Caught eight faulty variants.
+    On 648 retained snapshots, 3,888 paired rays gave the same 2,243
+    hits and 1,645 misses. Checked 3,852 cancellations. All 125 loader
+    outcomes held and 282 Rust and 304 Python package tests passed.
 - **CAD-13 — exploded placement traversal (#187):** consume sorted
   placement ranges once per draw pass or pick. Skip short gaps directly
   and binary-search larger ones. The original linear-only trial made
