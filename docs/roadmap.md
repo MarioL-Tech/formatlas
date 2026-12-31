@@ -2836,6 +2836,36 @@ passed 103 Rust, 20 Python and 23 native tests.
     the separate disk's face 1460911 and FastLoad key 1460913.
     Membership cannot justify dropping the disk. This checks stored
     relationships, not scene precedence, polygon counts or area.
+- **CAD-12 — NX intersection guides (#239):** cross-check all 50
+  degree-one guides against their two owning face supports. The 38
+  full guides matched 76 attached parameter-space curves. On the 12
+  clipped guides in CTC-02 the corners can be 0.182373 mm off the
+  guide chord. Both corners still lie on both perpendicular cylinders.
+  Projection by squared distances reproduced all 24 stored limits
+  within 5e−14 mm along the chord. Never replace the intersection by
+  the chord or require a clipped corner to equal the unused guide end.
+  - Independent cylinder coordinates matched 156 guide points. Rejected
+    624 angle or height changes, including 432 changing both copies.
+    A full-turn phase shift preserved each point. Rejected 24 repeated
+    cylinders even when their parameter-space curves were also copied.
+    Twelve decoded alterations to support, limits, attached curve or
+    cylinder radius that returned the old packet now fail the reader.
+  - In both seam graphs checked 702 directed steps along 42 open
+    intersections. All 566 adjacent interior swaps per graph failed;
+    advancing sideways detours can still pass. The eight closed
+    intersections have no chord direction. Their 1,880 directed
+    steps per graph still get connectivity checks only.
+  - Four NIST previews stayed byte-identical and seven refusals held.
+    All 24 earlier triangle reassignments failed, 16 storage reorders
+    retained the same packets, and 125 broader loader outcomes held.
+    Package: 284 Rust and 308 Python tests. No new layout, desktop
+    check, exact trim guarantee or measurements.
+  - Follow-up on CTC-02: reversing any of the eight closed guides,
+    alone or along with all four parameter-space records and knot
+    intervals, still returned the same preview. Two offline projections
+    gave consistent winding for every original guide and display loop,
+    but even removing a station can preserve winding. This remains an
+    open check, not evidence of recovered trims.
 - **CAD-12 — NX boundary order (#236):** in both seam graphs,
   require straight and curved paths to advance in the partition's
   direction. A chord cannot corroborate more than half a turn. On
@@ -2869,8 +2899,8 @@ passed 103 Rust, 20 Python and 23 native tests.
     Of 1,030 nonclosed arc uses, taking the complementary arc failed
     on 1,018. The remaining six edges in both directions have just one
     chord each. Endpoints alone cannot distinguish the two sweeps.
-  - The 100 directed uses of degree-one intersection polylines still
-    get connectivity checks only. On CTC-02 and CTC-05 some displayed
+  - At #229 the 100 directed uses of degree-one intersection polylines
+    got connectivity checks only. On CTC-02 and CTC-05 some displayed
     positions lie outside the box of their control points before and
     after packing. No general trim accuracy or identity guarantee.
 - **CAD-12 — NX directed boundaries (#228):** in each of the saved
