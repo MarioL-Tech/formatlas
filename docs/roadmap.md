@@ -304,6 +304,34 @@ cycles. The 1,964-triangle imported part has four repeated directed
 sides at coincident positions; position alone cannot distinguish
 its contact edges. No welding or new layout admission.
 
+**SOLIDWORKS [four-post servo block](solidworks.md#servo-block-with-four-posts)
+(#231, non-graphical).** The standalone version-10000 block now opens
+as a checked solid preview without measurements. In paired file jobs
+on 73 public SLDPRTs, only the block changed: 23 open, 50 refuse.
+The previous 22 mesh dumps were byte-identical. Two additional names
+retained all 1,776 triangles and 1,802 slots. Eight truncations failed.
+Without companion files the assembly still loaded ten rows and 24,188
+triangles under two names. All 125 broader outcomes held. The package
+passed 275 Rust and 304 Python tests. Desktop checks remain open.
+
+The nine visual records name three sketches and a cut, not four
+sketches. The last sketch was edited after the cut. The header time
+is another 644 seconds later and matches the Default content map,
+which names the cut and repeats body atom 103. The visual properties
+match across four streams. The layout check rejected 4,005 distinct
+alterations, including 42 tested through opening. Two later truncations
+passed layout selection but failed conversion. The helper rejected
+842 face and 487 diagnostic changes. The specific internal edges and
+dangling ends do not authorize a changed cut region or sketch replay.
+
+Independent checks matched all seven sketch circles to the cylinder
+axes and radii within 0.000000004 mm. The rectangular base, four
+posts and three blind holes reproduced all 20 face areas, total
+area 1,716.884950 mm² and volume 4,291.651329 mm³. Matched 894
+segments on 26 inter-face trims and seven periodic seams. Detected
+3,576 segment changes. Exact checks found no improper contact in
+29,631 candidate triangle pairs.
+
 **SOLIDWORKS [compound servo gear](solidworks.md#compound-servo-gear)
 (#213, non-graphical).** The standalone 40/8-tooth gear changed from
 refusal to a checked conversion. In paired runs on 73 public SLDPRTs,
@@ -1096,16 +1124,16 @@ Keep measurement pins temporary and tab-local by default.
   have unmatched triangle edges. Of 98,477 triangles, 13 oppose all
   three stored normals.
   Do not repair them or omit the affected parts.
-- **CAD-12 — version-10000 standalone SOLIDWORKS solids:** two of the
-  ten referenced servo parts above open independently. The nine-tooth
+- **CAD-12 — version-10000 standalone SOLIDWORKS solids:** initially two
+  of the ten referenced servo parts opened independently. The nine-tooth
   gear has 56 faces and 162 edges; the shaft has three faces and three
   edges. Reconstructing the end profiles from the original lines and
   arcs gave volumes of 12.059405 and 11.388273 mm³ respectively. Both
   areas and volumes agreed with the original measurements to within
   1e-9 in mm² and mm³. Checked the two undefined axes against equal
-  moments and verified every converted face. The other eight parts remain
-  unsupported: unverified profiles, feature or carrier losses, unequal
-  moments or more than 512 faces. Assembly graphics do not establish
+  moments and verified every converted face. Later checks added the
+  three-sketch arm (#212), compound gear (#213) and four-post block
+  (#231). Assembly graphics do not establish
   standalone eligibility. These previews have no CAD dimensions.
   The repository's separate, unreferenced gear shares a creation time
   with one referenced gear but has 483 rather than 544 faces and a
