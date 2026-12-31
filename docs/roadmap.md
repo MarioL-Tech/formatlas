@@ -3091,7 +3091,7 @@ passed 103 Rust, 20 Python and 23 native tests.
     42 corresponding radii match half the box diagonal rounded to
     binary32 using the stored endpoints. On bars 3–5 the Y limits
     are about −34.978672 and +4.978671 mm, whereas the separate
-    single segment spans the native −35 to +5 mm. Of 2–512 uniform
+    single segment spans the analytic −35 to +5 mm. Of 2–512 uniform
     subdivisions per semicircle only 17 reproduce those face boxes.
     All 256 even counts fit bars 1, 2 and 6. Matching bounds does
     not recover the triangles or prove a subdivision rule.
@@ -3103,6 +3103,18 @@ passed 103 Rust, 20 Python and 23 native tests.
     with matching shapes. This is not a file identity or visibility
     check. No decoding of `DispDataTable` or change to gallery-only
     handling.
+- **CAD-12 — Creo 9 display and selection boxes (offline):** the two
+  BasicData outlines match each other on bars 1–6, but they are not
+  the preceding segment boxes. Expanding each end of the VisibGeom
+  body box by its diagonal divided by 200 reproduces 35 of their
+  36 decoded limits exactly in binary64. Bar 6's lower X is eight
+  representable steps farther out. This is not an exact general rule.
+  - On bars 3–5 the saved body spans Y ≈ −35.006222 to +5.006222 mm.
+    Starting instead with the analytic box or the six-segment box
+    reproduces none of the six padded limits on each bar. Containment
+    alone still passed all 72 single-step limit edits and 19 of 30
+    ordered cross-file graphics-box comparisons, including 11 with
+    different shapes. Do not select or measure a solid by these boxes.
 
 ### CATIA saved graphics
 
