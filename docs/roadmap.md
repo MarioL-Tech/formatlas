@@ -2358,6 +2358,22 @@ passed 103 Rust, 20 Python and 23 native tests.
   sources for the two flags. The previous 14 columns were byte-identical.
   All 125 background loader results held. Package: 268 Rust and 290
   Python tests. No window or dialog check during desktop recovery.
+- **CAD-12 — SOLIDWORKS saved flag overlap (#223):** Structure → Tree
+  and Parts show counts for **Both** and **Neither** when a part is
+  hidden or suppressed. The Parts CSV appends both counts. Inherited
+  flags from different ancestors can apply to the same copy. Neither
+  flag being set is not proof of 3D visibility.
+  - Compared 25 branches and 122 groups in 24 saved inventories with
+    independent XML walks. Of 350 part references, seven had both flags
+    and 342 had neither. Another 20 generated inventories covered 15,372
+    branches and 18,138 parts, including 14,888 with both flags.
+    The first ten Parts columns and the complete saved tree CSV matched
+    the previous writer byte for byte.
+  - Checked 393,216 branch and group totals across all 65,536 flag
+    assignments on two repeated subassemblies with same-label part
+    definitions. Detected six faulty variants. All 125 background
+    loader results held. Package: 271 Rust and 297 Python tests passed.
+    Live layout and export dialogs still await desktop recovery.
 - **CAD-12 — SOLIDWORKS Parts CSV (#117):** Files → Export writes the
   full saved list, even from a filtered view. Reopened 24 exports in
   the CSV parser and verified byte-identical serialization. Compared
