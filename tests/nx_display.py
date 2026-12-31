@@ -258,16 +258,52 @@ class NxDisplay(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(geometry)
 
+    def test_closed_intersection_must_turn_once_in_the_guide_direction(self):
+        a, b, c, d = (2, 0, 1), (0, 1, 0), (-2, 0, 1), (0, -1, 0)
+        sides = [(a, b), (b, c), (c, d), (d, a)]
+        edges = {pair: 0 for pair in sides} | {(q, p): 1 for p, q in sides}
+
+        def verify(points, shift=(0, 0, 0), direction=1):
+            poles = [tuple(x+y for x, y in zip(p, shift)) for p in points]
+            knots = [0, *range(len(points)), len(points)-1]
+
+            def curve(coords):
+                return dict(kind="nurbs", degree=1, periodic=False, knots=knots,
+                            poles=dict(kind="polynomial", points=coords))
+
+            space = curve([dict(zip("xyz", p)) for p in poles])
+            refs = {i: curve([dict(u=p[0], v=p[1]+i) for p in poles]) for i in (0, 1)}
+            owners = {i: (dict(kind="procedural"), [dict(pcurve=i)]) for i in refs}
+            limits = [0, knots[-1]]
+            context = dict(parameter_range=limits, sides=[
+                dict(surface=i, pcurve=dict(geometry=uv)) for i, uv in refs.items()])
+            project = nx.intersection_projection(space, dict(param_range=limits),
+                                                 dict(kind="intersection", context=context),
+                                                 poles[0], poles[0], owners, refs)
+            paths = [(0, "rim", 1, "rim", project, direction),
+                     (1, "rim", 0, "rim", project, -direction)]
+            nx.check_boundary_paths(edges, [0, 1], {"rim": a}, paths, shift)
+
+        verify([a, b, c, d, a])
+        verify([a, b, c, d, a], (3, 5, -4))
+        # Reversing the guide and both uses leaves the same display.
+        verify([a, d, c, b, a], direction=-1)
+        for bad in ([a, d, c, b, a], [a, b, c, d, a, b, c, d, a], [a, b, d, c, a]):
+            with self.assertRaises(ValueError):
+                verify(bad)
+
     def test_one_corner_ring_consumes_a_complete_boundary_in_both_directions(self):
-        sides = [(0, 1), (1, 2), (2, 0)]
-        edges = {pair: 0 for pair in sides} | {(b, a): 1 for a, b in sides}
-        paths = [(0, "rim", 1, "rim", None, 1), (1, "rim", 0, "rim", None, -1)]
-        nx.check_boundary_paths(edges, [0, 1], {"rim": 0}, paths)
+        a, b, c = (1, 0, 0), (0, 1, 0), (0, 0, 0)
+        sides = [(a, b), (b, c), (c, a)]
+        edges = {pair: 0 for pair in sides} | {(q, p): 1 for p, q in sides}
+        project = nx.closed_projection([a, b, c, a], a, 5e-5)
+        paths = [(0, "rim", 1, "rim", project, 1), (1, "rim", 0, "rim", project, -1)]
+        nx.check_boundary_paths(edges, [0, 1], {"rim": a}, paths)
         with self.assertRaises(ValueError):
-            nx.check_boundary_paths(edges, [0, 1], {"rim": 0, "another": 2}, paths)
+            nx.check_boundary_paths(edges, [0, 1], {"rim": a, "another": c}, paths)
         # A neighbor change between corners cannot be hidden in a long path.
         with self.assertRaises(ValueError):
-            nx.check_boundary_paths(edges | {(2, 1): 2}, [0, 1, 2], {"rim": 0}, paths)
+            nx.check_boundary_paths(edges | {(c, b): 2}, [0, 1, 2], {"rim": a}, paths)
 
     def test_boundary_must_stay_inside_the_analytic_edge_envelope(self):
         shape, corners = tetrahedron(split=True)
