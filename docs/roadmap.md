@@ -3336,6 +3336,32 @@ passed 103 Rust, 20 Python and 23 native tests.
     times with it. Identical placements are not interchangeable.
     Effective visibility, the entity high value and full trim checks
     remain open. No new preview.
+- **CATIA FTC-08 loop order and bounds (offline).** Matched the 270
+  shell orientation bits in native roster order to the labelled
+  display faces. All 325 native loops close using the stored vertex
+  IDs. Their 1,410 edge uses cover the 9,786 directed display boundary
+  segments exactly once. Starting from the displayed side in native
+  endpoint order, reverse for a negative shell sense and reverse again
+  for loop control `c1`. Omitting the latter breaks 12 loops. Closure
+  alone cannot choose the direction of the 40 two-edge loops.
+  - Reproduced all 4,230 packed occurrence bits. The low bit compares
+    the displayed side with the shell and local face senses. The next
+    bit agrees with relative chart direction. The last compares loop
+    traversal with the edge direction adjusted for that chart. Checked
+    the same rule on FTC-06 (187 faces, 226 loops, 952 uses). Its two
+    negative affine slopes on second charts distinguish the direction
+    check from simply assuming increasing maps. Flipping each bit
+    separately broke the comparison in both files.
+  - For all 118 longer FTC-08 loop trailers, evaluated extrema over
+    the stored parameter rectangle on 86 cylinders, 20 spheres and
+    12 tori. Expanding each Cartesian interval by 0.1 mm before
+    binary32 rounding reproduced all 708 bound words exactly. The
+    same check matched 32 FTC-06 trailers. Moving any one FTC-08
+    limit inward by 0.01 changed the box, but 470 of 7,770 ordered
+    substitutions of different rectangles on the same carrier type
+    preserved it. Bounds do not establish trim identity. Full curve
+    checks, visibility and the scene and entity gates remain open.
+    No reader change.
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
   the final CGM allocation, four planes, two half-cylinders, 12 edges
