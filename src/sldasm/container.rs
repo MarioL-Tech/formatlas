@@ -42,7 +42,7 @@ pub(super) struct PartStamp {
     pub created: u32,
     pub modified: u32,
     pub sketch_candidate: bool,
-    pub gear_path: Option<String>,
+    pub compound_path: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +50,7 @@ pub(super) enum PartLayout {
     Legacy(u32),
     Sketch(u32),
     Gear10000,
+    Block10000,
     Chamfer11000,
     Imported10000,
 }
@@ -196,6 +197,7 @@ fn members(
     let mut headers = Vec::new();
     let mut keywords = Vec::new();
     let mut part_configs = Vec::new();
+    let mut content_info = Vec::new();
     let mut resolved = Vec::new();
     let mut visuals = Vec::new();
     let mut configs = Vec::new();
@@ -251,6 +253,8 @@ fn members(
             keywords.push((payload, h));
         } else if check_part.is_some() && matches(b"Contents/Config-0") {
             part_configs.push((payload, h));
+        } else if check_part.is_some() && matches(b"SwDocContentMgr/SwDocContentMgrInfo") {
+            content_info.push((payload, h));
         } else if check_part.is_some() && matches(b"Contents/Config-0-ResolvedFeatures") {
             resolved.push((payload, h));
         } else if matches(b"ThirdPtyStore/VisualStates") {
@@ -419,6 +423,7 @@ fn members(
             unlinked,
         })
     })();
+    let part_visual = check_part.and_then(|_| single(&visuals, 64 * 1024));
     let part_layout = if let Some(check) = check_part {
         let stamp = check(&xml)?;
         let saved = stamps.as_ref()?;
@@ -429,35 +434,57 @@ fn members(
             return None;
         }
         let state = || {
-            let [(payload, h)] = visuals.as_slice() else {
-                return None;
-            };
             if embedded_part || saved.root == 0 {
                 return None;
             }
-            let (layout, features) =
-                super::graphics::part::read_state(&inflate(payload, h, 64 * 1024)?, stamp.version)?;
-            if stamp.gear_path.is_some() != (layout == PartLayout::Gear10000) {
+            let visual = part_visual.as_deref()?;
+            let (layout, features) = super::graphics::part::read_state(visual, stamp.version)?;
+            // Nine records can be four sketches, or three sketches and
+            // a cut. Only the latter uses the extended configuration.
+            if stamp.compound_path.is_some()
+                != matches!(layout, PartLayout::Gear10000 | PartLayout::Block10000)
+            {
                 return None;
             }
-            if matches!(layout, PartLayout::Sketch(10000) | PartLayout::Gear10000) {
-                let gear = if let Some(path) = stamp.gear_path.as_deref() {
-                    Some(super::graphics::part::history::Gear {
+            if matches!(
+                layout,
+                PartLayout::Sketch(10000) | PartLayout::Gear10000 | PartLayout::Block10000
+            ) {
+                use super::graphics::part::history;
+                let header = part_header.as_deref()?;
+                let active = single(&part_configs, MIB)?;
+                let compound = if let Some(path) = stamp.compound_path.as_deref() {
+                    let manager = single(&configs, MIB)?;
+                    let block_update = if layout == PartLayout::Block10000 {
+                        // Compare the entire framed moVisualProperties_c,
+                        // including the trailer that differs from the arm.
+                        let properties = visual.get(280..835)?;
+                        if !manager.get(248..)?.starts_with(properties)
+                            || !active.get(header.len() + 92..)?.starts_with(properties)
+                        {
+                            return None;
+                        }
+                        Some(history::block_update(&single(&content_info, 1024)?, saved)?)
+                    } else {
+                        None
+                    };
+                    Some(history::Compound {
                         path,
-                        manager: single(&configs, MIB)?,
+                        block_update,
+                        manager,
                         header: single(&config_headers, 1024)?,
                     })
                 } else {
                     None
                 };
-                super::graphics::part::history::check(
+                history::check(
                     &features,
-                    part_header.as_deref()?,
-                    &single(&part_configs, MIB)?,
+                    header,
+                    &active,
                     &single(&keywords, 64 * 1024)?,
                     &single(&resolved, MIB)?,
                     saved,
-                    gear,
+                    compound,
                 )?;
             }
             Some(layout)
@@ -521,13 +548,22 @@ fn members(
             part_xml,
         })
     })();
+    let display = display.and_then(|(data, header)| inflate(data, header, 32 * MIB));
+    if part_layout == Some(PartLayout::Block10000)
+        && !display
+            .as_deref()?
+            .get(4605..)?
+            .starts_with(part_visual.as_deref()?.get(280..835)?)
+    {
+        return None;
+    }
     Some(Members {
         part_layout,
         stamps,
         split,
         xml,
         png,
-        display: display.and_then(|(data, header)| inflate(data, header, 32 * MIB)),
+        display,
     })
 }
 
@@ -643,7 +679,7 @@ pub(super) mod tests {
                 created: 11,
                 modified: 42,
                 sketch_candidate: false,
-                gear_path: None,
+                compound_path: None,
             })
         };
         let model = ("ModelStamps", &b"\x0b\0\0\0\x2a\0\0\0\x05\0\0\0"[..]);
