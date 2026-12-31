@@ -5,11 +5,12 @@ import io
 import json
 import math
 from pathlib import Path
+import resource
 import runpy
 import struct
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 import zipfile
 
 helper = runpy.run_path(str(Path(__file__).parents[1] / "tools/formatlas-cad-preview"))
@@ -1824,6 +1825,32 @@ class DisplayCheckTests(unittest.TestCase):
                         main([*flags, "sldprt"])
                     self.assertEqual(out.getvalue(), "")
                     self.report["status"] = "ok"
+
+    def test_sandbox_caps_each_limit_without_raising_inherited_limits(self):
+        mib = 1024 * 1024
+        unlimited = resource.RLIM_INFINITY
+        with (tempfile.TemporaryDirectory() as folder,
+              patch("shutil.which", return_value="/bin/bwrap"),
+              patch("resource.getrlimit") as limits, patch("resource.setrlimit") as set_limit,
+              patch("os.execvp") as execute):
+            source = Path(folder) / "assembly.CATProduct"
+            source.touch()
+            for inherited, expected in [
+                ([(unlimited, unlimited)] * 3,
+                 [(4096 * mib, 4096 * mib), (160 * mib, 160 * mib), (60, 60)]),
+                ([(2048 * mib, 3072 * mib), (0, unlimited), (30, 90)],
+                 [(2048 * mib, 3072 * mib), (0, 160 * mib), (30, 60)]),
+            ]:
+                kinds = [resource.RLIMIT_AS, resource.RLIMIT_FSIZE, resource.RLIMIT_CPU]
+                limits.side_effect = dict(zip(kinds, inherited)).__getitem__
+                helper["main"]([str(source)])
+                self.assertCountEqual(set_limit.call_args_list,
+                                      [call(k, pair) for k, pair in zip(kinds, expected)])
+                set_limit.reset_mock()
+            set_limit.side_effect = PermissionError
+            with self.assertRaises(PermissionError):
+                helper["main"]([str(source)])
+            self.assertEqual(execute.call_count, 2)
 
     def test_display_sandbox_only_mounts_measure_helper_and_sldprt(self):
         main = helper["main"]

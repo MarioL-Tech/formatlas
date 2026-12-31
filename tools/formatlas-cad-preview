@@ -1572,7 +1572,10 @@ def sandbox(source, flags, check_display, legacy):
                  str(Path(sys.executable).resolve()), "-I", "/preview.py", *flags, extension])
     for limit, value in ((resource.RLIMIT_AS, 4096 * MIB), (resource.RLIMIT_FSIZE, 160 * MIB),
                          (resource.RLIMIT_CPU, 60)):
-        resource.setrlimit(limit, (value, value))
+        # Never raise a stricter soft limit or request more than the parent's hard limit.
+        inherited = resource.getrlimit(limit)
+        resource.setrlimit(limit, tuple(value if n == resource.RLIM_INFINITY else min(n, value)
+                                        for n in inherited))
     os.execvp("bwrap", args)
 
 
