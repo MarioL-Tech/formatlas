@@ -412,6 +412,21 @@ streams. A separate compound stream inventory found no saved graphics
 paths. It is refused before mesh decoding; an occurrence list alone
 cannot supply the geometry. No linked part was opened.
 
+The public front-drive transfer shaft assembly (roster case 8) fails
+earlier than tessellation output: all five saved draw effects end in
+six zero bytes after `01`, not the five expected on this layout. A
+separate diagnostic matched the body identifiers, bounds and ten draw
+matrices, consuming the complete cache. Two neighboring facets (2515
+and 2516 of 3,710, zero-based) oppose all six saved corner normals and
+fail both existing surface checks. They cover 4.772 ppm of the saved
+face area. Exact comparison of 33,179 overlapping-box pairs found
+5,565 shared-edge and 19,504 shared-vertex contacts, with no additional
+contact or crossing. Both adverse facets contacted only their expected
+edges and vertices. This does not explain the normals or prove trim
+accuracy. The 30-byte view settings and the extra trailer byte remain
+unverified. Do not admit the mesh by changing padding, flipping facets
+or inferring visibility. The source hash held; no preview was emitted.
+
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
 file loader under their original names and mixed-case aliases (138 jobs).
