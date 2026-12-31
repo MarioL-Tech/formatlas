@@ -41,13 +41,23 @@ each on ordinary Linux as well as NixOS before claiming distribution support.
 ## CAD acceptance checkpoint — not final
 
 At `5eb7b00` (#188), the package passed 238 Rust and 273 Python
-tests. Three tests in `src/cad_open.rs` use the same background file job
-as opening a tab. With the helpers on PATH, run
-`cargo test --locked cad_open:: -- --include-ignored`. They check
-mixed-case IGES and FreeCAD, the 20 × 14 × 6 mm IGES display bounds,
-original measurement source, component export eligibility, GLB and 3MF
-units, a required-extension refusal, DXF model geometry and unchanged
-source bytes. No window is created. The desktop gate is still open.
+tests. The initial tab-loader tests checked mixed-case IGES and FreeCAD,
+the 20 × 14 × 6 mm IGES display bounds, measurement source, component
+export eligibility, GLB and 3MF units, a required-extension refusal,
+DXF model geometry and unchanged source bytes.
+
+At [#215](https://github.com/MarioL-Tech/formatlas/pull/215), all six
+tests in `src/cad_open.rs` passed in the offline package (266 Rust and
+289 Python tests). They use the actual tab's background file job. With
+the helpers on PATH, run `cargo test --locked cad_open:: -- --include-ignored`.
+The newer checks include cancelling an uncached import, measuring the
+original 20 × 10 × 6 mm STEP box and 10 × 20 × 30 source-unit BREP box,
+and refusing measurements after replacing a loaded temporary file. The
+FreeCAD document containing the same BREP remains a saved preview, not a
+measurement source. OBJ and STL retain source units; embedded glTF keeps
+metres and the expected placed Z-up geometry. A relative glTF buffer is
+refused even with the corresponding sidecar present. These cases do not
+exercise a window, rendering or printing. The desktop gate is still open.
 
 | Deliverable | Evidence checked | Remaining gate |
 | --- | --- | --- |
@@ -394,6 +404,13 @@ left 1,136,239 candidate pairs. At one actual triangle per leaf,
 detected 290 deliberately crossing probes and excluded 290 separated
 controls. This does not cover coplanar overlap, boundary-only contact
 or intersections between occurrences. It is not a runtime test.
+
+An offline refusal census still found 20 successful previews. The
+HaptHexa force sensor assembly at roster case 56 passed the placement
+and four-occurrence view checks but lacks the required `CacheGraphics`
+streams. A separate compound stream inventory found no saved graphics
+paths. It is refused before mesh decoding; an occurrence list alone
+cannot supply the geometry. No linked part was opened.
 
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
