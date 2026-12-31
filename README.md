@@ -158,6 +158,13 @@ the search if needed without changing visibility or isolation. Names
 must match exactly, including case. A shared name does not prove that
 two components are the same part.
 
+Choose **Isolate same name** to show just those components, including
+hidden copies and ones outside the search. Unlike **Isolate matches**,
+this uses the selected component’s exact name, not the search text.
+Matching group names do not bring in their children. **Exit isolation**
+restores the view from before the first isolation. If every component
+has that name, use **Show all** instead.
+
 **Most triangles** selects the visible component with the most display
 triangles, taking the first in tree order on ties. It includes folded and filtered-out
 descendants and clears the search if needed to reveal the component.
