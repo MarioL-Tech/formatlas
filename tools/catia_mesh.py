@@ -386,6 +386,13 @@ def axis_system(data, slot, *, placed=False):
             require(row[12:24] == struct.pack("<3f", *(float(j == i) for j in range(3))))
         directions.append(direction)
     require(math.dist(cross_product(*directions[:2]), directions[2]) < 1e-6)
+
+    def exact(vector):
+        # Every finite binary32 coordinate is an integer multiple of
+        # 2^-149. Keep even the smallest term when adding the diagonals.
+        return tuple(int(math.ldexp(x, 149)) for x in vector)
+
+    axes = [exact(d) for d in directions]
     for i in (2, 0, 1):
         plane = record(0x56, 56)
         u, v = struct.unpack_from("<3f", plane, 12), struct.unpack_from("<3f", plane, 24)
@@ -393,6 +400,12 @@ def axis_system(data, slot, *, placed=False):
                 and dot(u, directions[i]) == dot(v, directions[i]) == 0
                 and abs(math.hypot(*u)-1) < 1e-6
                 and abs(math.hypot(*v)-1) < 1e-6 and abs(dot(u, v)) < 1e-6)
+        # XY, YZ, ZX store ordered diagonals, not an arbitrary basis in
+        # the plane. Their sum and difference point along the labelled axes.
+        u, v = exact(u), exact(v)
+        for sign, axis in ((1, axes[(i+1) % 3]), (-1, axes[(i+2) % 3])):
+            along = tuple(a + sign*b for a, b in zip(u, v))
+            require(not any(cross_product(along, axis)) and dot(along, axis) > 0)
     require(pos == len(data))
 
 
