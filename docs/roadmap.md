@@ -2459,6 +2459,19 @@ passed 103 Rust, 20 Python and 23 native tests.
     multiple colors, but the mode-2 bar JPEG decodes to one solid color.
     Successful decompression alone would not ensure a useful preview.
     This says nothing about the separate `DispDataTable` stream.
+- **CAD-12 — Creo gallery file jobs (#225, tests only):** mixed-case
+  numbered and plain parts must return the main picture first, even
+  when stored second. A wrong-size or undecodable saved view with valid
+  checksums must fail the whole job. Removing the exact size check in
+  a disposable build failed the new test but not the four older ones.
+  - Across 36 sources each naming form yielded 32 galleries and four
+    compressed-picture refusals. Both paths returned identical pixels
+    for 32 main pictures and 82 saved views. Against Pillow the largest
+    absolute channel difference was 9/255, with mean below 0.112 per
+    image and channel. Reducing the height of each JPEG by one failed
+    all 228 jobs with stale checksums and all 228 after recalculating
+    both checksums. All 125 broader loader outcomes held. Package:
+    273 Rust and 297 Python tests passed. No desktop or 3D test.
 - **CAD-12 — solid import still blocked:** cadmpeg 0.7.13 admitted
   417 of 651 candidate faces on Creo 10 CTC-02, up from 382. All 22
   parts still report incomplete geometry. Both gzip and a separate LZW
