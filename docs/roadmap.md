@@ -3228,6 +3228,38 @@ passed 103 Rust, 20 Python and 23 native tests.
   averages account for the differences. Exchanging the coincident
   normals just moves the failures to the cylinder. FTC-06 CT5290 still
   passes and FTC-08 remains refused.
+- **CATIA FTC-08 sphere normals explained (offline).** The two sides
+  use different parameters. For edges 696605 and 696932, start with
+  the type-24 cylinder curve on the 9° grid. Its positions round to
+  all 22 saved points. Interpolate the 23 parameter pairs in each
+  type-37 joint (696591 and 696918), then evaluate the type-29 curve
+  in the sphere frame for the normal. One binary32 conversion and
+  truncation after scaling by 32767 reproduce all 44 tags and word
+  pairs across the two sides, including the 14 prior discrepancies.
+  Maximum decoded normal error was below 0.000055. The station words
+  alone missed 110 of 184 changes of ±0.0001 to map values. Checking
+  the full knot pairs caught all 184; all 88 single-word low-bit
+  changes also failed.
+  - At all 46 knot pairs the lifted points agree within 8e−14 mm.
+    Between knots, the separation at corresponding parameters reaches
+    0.0013035 mm at the 63° station. In the ideal quarter-circle frame,
+    longitude offset `b` from the top maps to central angle
+    `atan2(√2 sin b, cos b)`. Its derivative is `√2 / (1 + sin² b)`.
+    Solving for equal angular rates on each linear span and separately
+    sampling 2,001 points per span gave a peak near 0.001731 mm.
+    Nine of 22 spans per joint exceed the repeated 0.001 field.
+    This is not a gap between the underlying circles or proof of
+    what that field bounds. Do not move positions to fit the normals.
+  - Matched all 705 native edges to the two displayed faces and
+    the loop curves to their joint references. The 442 corners link
+    all 1,410 endpoint records. Twenty additional type-4 references
+    match one sphere support each. On the observed plane layouts,
+    their parameter pairs reproduce those corner positions after
+    binary32 rounding. This does not verify every trim or loop sense.
+  - The unchanged reader still rejects the three-slot scene before
+    shading checks. The extra marker, effective visibility and wider
+    scene layout remain unverified. No new preview or measurement
+    source.
 
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
