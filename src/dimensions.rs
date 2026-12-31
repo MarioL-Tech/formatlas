@@ -483,7 +483,7 @@ fn component_fields<'a>(line: &'a str, prefix: &str, count: usize) -> LoadResult
     Ok(fields)
 }
 
-fn component_bounds(line: &str, count: usize, unit: LengthUnit) -> LoadResult<String> {
+fn component_bounds(line: &str, count: usize) -> LoadResult<[DVec3; 2]> {
     let mut fields = component_fields(line, "ok bounds ", count)?;
     // Keep both corners in assembly coordinates and double precision. The
     // normalized f32 points used to draw Overall size have a different origin.
@@ -493,40 +493,62 @@ fn component_bounds(line: &str, count: usize, unit: LengthUnit) -> LoadResult<St
     if !min.cmple(max).all() || !size.is_finite() || fields.0.next().is_some() {
         return Err(INVALID.into());
     }
-    let label = unit.label();
-    let [x, y, z] = size.to_array().map(number);
-    let corner = |point: DVec3| {
-        let [x, y, z] = point.to_array().map(|value| {
-            if value == 0.0 {
-                "0".into()
-            } else if value.abs() >= 1e8 {
-                // Scientific notation with six decimals can hide the entire span.
-                value.to_string()
-            } else {
-                number(value)
-            }
-        });
-        format!("X {x}  Y {y}  Z {z} {label}")
-    };
-    Ok(format!(
-        "X {x} × Y {y} × Z {z} {label}\nMin: {}\nMax: {}",
-        corner(min),
-        corner(max)
-    ))
+    Ok([min, max])
 }
 
-fn component_sums(line: &str, count: usize, unit: LengthUnit) -> LoadResult<String> {
-    let mut fields = component_fields(line, "ok sums ", count)?;
+fn assembly_point(point: DVec3, unit: LengthUnit) -> String {
+    let [x, y, z] = point.to_array().map(|value| {
+        if value == 0.0 {
+            "0".into()
+        } else if value.abs() >= 1e8 {
+            // Scientific notation with six decimals can hide the entire span.
+            value.to_string()
+        } else {
+            number(value)
+        }
+    });
+    format!("X {x}  Y {y}  Z {z} {}", unit.label())
+}
+
+fn component_size([min, max]: [DVec3; 2], unit: LengthUnit) -> String {
+    let label = unit.label();
+    let [x, y, z] = (max - min).to_array().map(number);
+    format!(
+        "X {x} × Y {y} × Z {z} {label}\nMin: {}\nMax: {}",
+        assembly_point(min, unit),
+        assembly_point(max, unit)
+    )
+}
+
+fn component_solids(
+    line: &str,
+    count: usize,
+    unit: LengthUnit,
+    [min, max]: [DVec3; 2],
+) -> LoadResult<String> {
+    let mut fields = component_fields(line, "ok solids ", count)?;
     let area = fields.length()?;
     let volume = fields.length()?;
-    if area == 0.0 || volume == 0.0 || fields.0.next().is_some() {
+    let center = fields.vector()?;
+    if area == 0.0
+        || volume == 0.0
+        || !center.cmple(max).all()
+        || !min.cmple(center).all()
+        || fields.0.next().is_some()
+    {
         return Err(INVALID.into());
     }
     let label = unit.label();
+    let heading = if count > 1 {
+        format!("Sum of {count} solids (overlaps counted per solid)\n")
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "Sum of {count} solids (overlaps counted per solid)\nArea: {} {label}² · Volume: {} {label}³",
+        "{heading}Area: {} {label}² · Volume: {} {label}³\nVolume center: {}",
         number(area),
-        number(volume)
+        number(volume),
+        assembly_point(center, unit)
     ))
 }
 
@@ -536,15 +558,9 @@ impl SharedSession {
         if count == 0 {
             return Ok(parse(Tool::Bounds, &self.request(source, "bounds")?, unit)?.text);
         }
-        let bounds = component_bounds(&self.request(source, "component-bounds")?, count, unit)?;
-        let command = if count == 1 {
-            "properties"
-        } else {
-            "component-sums"
-        };
-        let other = match self.request(source, command) {
-            Ok(reply) if count > 1 => component_sums(&reply, count, unit)?,
-            Ok(reply) => parse(Tool::Properties, &reply, unit)?.text,
+        let bounds = component_bounds(&self.request(source, "component-bounds")?, count)?;
+        let other = match self.request(source, "component-properties") {
+            Ok(reply) => component_solids(&reply, count, unit, bounds)?,
             Err(message) => {
                 source.verify()?;
                 if count > 1 {
@@ -554,7 +570,7 @@ impl SharedSession {
                 }
             }
         };
-        Ok(format!("{bounds}\n{other}"))
+        Ok(format!("{}\n{other}", component_size(bounds, unit)))
     }
 
     fn request(&self, source: &MeasureSource, command: &str) -> LoadResult<String> {
@@ -1028,7 +1044,7 @@ mod tests {
 
     #[test]
     fn component_bounds_keep_signed_assembly_coordinates_and_require_a_complete_box() {
-        let read = |s| component_bounds(s, 2, LengthUnit::Millimeters);
+        let read = |s| component_bounds(s, 2).map(|b| component_size(b, LengthUnit::Millimeters));
         assert_eq!(
             read("ok bounds 2 -12.25 -0 100000000 4.5 0 100000001").unwrap(),
             "X 16.75 × Y 0 × Z 1 mm\nMin: X -12.25  Y 0  Z 100000000 mm\nMax: X 4.5  Y 0  Z 100000001 mm"
@@ -1048,18 +1064,29 @@ mod tests {
     }
 
     #[test]
-    fn component_sums_require_the_full_count_and_positive_integrals() {
+    fn component_solids_require_the_full_count_positive_integrals_and_a_bounded_center() {
+        let bounds = [DVec3::splat(-5.), DVec3::splat(5.)];
+        let read = |line| component_solids(line, 2, LengthUnit::Source, bounds);
+        assert!(
+            read("ok solids 2 184 96 -1 -0 2.5")
+                .unwrap()
+                .ends_with("Volume center: X -1  Y 0  Z 2.5 source units")
+        );
         for line in [
-            "ok sums 1 92 48",
-            "ok sums 2 0 96",
-            "ok sums 2 184 -1",
-            "ok sums 2 NaN 96",
-            "ok sums 2 184 inf",
-            "ok sums 2 184",
-            "ok sums 2 184 96 0",
-            "ok 2 184 96",
+            "ok solids 1 92 48 0 0 0",
+            "ok solids 2 0 96 0 0 0",
+            "ok solids 2 184 -1 0 0 0",
+            "ok solids 2 NaN 96 0 0 0",
+            "ok solids 2 184 inf 0 0 0",
+            "ok solids 2 184 96 0 0",
+            "ok solids 2 184 96 0 inf 0",
+            "ok solids 2 184 96 0 0 NaN",
+            "ok solids 2 184 96 -6 0 0",
+            "ok solids 2 184 96 0 0 5.01",
+            "ok solids 2 184 96 0 0 0 0",
+            "ok sums 2 184 96",
         ] {
-            assert!(component_sums(line, 2, LengthUnit::Source).is_err());
+            assert!(read(line).is_err(), "{line}");
         }
     }
 
@@ -1312,28 +1339,33 @@ mod tests {
             ..Default::default()
         };
         let read = |s: &SharedSession| s.component_properties(&source, model.length_unit).unwrap();
-        let pair = "X 14 × Y 8 × Z 6 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 14  Y 8  Z 6 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³";
+        let pair = "X 14 × Y 8 × Z 6 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 14  Y 8  Z 6 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³\nVolume center: X 8.25  Y 2.75  Z 3 mm";
         assert_eq!(read(&active), pair);
         assert!(active.request(&source, "properties").is_err());
         let mut part = active.clone();
         part.visible = "1000".into();
         assert_eq!(
             read(&part),
-            "X 8 × Y 3 × Z 2 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 8  Y 3  Z 2 mm\nArea: 92 mm² · Volume: 48 mm³"
+            "X 8 × Y 3 × Z 2 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 8  Y 3  Z 2 mm\nArea: 92 mm² · Volume: 48 mm³\nVolume center: X 4  Y 1.5  Z 1 mm"
         );
         part.visible = "0100".into();
         assert_eq!(
             read(&part),
-            "X 3 × Y 8 × Z 2 mm\nMin: X 11  Y 0  Z 4 mm\nMax: X 14  Y 8  Z 6 mm\nArea: 92 mm² · Volume: 48 mm³"
+            "X 3 × Y 8 × Z 2 mm\nMin: X 11  Y 0  Z 4 mm\nMax: X 14  Y 8  Z 6 mm\nArea: 92 mm² · Volume: 48 mm³\nVolume center: X 12.5  Y 4  Z 5 mm"
         );
+        // The volume center can be in empty space and need not be
+        // the midpoint of the enclosing box (15, 10, 6).
+        part.visible = "1110".into();
+        assert!(read(&part).ends_with("Volume center: X 14.166667  Y 8  Z 5.666667 mm"));
         part.visible = "1111".into();
         assert_eq!(
             read(&part),
-            "X 30 × Y 20 × Z 16 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 30  Y 20  Z 16 mm\nSum of 4 solids (overlaps counted per solid)\nArea: 368 mm² · Volume: 192 mm³"
+            "X 30 × Y 20 × Z 16 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 30  Y 20  Z 16 mm\nSum of 4 solids (overlaps counted per solid)\nArea: 368 mm² · Volume: 192 mm³\nVolume center: X 15  Y 10  Z 8 mm"
         );
         part.visible = "".into();
         assert!(part.request(&source, "component-bounds").is_err());
         assert!(part.request(&source, "component-sums").is_err());
+        assert!(part.request(&source, "component-properties").is_err());
         assert_eq!(read(&active), pair);
     }
 
@@ -1356,14 +1388,14 @@ mod tests {
         let translated = fixture.replace("(14.,0.,4.)", "(-14.,-10.,-4.)");
         assert_eq!(
             read("translated.step", translated),
-            "X 25 × Y 13 × Z 6 mm\nMin: X -17  Y -10  Z -4 mm\nMax: X 8  Y 3  Z 2 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
+            "X 25 × Y 13 × Z 6 mm\nMin: X -17  Y -10  Z -4 mm\nMax: X 8  Y 3  Z 2 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³\nVolume center: X -5.75  Y -2.25  Z -1 mm"
         );
         let coincident = fixture
             .replace("(14.,0.,4.)", "(0.,0.,0.)")
             .replace("(1.110223024625E-16,1.,0.)", "(1.,0.,0.)");
         assert_eq!(
             read("coincident.step", coincident),
-            "X 8 × Y 3 × Z 2 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 8  Y 3  Z 2 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
+            "X 8 × Y 3 × Z 2 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 8  Y 3  Z 2 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³\nVolume center: X 4  Y 1.5  Z 1 mm"
         );
         let shells = fixture
             .replace(

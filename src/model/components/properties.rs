@@ -328,11 +328,11 @@ impl Properties {
             let (button, help) = match scope {
                 Scope::Selection => (
                     ui.button("Measure selection"),
-                    "Size and min/max coordinates along the assembly axes for visible components. Area and volume are summed if each is one closed solid. Overlaps count per solid.",
+                    "Size and min/max coordinates along the assembly axes for visible components. If each is one closed solid, also show area, volume and volume center. Overlaps count per solid.",
                 ),
                 Scope::SameName => (
                     ui.button(format!("Measure same name ({})", s.same_name.shown)),
-                    "Measure all visible components with this exact name, even outside the search. They may be different parts. Overlaps count per solid.",
+                    "Measure all visible components with this exact name, even outside the search. They may be different parts. The center is weighted by volume, not material. Overlaps count per solid.",
                 ),
             };
             if button.on_hover_text(help).clicked() {
@@ -496,11 +496,11 @@ mod tests {
         let single = read(Scope::Selection);
         assert_eq!(
             single,
-            "X 8 × Y 3 × Z 2 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 8  Y 3  Z 2 mm\nArea: 92 mm² · Volume: 48 mm³"
+            "X 8 × Y 3 × Z 2 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 8  Y 3  Z 2 mm\nArea: 92 mm² · Volume: 48 mm³\nVolume center: X 4  Y 1.5  Z 1 mm"
         );
         assert_eq!(
             read(Scope::SameName),
-            "X 30 × Y 20 × Z 12 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 30  Y 20  Z 12 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
+            "X 30 × Y 20 × Z 12 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 30  Y 20  Z 12 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³\nVolume center: X 15  Y 10  Z 6 mm"
         );
         assert_eq!(read(Scope::Selection), single);
     }
