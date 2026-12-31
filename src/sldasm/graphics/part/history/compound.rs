@@ -1,9 +1,10 @@
-//! The compound gear has three successive body atoms. Relate each one
+//! The gear and servo block have three successive body atoms. Relate each one
 //! to its extrusion and to the active configuration, not the order of
 //! the history folder or the last edit time.
 use super::{Entry, Stamps, fields, string, uint, word};
 
-pub(in crate::sldasm) struct Gear<'a> {
+pub(in crate::sldasm) struct Compound<'a> {
+    pub block_update: Option<usize>,
     pub path: &'a str,
     pub manager: Vec<u8>,
     pub header: Vec<u8>,
@@ -11,12 +12,58 @@ pub(in crate::sldasm) struct Gear<'a> {
 
 const FLAGS: usize = 0x8040_0080;
 
-impl Gear<'_> {
+// Unlike the gear, the block's document timestamp is later than the
+// last feature edit. Bind it to the Default map and the final cut atom.
+pub(in crate::sldasm) fn block_update(data: &[u8], stamps: &Stamps) -> Option<usize> {
+    let mut data = data.strip_prefix(b"\xff\xff\x01\0\x0e\0moBCModeInfo_c\xff\xfe\xff\0")?;
+    fields(&mut data, &[stamps.created])?;
+    data = data.strip_prefix(b"\xff\xfe\xff\0\0\0\0\0\0\0\x01\0\0\0")?;
+    let default = |data: &mut &[u8]| (string(data)? == "Default").then_some(());
+    for _ in 0..2 {
+        default(&mut data)?;
+        string(&mut data)?; // Material labels, not mass or visibility.
+        fields(&mut data, &[1])?;
+    }
+    default(&mut data)?;
+    fields(&mut data, &[0])?;
+    default(&mut data)?;
+    data = data.strip_prefix(b"\xff\xff\0\0\x0f\0su_CStringArray\0\0")?;
+    let updated = uint(&mut data)?;
+    fields(&mut data, &[1])?;
+    default(&mut data)?;
+    data = data.strip_prefix(b"\xff\xfe\xff\0")?;
+    fields(&mut data, &[0, 4, 1, 1])?;
+    default(&mut data)?;
+    fields(&mut data, &[1, 1, 103])?;
+    if string(&mut data)? != "Cut-Extrude1" {
+        return None;
+    }
+    fields(&mut data, &[1])?;
+    default(&mut data)?;
+    fields(&mut data, &[1, 1, 103, 1, stamps.modified, 1])?;
+    for values in [&[FLAGS, 1][..], &[0, 0xbff0_0000, 1], &[0, 1], &[0]] {
+        default(&mut data)?;
+        fields(&mut data, values)?;
+    }
+    data.is_empty().then_some(updated)
+}
+
+impl Compound<'_> {
+    pub(super) fn last_edit(&self) -> usize {
+        // The block's cut sketch was edited after the cut. In the gear
+        // it was the second boss that changed last.
+        if self.block_update.is_some() { 4 } else { 3 }
+    }
+
     pub(super) fn verify(&self, header: &[u8], stamps: &Stamps, ops: &[Entry]) -> Option<()> {
         let [first, base, second, boss, third, cut] = ops else {
             return None;
         };
-        let edits = [base, first, second, third, cut, boss];
+        let edits = if self.block_update.is_some() {
+            [first, base, second, boss, cut, third]
+        } else {
+            [base, first, second, third, cut, boss]
+        };
         if base.name != "Boss-Extrude1"
             || boss.name != "Boss-Extrude2"
             || cut.name != "Cut-Extrude1"
@@ -41,7 +88,11 @@ impl Gear<'_> {
         }
         fields(&mut h, &[FLAGS])?;
         let saved = uint(&mut h)?;
-        if !h.is_empty() || saved < boss.updated {
+        let last = edits.last()?.updated;
+        if !h.is_empty()
+            || saved < self.block_update.unwrap_or(last)
+            || self.block_update.is_some_and(|update| update <= last)
+        {
             return None;
         }
         let mut tail = header

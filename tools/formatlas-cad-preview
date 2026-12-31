@@ -516,6 +516,22 @@ def gear_history(losses):
         f'{cut[1]}:0 "Boss-Extrude2" (no stored profile loop)')
 
 
+def block_history(losses):
+    # A specific replay diagnostic, not permission to accept changed regions.
+    if [q["code"]["value"]["code"] for q in losses] != [
+            "design.extrude-profile-unchecked", "design.extrude-profile-differs",
+            "design.sketch-helper-left-out", "design.sketch-relation-native"]:
+        return False
+    boss = re.fullmatch(
+        r"1 extrudes pick their whole sketch, whose closed regions the decoder did not compare with "
+        r'the stored profile: (sldprt:model:feature#[0-9]+):1 "Boss-Extrude2" \(a curve the check cannot place\)',
+        losses[0]["message"])
+    return boss is not None and losses[1]["message"] == (
+        "1 extrudes pick their whole sketch, whose closed regions differ from the profile the decoder "
+        f'read from the stored records: {boss[1]}:2 "Cut-Extrude1" (only internal edges inside the '
+        "stored profile, the same solid; dangling curves or curve ends, which close no region)")
+
+
 def imported_notes(losses, *, measure=False):
     expected = ["feature.archive-layout-assumed"]
     if not measure:
@@ -916,7 +932,7 @@ def ring_report(model, step, losses):
 
 
 def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=False, chamfer=False,
-              imported=False, gear=False):
+              imported=False, gear=False, block=False):
     source = report["decode_report"]
     primary = source["identity"]["dialects"]["primary"]
     check = report["check_report"]
@@ -953,6 +969,19 @@ def supported(report, extension="f3d", cache_app=None, *, legacy=False, sketch=F
                     return False
                 decode_policy = SKETCH_SOLID_DECODE[version] | {
                     ("sldprt", "design.extrude-profile-unchecked", "info", "decode_diagnostic"),
+                }
+            if block:
+                if (version != "10000" or not block_history(decode_losses)
+                        or any(model[k] != count for k, count in {
+                            "faces": 20, "surfaces": 20, "edges": 33, "curves": 33, "vertices": 22,
+                            "points": 22, "loops": 27, "coedges": 66, "pcurves": 66,
+                            "procedural_curves": 0, "procedural_surfaces": 0, "design.features": 10,
+                            "design.sketches": 3, "design.sketch_entities": 35, "native.sldprt.features": 29,
+                        }.items())):
+                    return False
+                decode_policy = LEGACY_SKETCH | {
+                    ("sldprt", "design.extrude-profile-unchecked", "info", "decode_diagnostic"),
+                    ("sldprt", "design.extrude-profile-differs", "warning", "decode_diagnostic"),
                 }
             if imported:
                 # Only a candidate: the exact warning target, native modifier,
@@ -1347,7 +1376,83 @@ def gear_sections(faces, body):
         inner = max(tips)
 
 
-def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, imported=False, gear=False):
+def block_sections(faces, body):
+    """Verify four posts and three blind holes on the same rectangular deck."""
+    def close(a, b):
+        return math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)
+
+    left, base, back, right, top, front = tight_bounds(body["bbox"])
+    planes, posts, holes = [], [], []
+    for face in faces:
+        carrier = face["carrier"]
+        params = carrier["parameters"]
+        bounds = tight_bounds(face["measures"]["bbox"])
+        area = display_quantity(face["measures"]["area"], "mm2")
+        if (carrier["placement"]["class"] != "identity"
+                or face["sense"] not in ("forward", "reversed")):
+            raise ValueError(UNSUPPORTED)
+        if carrier["kind"] == "plane":
+            normal = params["normal"]
+            if normal["status"] != "measured" or normal["unit"] != "1":
+                raise ValueError(UNSUPPORTED)
+            sign = 1 if face["sense"] == "forward" else -1
+            planes.append((*bounds, area, *(sign*normal["value"][axis] for axis in "xyz")))
+            continue
+        axis = params["axis_direction"]
+        point = params["axis_point"]
+        if (carrier["kind"] != "cylinder" or axis["status"] != "measured" or axis["unit"] != "1"
+                or point["status"] != "measured" or point["unit"] != "mm"
+                or axis["value"]["x"] != 0 or axis["value"]["z"] != 0 or abs(axis["value"]["y"]) != 1):
+            raise ValueError(UNSUPPORTED)
+        radius = display_quantity(params["radius"], "mm")
+        x, z = point["value"]["x"], point["value"]["z"]
+        lo, hi = bounds[1::3]
+        if (not base < lo < hi <= top or not left < x-radius < x+radius < right
+                or not back < z-radius < z+radius < front or not close(area, math.tau*radius*(hi-lo))
+                or not all(close(a, b) for a, b in zip(bounds, (x-radius, lo, z-radius, x+radius, hi, z+radius)))):
+            raise ValueError(UNSUPPORTED)
+        if face["sense"] == "forward" and hi == top:
+            posts.append((x, z, radius, lo, hi))
+        elif face["sense"] == "reversed" and hi < top and close(z, 0):
+            holes.append((x, z, radius, hi, lo))
+        else:
+            raise ValueError(UNSUPPORTED)
+
+    if len(posts) != 4 or len(holes) != 3:
+        raise ValueError(UNSUPPORTED)
+    px, pz, pr, deck, _ = posts[0]
+    if (not all(close(abs(x), abs(px)) and close(abs(z), abs(pz)) and close(r, pr)
+                for x, z, r, _, _ in posts)
+            or len({(x > 0, z > 0) for x, z, *_ in posts}) != 4
+            or len({bottom for *_, bottom in holes}) != 1):
+        raise ValueError(UNSUPPORTED)
+    width, depth, height = right-left, front-back, deck-base
+    footprint = width*depth
+    volume = footprint*height
+    expected = [(left, base, back, right, base, front, footprint, 0, -1, 0)]
+    for x, sign in ((left, -1), (right, 1)):
+        expected.append((x, base, back, x, deck, front, depth*height, sign, 0, 0))
+    for z, sign in ((back, -1), (front, 1)):
+        expected.append((left, base, z, right, deck, z, width*height, 0, 0, sign))
+    circles = posts + holes
+    for i, (x, z, radius, level, y) in enumerate(circles):
+        if level != deck or any(math.hypot(x-u, z-v) <= radius+r for u, v, r, *_ in circles[:i]):
+            raise ValueError(UNSUPPORTED)
+        cap = math.pi*radius**2
+        footprint -= cap
+        volume += cap*(y-deck)
+        expected.append((x-radius, y, z-radius, x+radius, y, z+radius, cap, 0, 1, 0))
+    expected.append((left, deck, back, right, deck, front, footprint, 0, 1, 0))
+    for box in expected:
+        matches = [p for p in planes if all(close(a, b) for a, b in zip(box, p))]
+        if len(matches) != 1:
+            raise ValueError(UNSUPPORTED)
+        planes.remove(matches[0])
+    if planes or not close(volume, display_quantity(body["volume"], "mm3")):
+        raise ValueError(UNSUPPORTED)
+
+
+def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, imported=False, gear=False, block=False):
     # Only CFB3 Inventor parts are supported. The converter can otherwise
     # accept a truncated last sector when the missing bytes are padding.
     if extension == "ipt" and Path("/input.ipt").stat().st_size % 512:
@@ -1368,7 +1473,7 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
     result = json.loads(report.read_bytes())
     legacy = legacy_body is not None
     if not supported(result, extension, cache_app, legacy=legacy, sketch=sketch, chamfer=chamfer,
-                     imported=imported, gear=gear):
+                     imported=imported, gear=gear, block=block):
         sys.exit(UNSUPPORTED)
     model = result["check_report"]["entity_counts"]
     args = ["/mesh", "--check-solids", str(model["bodies"]), str(model["faces"])]
@@ -1467,6 +1572,8 @@ def preview(extension, *, legacy_body=None, sketch=False, chamfer=False, importe
                 chamfer_carriers(faces["faces"], result)
             if gear:
                 gear_sections(faces["faces"], body)
+            if block:
+                block_sections(faces["faces"], body)
             args.append(body_checks([body]))
             cover = states == 5 and normalized_inventor(result)
             rod = states == 5 and result["export"]["census"]["counts"].get("CONICAL_SURFACE") == 4
@@ -1590,7 +1697,8 @@ def main(args):
     chamfer = flag == "--chamfer-part=11000"
     imported = flag == "--imported-part=10000"
     gear = flag == "--gear-part=10000"
-    legacy = "10000" if imported or gear else "11000" if chamfer else sketch or LEGACY_VERSIONS.get(flag)
+    block = flag == "--block-part=10000"
+    legacy = "10000" if imported or gear or block else "11000" if chamfer else sketch or LEGACY_VERSIONS.get(flag)
     if mode and not (check_display or legacy):
         sys.exit(UNSUPPORTED)
     if __file__ != "/preview.py":
@@ -1654,7 +1762,10 @@ def main(args):
                     sys.exit(UNSUPPORTED)
             # Keep the existing 11000 paths independent. A failed conversion
             # can only request the original display checks, not approve a mesh.
-            if gear:
+            if block:
+                display_properties(measured, legacy_solid=True, sketch=True)
+                preview(operand, legacy_body=measured, block=True)
+            elif gear:
                 display_properties(measured, legacy_solid=True)
                 preview(operand, legacy_body=measured, gear=True)
             elif imported:

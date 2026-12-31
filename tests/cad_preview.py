@@ -345,6 +345,67 @@ class ConversionTests(unittest.TestCase):
             with patch.dict(record, change):
                 self.assertFalse(supported(self.report, "sldprt", legacy=True, gear=True))
 
+    def test_block_profile_notes_must_exclude_a_change_to_the_solid(self):
+        boss = loss("sldprt", "design.extrude-profile-unchecked", "info")
+        cut = loss("sldprt", "design.extrude-profile-differs")
+        boss["message"] = ('1 extrudes pick their whole sketch, whose closed regions the decoder did '
+                           'not compare with the stored profile: sldprt:model:feature#10:1 '
+                           '"Boss-Extrude2" (a curve the check cannot place)')
+        cut["message"] = ('1 extrudes pick their whole sketch, whose closed regions differ from the profile '
+                          'the decoder read from the stored records: sldprt:model:feature#10:2 "Cut-Extrude1" '
+                          '(only internal edges inside the stored profile, the same solid; dangling curves '
+                          'or curve ends, which close no region)')
+        notes = [boss, cut, loss("sldprt", "design.sketch-helper-left-out"),
+                 loss("sldprt", "design.sketch-relation-native")]
+        verify = helper["block_history"]
+        self.assertTrue(verify(notes))
+        for before, after in [("#10:2", "#12:2"), ("#10:2", "#10:1"), ("same", "other"),
+                              ("no region", "a region")]:
+            with patch.dict(cut, message=cut["message"].replace(before, after)):
+                self.assertFalse(verify(notes))
+        self.assertFalse(verify(notes[1:]))
+        self.assertFalse(verify(notes + [cut]))
+
+    def test_block_requires_four_posts_and_three_closed_blind_holes(self):
+        def qty(value, unit):
+            return dict(status="measured", unit=unit, value=value)
+
+        def box(x, y, z, u, v, w):
+            return dict(status="measured", kind="tight", unit="mm",
+                        min=dict(x=x, y=y, z=z), max=dict(x=u, y=v, z=w))
+
+        faces = []
+
+        def plane(bounds, area, normal=(0, 1, 0)):
+            params = dict(normal=qty(dict(zip("xyz", normal)), "1"))
+            faces.append(dict(sense="forward", measures=dict(bbox=bounds, area=qty(area, "mm2")),
+                              carrier=dict(placement={"class": "identity"}, kind="plane", parameters=params)))
+
+        plane(box(-6, 0, -4, 6, 0, 4), 96, (0, -1, 0))
+        plane(box(-6, 5, -4, 6, 5, 4), 96-7*math.pi/4)
+        for sign in (-1, 1):
+            plane(box(6*sign, 0, -4, 6*sign, 5, 4), 40, (sign, 0, 0))
+            plane(box(-6, 0, 4*sign, 6, 5, 4*sign), 60, (0, 0, sign))
+        for x, z in [(4, 3), (4, -3), (-4, 3), (-4, -3), (-2, 0), (0, 0), (2, 0)]:
+            end = 6 if z else 2
+            plane(box(x-.5, end, z-.5, x+.5, end, z+.5), math.pi/4)
+            params = dict(axis_direction=qty(dict(x=0, y=1, z=0), "1"), radius=qty(.5, "mm"),
+                          axis_point=qty(dict(x=x, y=end, z=z), "mm"))
+            measures = dict(bbox=box(x-.5, min(5, end), z-.5, x+.5, max(5, end), z+.5),
+                            area=qty(math.pi*abs(end-5), "mm2"))
+            faces.append(dict(sense="forward" if z else "reversed", measures=measures,
+                              carrier=dict(placement={"class": "identity"}, kind="cylinder", parameters=params)))
+        body = dict(bbox=box(-6, 0, -4, 6, 6, 4), volume=qty(480-5*math.pi/4, "mm3"))
+        verify = helper["block_sections"]
+        verify(faces, body)
+        for record, change in [(body["volume"], dict(value=480)), (faces[0], dict(sense="reversed")),
+                               (faces[-1], dict(sense="forward")), (faces[-2]["measures"], dict(bbox=body["bbox"])),
+                               (faces[7]["carrier"]["parameters"]["radius"], dict(value=.4))]:
+            with patch.dict(record, change), self.assertRaises(ValueError):
+                verify(faces, body)
+        with self.assertRaises(ValueError):
+            verify(faces[:-2] + [faces[14], faces[-1]], body)
+
     def test_compound_gear_requires_both_wheels_and_one_coaxial_cut(self):
         def box(a, b):
             return dict(status="measured", kind="tight", unit="mm",
@@ -1755,6 +1816,13 @@ class DisplayCheckTests(unittest.TestCase):
                 main(args)
                 preview.assert_called_once_with("sldprt", legacy_body=self.report, sketch=True)
                 preview.reset_mock()
+                if version == "10000":
+                    main(["--block-part=10000", "sldprt"])
+                    preview.assert_called_once_with("sldprt", legacy_body=self.report, block=True)
+                    preview.reset_mock()
+                else:
+                    with self.assertRaises(SystemExit):
+                        main(["--block-part=10000", "sldprt"])
                 with self.assertRaises(SystemExit):
                     main(["--sketch-part=" + wrong, "sldprt"])
                 for record, change in [(self.doc, dict(unavailable={"budget": {}})),

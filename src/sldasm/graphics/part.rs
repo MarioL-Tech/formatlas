@@ -32,6 +32,7 @@ pub(crate) fn open(path: &Path, stdin: Stdio) -> LoadResult<(Geometry, &'static 
         Sketch(10000) => ("--sketch-part=10000", 10000),
         Sketch(11000) => ("--sketch-part=11000", 11000),
         Gear10000 => ("--gear-part=10000", 10000),
+        Block10000 => ("--block-part=10000", 10000),
         Chamfer11000 => ("--chamfer-part=11000", 11000),
         Imported10000 => ("--imported-part=10000", 10000),
         Legacy(10000) => ("--legacy-part=10000", 10000),
@@ -82,7 +83,7 @@ pub(in crate::sldasm) fn read_state(
     if (version, count) == (10000, 13) {
         return Some((container::PartLayout::Imported10000, vec![]));
     }
-    let layout = match (version, count) {
+    let mut layout = match (version, count) {
         (10000, 6 | 7) => container::PartLayout::Legacy(version),
         (10000, 8 | 9) | (11000, 11) => container::PartLayout::Sketch(version),
         (10000, 10) => container::PartLayout::Gear10000,
@@ -110,8 +111,16 @@ pub(in crate::sldasm) fn read_state(
         }
         fields(&mut data, &[0, 0, u32::MAX as usize, 0, 0])?;
     } else {
+        let appearance = data.len();
         material_names(&mut data, 12)?;
-        fields(&mut data, &[0, 1, u32::MAX as usize, 0])?;
+        // The block carries the same appearance record in three other
+        // streams. Check those copies and the cut reference separately.
+        if count == 9 && appearance - data.len() == 513 && data.starts_with(&[0; 8]) {
+            fields(&mut data, &[0, 0, u32::MAX as usize, 0])?;
+            layout = container::PartLayout::Block10000;
+        } else {
+            fields(&mut data, &[0, 1, u32::MAX as usize, 0])?;
+        }
     }
     data = data.strip_prefix(b"\xff\xff\x01\0\x1e\0visStateVisualStateAttribute_c")?;
     fields(&mut data, &[1, 1, 6, 1, 0])?;
@@ -207,7 +216,7 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
         .rsplit_once('.')
         .filter(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case("sldprt"))
         .map(|(stem, _)| stem);
-    let mut gear_path = None;
+    let mut compound_path = None;
     let version = match root.attribute("swVersion")? {
         "9000" => 9000,
         "10000" => {
@@ -219,9 +228,9 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
             }
             match model.attribute("swConfigurationFlags")? {
                 "-2143288960" if name == path || (!path.contains(['/', '\\']) && name == stem) => {}
-                // This flag is also used on other layouts. Require the gear's
+                // This flag is also used on other layouts. Require matching
                 // visual, configuration and history records before dispatch.
-                "-2143289216" if name == path => gear_path = Some(path.to_owned()),
+                "-2143289216" if name == path => compound_path = Some(path.to_owned()),
                 _ => return None,
             }
             10000
@@ -253,7 +262,7 @@ fn eligible(xml: &[u8]) -> Option<container::PartStamp> {
             version,
             created,
             modified,
-            gear_path,
+            compound_path,
             sketch_candidate: version == 11000
                 && model.attribute("swConfigurationFlags") == Some("-2143289216")
                 && stem.is_some()

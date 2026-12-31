@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use super::{Document, Feature, Node, ParsingOptions, fields, string, uint, word};
 use crate::sldasm::container::Stamps;
 
-mod gear;
-pub(in crate::sldasm) use gear::Gear;
+mod compound;
+pub(in crate::sldasm) use compound::{Compound, block_update};
 
 struct Entry {
     feature: Feature,
@@ -24,7 +24,7 @@ pub(in crate::sldasm) fn check(
     keywords: &[u8],
     resolved: &[u8],
     stamps: &Stamps,
-    gear: Option<Gear<'_>>,
+    compound: Option<Compound<'_>>,
 ) -> Option<()> {
     // The catalog names the feature kinds, but is not in creation order.
     let doc = Document::parse_with_options(
@@ -67,11 +67,12 @@ pub(in crate::sldasm) fn check(
         return None;
     }
 
-    // Both bosses are also present in the gear's visual state.
-    let sketches = visual
-        .len()
-        .checked_sub(if gear.is_some() { 6 } else { 4 })?;
-    let mut logs = creation_log(header, active, stamps.modified, sketches, gear.as_ref())?;
+    let sketches = if compound.is_some() {
+        3
+    } else {
+        visual.len().checked_sub(4)?
+    };
+    let mut logs = creation_log(header, active, stamps.modified, sketches, compound.as_ref())?;
     let mut refs = visual.iter().rev();
     for (i, Entry { feature, name, .. }) in logs.iter().enumerate().skip(1) {
         let node = catalog.remove(&feature.id)?;
@@ -82,8 +83,14 @@ pub(in crate::sldasm) fn check(
             _ if sketch => "Sketch",
             _ => "Extrusion",
         };
-        let boss = gear.is_some() && (i == SYSTEM + 1 || i == SYSTEM + 3);
-        if gear.is_some() && i >= SYSTEM {
+        let referenced_operation = compound.as_ref().is_some_and(|c| {
+            if c.block_update.is_some() {
+                i == SYSTEM + 5
+            } else {
+                i == SYSTEM + 1 || i == SYSTEM + 3
+            }
+        });
+        if compound.is_some() && i >= SYSTEM {
             // Only the second boss and cut name a child in this catalog.
             let child = (!sketch && i > SYSTEM + 1).then(|| logs[i - 1].feature.id.to_string());
             if node.has_attribute("Profile")
@@ -98,7 +105,8 @@ pub(in crate::sldasm) fn check(
             || (feature.id == 5 && node.attribute("Type")? != "Origin")
             || (i == SYSTEM + 1 && node.attribute("Type")? != "Boss-Extrude")
             || (i >= SYSTEM && i != SYSTEM + 1 && node.attribute("Type").is_some())
-            || ((sketch || boss || (2..=5).contains(&feature.id)) && refs.next()? != feature)
+            || ((sketch || referenced_operation || (2..=5).contains(&feature.id))
+                && refs.next()? != feature)
         {
             return None;
         }
@@ -107,12 +115,16 @@ pub(in crate::sldasm) fn check(
         return None;
     }
     let operations = &mut logs[SYSTEM..];
-    if let Some(gear) = gear {
-        gear.verify(header, stamps, operations)?;
+    if let Some(compound) = compound {
+        compound.verify(header, stamps, operations)?;
         // The list uses last-edit order but identifies each operation by
-        // its original creation stamp. The second boss was edited last.
+        // its original creation stamp.
         operations.sort_by_key(|row| row.updated);
-        resolved_history(resolved, operations, 0x807d, 0x80c8)
+        if compound.block_update.is_some() {
+            resolved_history(resolved, operations, 0x807c, 0x80c7)
+        } else {
+            resolved_history(resolved, operations, 0x807d, 0x80c8)
+        }
     } else {
         let (component, item) = if sketches == 3 {
             (0x807b, 0x80c6)
@@ -128,7 +140,7 @@ fn creation_log(
     active: &[u8],
     modified: usize,
     sketches: usize,
-    gear: Option<&Gear<'_>>,
+    compound: Option<&Compound<'_>>,
 ) -> Option<Vec<Entry>> {
     // Config-0 embeds this header under moPart_c. Only its serialized
     // object handles differ: two additional objects precede the header.
@@ -163,8 +175,8 @@ fn creation_log(
             handle(&mut data, 8)?;
         }
         let events = word(&mut data)?;
-        let edited_boss = gear.is_some() && i == SYSTEM + 3;
-        if (edited_boss && events != 3) || (!edited_boss && !matches!(events, 1 | 2)) {
+        let edited = compound.is_some_and(|c| i == SYSTEM + c.last_edit());
+        if (edited && events != 3) || (!edited && !matches!(events, 1 | 2)) {
             return None;
         }
         if i == 0 {
@@ -184,7 +196,7 @@ fn creation_log(
             let time = uint(&mut data)?;
             if time == 0
                 || string(&mut data)? != "Modified"
-                || (gear.is_some() && i >= SYSTEM && time <= updated)
+                || (compound.is_some() && i >= SYSTEM && time <= updated)
             {
                 return None;
             }
@@ -195,7 +207,7 @@ fn creation_log(
             if id != system_id {
                 return None;
             }
-        } else if id <= previous || (events == 2) != (i - SYSTEM).is_multiple_of(2) {
+        } else if id <= previous || (!edited && (events == 2) != (i - SYSTEM).is_multiple_of(2)) {
             return None;
         }
         previous = id;
@@ -206,19 +218,26 @@ fn creation_log(
         });
     }
     fields(&mut data.get(10..)?, &[modified])?;
-    let last = if let Some(gear) = gear {
+    let last = if let Some(compound) = compound {
         let mut ext = data.get(14..)?.strip_prefix(
             b"\xff\xff\x01\0\x0d\0moExtObject_c\xff\xff\x01\0\x11\0moCStringHandle_c",
         )?;
-        if string(&mut ext)? != gear.path {
+        if string(&mut ext)? != compound.path {
             return None;
         }
-        handle(&mut ext, 80)?;
-        let title = string(&mut ext)?;
-        if ext.len() != 186 || title != gear.path.rsplit(['/', '\\']).next()?.rsplit_once('.')?.0 {
+        let slot = if compound.block_update.is_some() {
+            79
+        } else {
+            80
+        };
+        handle(&mut ext, slot)?;
+        let file = compound.path.rsplit(['/', '\\']).next()?;
+        if string(&mut ext)? != file.rsplit_once('.')?.0 || ext.len() != 186 {
             return None;
         }
-        log[SYSTEM + 3].updated
+        compound
+            .block_update
+            .unwrap_or(log[SYSTEM + compound.last_edit()].updated)
     } else {
         if data.len() != 262 {
             return None;

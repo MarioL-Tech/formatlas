@@ -319,6 +319,24 @@ boss last, matching the edit times. A stored path is compared as text
 only. This check does not need the assembly, approve conflicting
 profiles or enable measurements.
 
+### Servo block with four posts
+
+The version-10000 servo block opens independently as a saved solid.
+Its nine visual records include three sketches and a cut, not the four
+sketches of the BALL-E arm. The cut sketch was edited last. The later
+document update must match both headers and the Default content map,
+which names the final cut and its body. The appearance record must
+match across the visual state, configuration, manager and display cache.
+Formatlas does not open a linked assembly or apply a material.
+
+The converter cannot place one curve when comparing the second boss
+profile. For the cut it reports internal edges that leave the same
+solid and dangling ends that close no region. Only this combination
+is supported here. Formatlas checks the saved rectangular block, four
+equal posts and three blind holes against the original face bounds,
+areas and volume, then checks the transfer of all 20 faces. This is
+not a sketch rebuild and does not enable CAD measurements.
+
 ### Saved solids with incomplete sketch history
 
 Selected single-state layouts can show the saved solid even when a
