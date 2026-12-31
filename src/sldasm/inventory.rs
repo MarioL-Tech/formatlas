@@ -46,9 +46,12 @@ impl Occurrences {
                 "Flexible",
                 "Assembly configuration",
                 "Assembly needs update",
+                "Hidden by row",
+                "Suppressed by row",
             ])
             .map_err(|e| e.to_string())?;
-        for (i, row) in self.rows.into_iter().enumerate() {
+        for (i, row) in self.rows.iter().enumerate() {
+            let (hidden, suppressed) = super::tree::flag_sources(&self.rows, i);
             writer
                 .serialize((
                     i + 1,
@@ -65,6 +68,8 @@ impl Occurrences {
                     row.flexible,
                     &self.configuration,
                     self.stale,
+                    hidden.map(|source| source + 1),
+                    suppressed.map(|source| source + 1),
                 ))
                 .map_err(|e| e.to_string())?;
         }

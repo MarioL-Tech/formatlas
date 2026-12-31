@@ -20,7 +20,9 @@ Each subassembly shows its saved part reference count across all levels,
 including folded and filtered rows. Nested assemblies don't count as parts.
 The branch's hidden and suppressed part counts can overlap.
 Hidden rows are dimmed and suppressed rows struck through.
-The details say **by parent** when a flag comes only from an ancestor.
+If a flag comes from an ancestor, the details identify the nearest
+one that sets it. For example, **Hidden by row #12** means you can
+enter **#12** in Tree to inspect that exact subassembly copy.
 These flags describe the saved references, not display-state overrides
 or a bill of materials. Folding or filtering never changes 3D visibility.
 
@@ -51,6 +53,13 @@ when folded or filtered. Hidden and Suppressed include inherited flags;
 Direct BOM exclusion applies only to that occurrence. These are saved
 reference flags, not the current 3D view. Row and group numbers are not
 stable identifiers across revisions.
+
+The last two saved tree columns, **Hidden by row** and **Suppressed
+by row**, trace each flag separately. A blank means the flag is off.
+The occurrence's own row number means it sets the flag directly,
+even if a parent also sets it. Otherwise the number identifies the
+nearest ancestor that sets it. These numbers refer to the unfiltered
+saved tree, not the Parts list.
 
 To find an exported occurrence, enter **#12** in **Tree** for saved
 tree row 12. Choose **All** if a status filter hides it. In **Parts**,

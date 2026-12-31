@@ -466,34 +466,9 @@ fn components(
             ui.add(egui::Label::new(&row.file).truncate())
                 .on_hover_text(&row.file);
             ui.add(egui::Label::new(format!("Configuration: {}", row.configuration)).truncate());
-            let mut flags = Vec::new();
-            for (active, label) in [
-                (
-                    row.hidden,
-                    if row.inherited_hidden {
-                        "Hidden by parent"
-                    } else {
-                        "Hidden"
-                    },
-                ),
-                (
-                    row.suppressed,
-                    if row.inherited_suppression {
-                        "Suppressed by parent"
-                    } else {
-                        "Suppressed"
-                    },
-                ),
-                (row.excluded, "Excluded from BOM"),
-                (row.virtual_part, "Virtual"),
-                (row.flexible, "Flexible"),
-            ] {
-                if active {
-                    flags.push(label);
-                }
-            }
+            let flags = reference_flags(rows, i);
             if !flags.is_empty() {
-                ui.weak(flags.join(" · "));
+                ui.weak(flags);
             }
         });
     }
@@ -540,6 +515,31 @@ fn components(
         }
     });
     false
+}
+
+fn reference_flags(rows: &[tree::Row], index: usize) -> String {
+    let row = &rows[index];
+    let (hidden, suppressed) = tree::flag_sources(rows, index);
+    let mut flags = Vec::new();
+    for (source, label) in [(hidden, "Hidden"), (suppressed, "Suppressed")] {
+        if let Some(i) = source {
+            flags.push(if i == index {
+                label.to_owned()
+            } else {
+                format!("{label} by row #{}", i + 1)
+            });
+        }
+    }
+    for (active, label) in [
+        (row.excluded, "Excluded from BOM"),
+        (row.virtual_part, "Virtual"),
+        (row.flexible, "Flexible"),
+    ] {
+        if active {
+            flags.push(label.to_owned());
+        }
+    }
+    flags.join(" · ")
 }
 
 fn instance_label(row: &tree::Row, name: &str) -> RichText {
