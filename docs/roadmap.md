@@ -2226,6 +2226,16 @@ passed 103 Rust, 20 Python and 23 native tests.
   direct exclusions. These are saved references, not 3D visibility.
   All 414 package tests and 110 loader jobs passed. Dialog interaction
   still needs graphical verification.
+- **CAD-12 — SOLIDWORKS saved flag sources (#218):** Structure → Tree
+  identifies the exact row that passes down a Hidden or Suppressed
+  flag. The saved tree CSV appends both row numbers; a direct flag
+  points to the occurrence itself. Checked all 16 columns and detail
+  labels against XML. The 24 saved inventories had 375 rows but only
+  direct flags. Another 20 generated inventories covered 33,510 rows,
+  including 38,368 inherited flags and 18,602 rows with different
+  sources for the two flags. The previous 14 columns were byte-identical.
+  All 125 background loader results held. Package: 268 Rust and 290
+  Python tests. No window or dialog check during desktop recovery.
 - **CAD-12 — SOLIDWORKS Parts CSV (#117):** Files → Export writes the
   full saved list, even from a filtered view. Reopened 24 exports in
   the CSV parser and verified byte-identical serialization. Compared
