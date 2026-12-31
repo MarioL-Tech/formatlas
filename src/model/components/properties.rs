@@ -328,7 +328,7 @@ impl Properties {
             let (button, help) = match scope {
                 Scope::Selection => (
                     ui.button("Measure selection"),
-                    "Assembly XYZ bounds for visible components. Area and volume are summed if each is one closed solid. Overlaps count per solid.",
+                    "Size and min/max coordinates along the assembly axes for visible components. Area and volume are summed if each is one closed solid. Overlaps count per solid.",
                 ),
                 Scope::SameName => (
                     ui.button(format!("Measure same name ({})", s.same_name.shown)),
@@ -494,10 +494,13 @@ mod tests {
                 .unwrap()
         };
         let single = read(Scope::Selection);
-        assert_eq!(single, "X 8 × Y 3 × Z 2 mm\nArea: 92 mm² · Volume: 48 mm³");
+        assert_eq!(
+            single,
+            "X 8 × Y 3 × Z 2 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 8  Y 3  Z 2 mm\nArea: 92 mm² · Volume: 48 mm³"
+        );
         assert_eq!(
             read(Scope::SameName),
-            "X 30 × Y 20 × Z 12 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
+            "X 30 × Y 20 × Z 12 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 30  Y 20  Z 12 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
         );
         assert_eq!(read(Scope::Selection), single);
     }

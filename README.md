@@ -181,9 +181,13 @@ share an exact name, select one and choose **Measure same name** to
 include them all, even outside the search. Neither action isolates parts
 or changes your current measurement.
 
-Both actions report the size along the assembly axes for visible members
-only, plus area and volume when each visible component contains one valid
-closed solid. For multiple components these are **sums, not a union**:
+Both actions report the size and **Min** and **Max** coordinates along
+the STEP assembly axes for visible members only. These are opposite
+corners of the bounding box, not necessarily points on a part. They use
+the assembly origin, not the center of the view.
+
+You also get area and volume when each visible component contains one
+valid closed solid. For multiple components these are **sums, not a union**:
 each placement counts, including overlaps and contact surfaces. If any
 member fails validation, no partial sum is shown. Measurements pause
 during sectioning and explosion. Saved mesh previews show the tree
