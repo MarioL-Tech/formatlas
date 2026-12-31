@@ -3480,6 +3480,35 @@ passed 103 Rust, 20 Python and 23 native tests.
     values, 68,785 broke agreement and 13,631 broke the diagnostic
     encoding or field count. Edits to 6,579 other dwords preserved
     the comparison. This does not verify the entire record.
+- **CAD-12 — Creo surface chains across sections (offline):** the
+  22 unequal counts above are not evidence of missing graphics by
+  themselves. Two header scans agreed on 5,966 VisibGeom and 717
+  ActDatums surface records in the 36 parts. Following the links
+  between records with boundary byte zero, in both sections, gave
+  a unique longest chain per file. Its **ID set** matched the longest
+  GPU list in all 36 files (5,934 entries). Only 15 matched in order;
+  3,270 individual positions differed.
+  - The chains include 121 type-36 cylinder headers in ActDatums,
+    across all 14 parts with longer GPU lists and four with shorter
+    lists. Of these, 104 follow a VisibGeom surface and 17 follow
+    another ActDatums surface. Conversely, 122 VisibGeom records had
+    other boundary bytes and 31 more belonged to 15 shorter chains
+    in six files. This is not a rule for discarding those records.
+  - On bar 0 the chain runs 121 → 124 → **127** → 129. Face 127 is
+    in ActDatums; its four curve links in VisibGeom close in order
+    122 → 128 → 125 → 130 → 122. On that bar and four fan parts,
+    checked 96 paired curves, 48 loops and 42 owners, 19 in ActDatums.
+    In three fan parts, link checks left two possible readings for
+    each of six curve suffixes. The feature's separate geometric
+    object lists distinguished them. Rejected 2,448 changed owners
+    and 6,576 changed successors in the decoded curve tables.
+  - All 1,928 single-bit changes to the 121 encoded next pointers
+    broke framing or the chain comparison, as did changing each
+    boundary byte to one. All 121 orientation flips and 121 coordinated
+    chain reorders **preserved** membership. These are isolated section
+    and record checks, not whole-file admission tests. No proof of
+    effective visibility, trim geometry or tessellation. Still gallery
+    only.
 - **CAD-12 — Creo FTC-11 native contours (offline):** read the
   VisibGeom surface and curve records independently of graphics order.
   Creo 4 and 10 give the same 14 surface frames and 32 paired curve
