@@ -1,5 +1,5 @@
 //! Saved Structure snapshots, independent of filters or mesh visibility.
-use super::tree::{Row, Tree};
+use super::tree::{References, Row, Tree};
 use crate::{export::csv_text as text, loaders::LoadResult};
 
 pub(crate) struct Occurrences {
@@ -86,9 +86,7 @@ pub(crate) struct Inventory {
 struct Group {
     file: String,
     configuration: String,
-    references: usize,
-    hidden: usize,
-    suppressed: usize,
+    references: References,
     excluded: usize,
     virtual_parts: usize,
 }
@@ -104,9 +102,7 @@ impl Inventory {
                 Group {
                     file: text(&row.file),
                     configuration: text(&row.configuration),
-                    references: part.copies.len(),
-                    hidden: copies.clone().filter(|r| r.hidden).count(),
-                    suppressed: part.suppressed,
+                    references: part.references,
                     excluded: copies.clone().filter(|r| r.excluded).count(),
                     virtual_parts: copies.filter(|r| r.virtual_part).count(),
                 }
@@ -135,6 +131,8 @@ impl Inventory {
                 "Virtual",
                 "Assembly configuration",
                 "Assembly needs update",
+                "Hidden and suppressed",
+                "Neither hidden nor suppressed",
             ])
             .map_err(|e| e.to_string())?;
         for (i, group) in self.groups.into_iter().enumerate() {
@@ -143,13 +141,15 @@ impl Inventory {
                     i + 1,
                     group.file,
                     group.configuration,
-                    group.references,
-                    group.hidden,
-                    group.suppressed,
+                    group.references.total,
+                    group.references.hidden,
+                    group.references.suppressed,
                     group.excluded,
                     group.virtual_parts,
                     &self.configuration,
                     self.stale,
+                    group.references.both,
+                    group.references.neither(),
                 ))
                 .map_err(|e| e.to_string())?;
         }
@@ -166,9 +166,12 @@ impl Inventory {
             groups: vec![Group {
                 file: text("A, \"B\".SLDPRT"),
                 configuration: text("=1"),
-                references: 3,
-                hidden: 2,
-                suppressed: 1,
+                references: References {
+                    total: 3,
+                    hidden: 2,
+                    suppressed: 1,
+                    both: 1,
+                },
                 excluded: 1,
                 virtual_parts: 0,
             }],

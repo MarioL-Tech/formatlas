@@ -18,7 +18,6 @@ and saved flags. Hover over the selected name for its path. **Parent**
 selects the containing subassembly, not another copy with the same name.
 Each subassembly shows its saved part reference count across all levels,
 including folded and filtered rows. Nested assemblies don't count as parts.
-The branch's hidden and suppressed part counts can overlap.
 Hidden rows are dimmed and suppressed rows struck through.
 If a flag comes from an ancestor, the details identify the nearest
 one that sets it. For example, **Hidden by row #12** means you can
@@ -33,12 +32,21 @@ Subassemblies contribute their children, not an extra part. The most
 frequent parts appear first. Totals include hidden, suppressed, virtual
 and BOM-excluded references. They are **not** manufacturing quantities.
 
+If any part is hidden or suppressed, the selected branch or Parts group
+shows how many copies have **Both** flags or **Neither**. For example,
+suppose two of three copies are hidden and one is suppressed. If a
+hidden copy is also suppressed, **Both** and **Neither** each show 1.
+If the third copy is suppressed instead, both counts are 0.
+
 Use **Files → Export…** in Structure or 3D to save the complete Parts
 list as a new UTF-8 CSV. The export uses the open tab's saved inventory,
 not the current search, visibility or selection. Group numbers identify
 rows in this Parts list. The CSV includes part filenames without folders,
 part and assembly configurations and the assembly's needs-update flag.
 Hidden and suppressed counts include flags inherited from parents.
+The last two columns, **Hidden and suppressed** and **Neither hidden
+nor suppressed**, count the overlap and the copies with neither flag.
+A copy without either flag can still be hidden in the 3D view.
 Direct BOM exclusions count only flags on the part references themselves.
 The counts can overlap; don't subtract them to calculate order quantities.
 Labels starting with spreadsheet formula markers are prefixed with an

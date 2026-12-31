@@ -455,13 +455,7 @@ fn components(
                     .on_hover_text(
                         "Entire branch, including folded and filtered copies. Not a BOM.",
                     );
-                if counts.hidden > 0 || counts.suppressed > 0 {
-                    ui.weak(format!(
-                        "Hidden: {} · Suppressed: {}",
-                        counts.hidden, counts.suppressed
-                    ))
-                    .on_hover_text("Includes inherited flags. A part can have both.");
-                }
+                reference_counts(ui, counts);
             }
             ui.add(egui::Label::new(&row.file).truncate())
                 .on_hover_text(&row.file);
@@ -515,6 +509,18 @@ fn components(
         }
     });
     false
+}
+
+fn reference_counts(ui: &mut egui::Ui, counts: tree::References) {
+    if counts.hidden > 0 || counts.suppressed > 0 {
+        ui.weak(format!(
+            "Hidden: {} · Suppressed: {}\nBoth: {} · Neither: {}",
+            counts.hidden, counts.suppressed, counts.both, counts.neither()
+        ))
+        .on_hover_text(
+            "Includes inherited flags. Copies with both flags count toward both totals. These flags do not determine 3D visibility.",
+        );
+    }
 }
 
 fn reference_flags(rows: &[tree::Row], index: usize) -> String {

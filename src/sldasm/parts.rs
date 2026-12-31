@@ -57,9 +57,7 @@ fn details(
             .on_hover_text(&row.file);
         ui.add(egui::Label::new(format!("Configuration: {}", row.configuration)).truncate())
             .on_hover_text(&row.configuration);
-        if part.suppressed > 0 {
-            ui.weak(format!("{} of {count} suppressed", part.suppressed));
-        }
+        super::reference_counts(ui, part.references);
     });
     (selected, jump)
 }
