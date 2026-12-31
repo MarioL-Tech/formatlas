@@ -453,6 +453,28 @@ controls have 30-byte settings with just `0x8007`, so the size alone
 does not identify the view layout. No wider admission or visibility
 inference; both shafts remain refused.
 
+**Inventor cache revision cross-check (offline only).** The separate
+`CacheGraphics` document summary contains a named `SCHEMA_REV`
+integer. Of 80 public assemblies, 11 lacked the entire cache
+and two had different scene framing. On the 17 readable revision-35
+scenes, all 2,809 ordinary effects ended in `01` and five zero bytes.
+On 21 revision-36 scenes, all 2,144 ended in `01` and six zero bytes;
+127 nested texture passes had a separate ending. Checked draw counts
+and consumed the complete vertex and index buffers by descriptor on
+these 38 scenes. This is not a full geometry or ownership check.
+Eleven of 29 revision-38/39 scenes had short records or other endings
+under the same scan. Do not extrapolate the revision rule to them.
+
+Cases 8 and 14 both report revision 36, as does `Bearing1.iam`
+(case 4). That bearing first fails the name check: its only fallback
+label contains a slash. A diagnostic placeholder reached the same
+trailer refusal. All three share the exact view settings of case 1,
+which has no graphics cache. Across 35 framed view samples, one array
+was empty; in the other 34, clearing the high bit of each nonzero
+word and adding the results gave the array length minus one. This
+does not identify the owners or visibility of those entries. No
+reader change, label substitution or new preview shipped.
+
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
 file loader under their original names and mixed-case aliases (138 jobs).
