@@ -276,12 +276,14 @@ No native dimensions, appearance reconstruction or external files.
 
 ### Symmetric version-10000 and version-11000 parts
 
-Some older parts have two equal principal moments of inertia. Their
-individual principal axes in that plane are undefined, but the saved
+Some older parts have two equal principal second moments of volume.
+Their individual axes in that plane are undefined, but the saved
 geometry and placement don't depend on those directions. Formatlas can
 show a checked solid conversion when those two directions are the only
-unavailable properties. It still requires a single current Default
-configuration and matching XML, model and display stamps.
+unavailable properties. The decoder can also withhold axes when the
+moments are unequal but close relative to its error estimate. That
+alone does not qualify a part. Formatlas still requires a single
+current Default configuration and matching XML, model and display stamps.
 
 For version 10000 the viewer also verifies the header, file and model
 references, and the complete single-state record for

@@ -373,6 +373,20 @@ two directions undefined, but these moments are not equal. Moving
 the atypical tooth to any of six other stations preserves area and
 volume while shifting the centroid by more than 0.0005 mm.
 
+**SOLIDWORKS shaft with an end flat (offline, still refused).**
+The two sketches and all five native vertices agree with an 11 mm
+shaft of radius 0.65 mm, cut back to X = 0.35 mm over the last 2 mm.
+Subtracting a circular segment and independently integrating the two
+remaining sections reproduced the volume (14.137110 mm³), centroid
+and central second moments. All five analytic face areas matched.
+The two lower moments differ by 0.087703 mm⁵, below the decoder's
+0.145938 mm⁵ separation threshold including uncertainty. It therefore
+withholds two axes, **not** because the moments are equal. The cut also
+produces a nonzero XY product (−1.018220 mm⁵). Mirroring the flat,
+moving it to the other end or doing both preserves all three principal
+moments but changes the centroid by at least 0.03099 mm. Keep the
+equal-moment gate; the standalone part does not qualify.
+
 **SOLIDWORKS [three-sketch servo arm](solidworks.md#saved-solids-with-incomplete-sketch-history)
 (#212, non-graphical).** One of 73 public SLDPRTs changed from
 refusal to a checked conversion: 21 now open, 52 refuse. All 20
