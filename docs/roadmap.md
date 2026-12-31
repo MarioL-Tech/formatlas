@@ -3509,6 +3509,38 @@ passed 103 Rust, 20 Python and 23 native tests.
     and record checks, not whole-file admission tests. No proof of
     effective visibility, trim geometry or tessellation. Still gallery
     only.
+- **CAD-12 — Creo cross-section geometry (offline):** for bar 0 and
+  the four fan parts above, decoding the four-coordinate station
+  arrays from the start located the owner fields without using the
+  object lists. This agreed with the earlier join on all 96 curves,
+  including the 18 ambiguous suffixes. The 42 surface charts (16
+  planes and 26 cylinders) include all 19 ActDatums cylinders. Both
+  sides of 918 stations agreed within 3e−15 in stored coordinates.
+  Matching directed parameter endpoints recovered 192 links, 48
+  loops and 64 three-way corners. Three outline scalars on the
+  20-face part remain uninterpreted.
+  - Checked cap areas from chords and signed circular segments
+    against two contour integrals using only the side faces for the
+    profile. Bar 0 is a radius-5, length-50 cylinder. Its calculated
+    volume and area agree with the saved report within 1e−14 relative
+    error. Its principal system names millimetres. All four fan parts
+    instead name **Inch lbm Second**. Diagnostic cadmpeg 0.7.11
+    output labels all five documents in millimetres. Do not assign
+    scale to native coordinates from that label alone.
+  - Three annular parts have no saved mass report and zero calculated
+    volume and area fields. On the 20-face part, the reconstructed
+    volume is 0.003012548700 and area 0.308933413 in source units
+    cubed and squared. The report fields repeat in BasicText and
+    LargeText and exceed these by about 332 and 248 ppm respectively.
+    Holding the profile fixed, they imply different thicknesses
+    (0.0250083 and 0.0250282 versus 0.025). The discrepancy remains
+    unresolved. These checks do not establish which result is current.
+  - Detected 7,344 signed parameter edits, 674 adjacent sample swaps,
+    504 frame changes and 26 radius changes. Position alone missed
+    64 owner substitutions. Uniform angular spacing on the 52 sampled
+    arcs caught all 726 single interior omissions, but 94 evenly
+    thinned sequences still passed and retained the analytic totals.
+    No production reader, tolerance or measurement change.
 - **CAD-12 — Creo FTC-11 native contours (offline):** read the
   VisibGeom surface and curve records independently of graphics order.
   Creo 4 and 10 give the same 14 surface frames and 32 paired curve
@@ -3533,6 +3565,17 @@ passed 103 Rust, 20 Python and 23 native tests.
     swaps but not 360 individual interior omissions. No substitute
     curves, new tolerance, display decoding or visibility inference.
     Creo remains gallery-only.
+  - A separate half-turn check on both FTC-11 saves paired the 32
+    curves using only rotated endpoints and surface types. Matching
+    traversal signs exchanges the two sides on six of the 16 pairs.
+    The face pairing preserves all 64 successors and fixes planes
+    275 and 278. All 848 lifted positions per save match their rotated
+    counterparts within 1.4e−12 mm, including the inward deviations.
+    The check catches all 360 individual omissions and 360 adjacent
+    duplications per save, but **all 180 corresponding paired
+    omissions pass**. The eight planar boundaries have nonuniform
+    angular steps; the preceding five-part spacing check does not
+    apply. Symmetry is not proof of complete or coincident trims.
 - **CAD-12 — Creo 9 display and selection boxes (offline):** the two
   BasicData outlines match each other on bars 1–6, but they are not
   the preceding segment boxes. Expanding each end of the VisibGeom
