@@ -368,6 +368,16 @@ assembly records. It checks that the saved placements align the insert
 centres and oppose their axes, without deriving placements from mates.
 The same checks on duplicate texture draws and indexed seams apply.
 
+The five-part winding handle has a fixed arm, two spindles and two
+grips. Each copy can be selected independently. Formatlas checks the
+four insert centres and all eight circular rims against the saved
+placements and triangles. The spindle axes align with the arm's insert
+axes; the grip axes oppose their spindle axes. The two grips use body
+15, not the arm's body number. The reader checks the local body boxes
+and their expansion under rotation. Four extra material passes draw
+the same meshes again. Formatlas shows each surface once, without
+textures, and never opens a linked file.
+
 One untextured layout uses the Japanese Default view (`既定`) with a
 camera and empty settings. It has four placed parts, including two
 instances of the same prototype. Each of the three moving parts must
@@ -464,6 +474,12 @@ show 4,656 and 7,314 triangles. Each has a second material pass on the
 same 114 bearing-housing triangles. All five placed meshes matched the
 oriented triangles from four separate part files. This does not enable
 the nested reel assembly.
+
+The same repository's `Winding-Handle.iam` opens with 16,600 triangles:
+364 on the arm, 310 per spindle and 7,808 per grip. One narrow triangle
+per grip disagrees with a saved smooth normal. Both copies retain the
+original triangle and normals. This is the assembly's own saved display,
+not a reconstruction or a source for dimensions.
 
 Two [HaptHexa sensor board saves](https://github.com/tmcit-caolab/hapthexa_hardware/tree/f3c2eb3ed8b34da0b37aa20f55f0ef3abed68e67/2019_R1/Inventor/Tibia)
 share a document ID and placements, but display 2,024 and 1,208

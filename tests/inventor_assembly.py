@@ -383,7 +383,7 @@ class AssemblyTests(unittest.TestCase):
                    bytes(4)+b"\3\0"+bytes(112)+b"\1",
                    bytes(4)+b"\4\0"+ints(1, 6)+b"\5\x80"+bytes(10)]
 
-        def verify(values, selected="Default", tail=b"", *, planar=False):
+        def verify(values, selected="Default", tail=b"", *, planar=False, winding=False):
             data, rows = b"", []
             for i, value in enumerate(values):
                 data += ints(0x100+i)
@@ -402,7 +402,7 @@ class AssemblyTests(unittest.TestCase):
                 def openstream(self, path):
                     return io.BytesIO(bytes(16)+b"\x04\x01"+zlib.compress(data))
 
-            iam.compact_view(Storage(), native, planar=planar)
+            iam.compact_view(Storage(), native, planar=planar, winding=winding)
 
         verify(records)
         for i, offset in [(0, -2), (1, 44), (2, -1), (3, -1)]:
@@ -415,6 +415,16 @@ class AssemblyTests(unittest.TestCase):
             verify(records, "Master")
         with self.assertRaises(ValueError):
             verify(records, tail=b"\0")
+
+        view.update(suffix_len=14, suffix_sha256=hashlib.sha256(records[1][-14:]).hexdigest())
+        handle = records[:3]+[bytes(4)+b"\4\0"+ints(1, 9)+b"\10\x80"+bytes(16)]
+        verify(handle, winding=True)
+        with self.assertRaises(ValueError):
+            verify(handle)
+        with self.assertRaises(ValueError):
+            verify(records, winding=True)
+        with self.assertRaises(ValueError):
+            verify(handle[:3]+[handle[3][:-2]+b"\1\0"], winding=True)
 
         view["name"] = "既定"
         localized = [row.replace(default, iam.tag("既定")) for row in records]
@@ -482,6 +492,55 @@ class AssemblyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 iam.compact_inserts(native, parts)
             item[field] = old
+
+    def test_winding_inserts_bind_each_grip_to_its_own_spindle(self):
+        rotation = (0., 0., 1., 0., 0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 0., 1.)
+        parts = {k: ("Part", k, rotation if k in (3, 5) else iam.IDENTITY, ()) for k in iam.WINDING_KEYS}
+        grounds = [dict(record_ordinal=k, segment_token="a", flags=0x2000200 if k == 2 else 512)
+                   for k in parts]
+        instances = [dict(occurrence_id=k, related_references=[0x80000001+k]) for k in parts]
+
+        def side(key, sign):
+            normal = [sign, 0, 0] if key in (3, 5) else [0, 0, sign]
+            circle = dict(kind="circle", centre=[0, 0, 0], normal=normal, radius=1)
+            return dict(path=[key], occurrence_ordinal=key, occurrence_reference=0x80000001+key, geometry=circle)
+
+        joints = [dict(kind=5, segment_token="a", suppressed=False, status=0, bits=0,
+                       flags=0x1800200 if b == 2 else 0x1c00200,
+                       holders=[dict(role=3, value=0, nominal=0)],
+                       sides=[side(a, 1 if b == 2 else -1), side(b, -1)])
+                  for a, b in [(3, 2), (5, 2), (8, 5), (7, 3)]]
+        native = dict(am_dc_constraints=joints, assembly_groundings=grounds, assembly_occurrences=instances)
+        iam.compact_inserts(native, parts, winding=True)
+        self.assertEqual([[r[2] for r in part[3]] for part in parts.values()], [[2, 2], [0, 0], [0, 0], [2], [2]])
+        with self.assertRaises(ValueError):
+            iam.compact_inserts(native, parts)
+        for item, field, bad in [(joints[0], "flags", 0x1c00200), (joints[3], "flags", 0x1800200),
+                                 (instances[0], "related_references", [0x80000004]),
+                                 (joints[2]["sides"][0]["geometry"], "normal", [0, 0, 1]),
+                                 (joints[3], "sides", [side(7, -1), side(5, -1)])]:
+            old, item[field] = item[field], bad
+            with self.assertRaises(ValueError):
+                iam.compact_inserts(native, parts, winding=True)
+            item[field] = old
+
+    def test_winding_spindle_rim_is_perpendicular_to_local_x(self):
+        ring = [(2, math.cos(i*math.tau/16), math.sin(i*math.tau/16)) for i in range(16)]
+        edges = set(zip(ring, ring[1:]+ring[:1]))
+        iam.check_rim(edges, (2, 0, 0), 1, axis=0)
+        with self.assertRaises(ValueError):
+            iam.check_rim(edges, (2, 0, 0), 1)
+        edges.pop()
+        with self.assertRaises(ValueError):
+            iam.check_rim(edges, (2, 0, 0), 1, axis=0)
+
+    def test_winding_bounds_round_trip_only_expands_rotated_axes(self):
+        box = (-1., -2., 0., 3., 4., 1.)
+        raw = bytes(122)+struct.pack("<6d", *box)
+        self.assertEqual(flat.winding_bounds(raw, iam.IDENTITY), box)
+        c = math.sqrt(0.5)
+        pose = (c, -c, 0., 2., c, c, 0., 3., 0., 0., 1., 4., 0., 0., 0., 1.)
+        self.assertEqual(flat.winding_bounds(raw, pose), (-4., -4., 0., 6., 6., 1.))
 
     def test_optional_texture_only_accepts_a_complete_leading_frame(self):
         names = ("stream_mesh_000", "world")
@@ -551,6 +610,40 @@ class AssemblyTests(unittest.TestCase):
         self.assertEqual(reader.used, 304)
         with self.assertRaises(ValueError):
             iam.Scene(data, buff[:152]*2, True, texture="key_dds").group(iam.IDENTITY, "part", False)
+
+    def test_winding_material_pass_repeats_a_mesh_not_a_new_surface(self):
+        def draw(i, mesh, *, repeat=False):
+            pose = matrix(iam.IDENTITY)
+            data = node(iam.SUB, 100+i)+b"\1"+pose+bytes(5)+b"\1"+iam.tag("RenderItem")+pose
+            data += b"\1"+node("SimpleMesh", mesh)+b"\1"+node("AdvancedMaterialEffectInstance", 200+i)
+            data += bytes(80)
+            if not repeat:
+                return data+b"\1"+bytes(6)
+            if i == 2:
+                data += 2*iam.tag("OGS.Devices.ASimpleTexture")+iam.tag("key_dds")
+            return data+b"\1\1\2"+bytes(5)+iam.tag(iam.NESTED_END)
+
+        def nested(i, mesh):
+            return (node(iam.NESTED, 300+i)+b"\1"+matrix(iam.IDENTITY)+bytes(5)
+                    + draw(i, mesh)+draw(i+1, mesh, repeat=True))
+
+        def read(data, winding=True):
+            reader = iam.Scene(node("ARenderList", 1)+ints(5, 1)+data, b"", False,
+                               texture="key_dds", winding=winding)
+            for key in range(2, 6):
+                reader.meshes[f"{key:016X}".encode("utf-16le")] = ("p", False, None)
+            return reader.group(iam.IDENTITY, "p", False)
+
+        first, middle, last = nested(1, 2), draw(3, 3), nested(4, 4)
+        end = iam.tag(iam.EDGES)
+        self.assertEqual(len(read(first+middle+last+end)), 3)
+        with self.assertRaises(ValueError):
+            read(first+middle+last+end, winding=False)
+        for data in [first+last, first+middle+last.replace(draw(5, 4, repeat=True), draw(5, 5, repeat=True)),
+                     first+middle+last.replace(iam.tag(iam.NESTED_END), b""),
+                     first+middle+last.replace(bytes(80), iam.tag("key_dds")+bytes(80))]:
+            with self.assertRaises(ValueError):
+                read(data+end)
 
     def test_indexed_surface_preserves_seams_but_rejects_bad_winding(self):
         _, _, _, buff, _ = scene()
