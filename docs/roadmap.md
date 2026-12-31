@@ -1597,6 +1597,25 @@ Keep measurement pins temporary and tab-local by default.
   depth 32, including 1,776 selection property comparisons. All 125
   loader outcomes held. Package: 253 Rust and 274 Python tests.
   No export dialog test during recovery.
+- **CAD-11 — [STEP volume center](https://github.com/MarioL-Tech/formatlas/pull/230):**
+  Measure selection and Measure same name weight each visible solid's
+  placed center by its volume, including coincident copies. Not a union,
+  density calculation or box midpoint. Require one valid closed solid per
+  component and a finite result inside the selected bounds. Open shells
+  still get bounds only. Use the matching STEP helper: the previous one
+  rejects the new masked command. No extra import or preview measurements.
+  - Checked 523 centers against analytic results, including unequal volumes,
+    nested rotations, distant origins, four SI units and 4,500 cylinders.
+    Eight mixed solid/shell selections refused totals. Compared 3,717
+    earlier command responses unchanged. Direct Open Cascade checks on
+    boxes, cylinders, cones and spheres covered 72 masks. Detected missing
+    and double placement, equal weighting and incorrect reuse on reversed,
+    scaled and reflected copies.
+  - Component jobs checked 88 same-name centers, 28 shell results and
+    48 late replies. Separate same-label cases checked 11 sums, seven
+    shell refusals and eight selections across 4,500 cylinders. All 125
+    broader loader outcomes held. Passed 40 native tests and 274 Rust
+    and 302 Python package tests. Desktop layout remains unchecked.
 - **CAD-11 — [STEP selection coordinates](https://github.com/MarioL-Tech/formatlas/pull/227):**
   Measure selection and Measure same name show the minimum and maximum
   along each assembly axis, not the normalized view coordinates. Use
