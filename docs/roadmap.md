@@ -3416,8 +3416,8 @@ passed 103 Rust, 20 Python and 23 native tests.
     11898 under sketch 6343 rather than directly. Matched 278 nonblank
     entity/key pairs to the feature definitions. All 18 paired axis
     ID/key exchanges preserved individual keys but broke the ordered
-    join. A one-bit change per word was detected in 986 of 1,150
-    positions; a 164-word sketch lane remains unchecked.
+    join. The initial check detected a one-bit change in 986 of
+    1,150 positions, leaving the sketch values below unexplained.
   - The counted arrays consumed all 41 distinct samples. The same key
     interpretation matched all nonblank pairs in 20, was incomplete
     in 11 and had no feature-table comparison in ten. Among 31 parsed
@@ -3425,6 +3425,26 @@ passed 103 Rust, 20 Python and 23 native tests.
     gaps ranged from 1 to 420. Changing FTC-08's high value to 22,393,
     22,403, 22,405 or 23,000 preserved the entire entity/key join.
     The result roster cannot validate that field. No gate changed.
+- **CATIA FTC-08 sketch report numbers (offline).** All 164 remaining
+  words match the named `ReportName` fields of the corresponding
+  sketch elements in CATPrtCont. They are not positions or unique IDs:
+  the two children of projected set 11898 both report 3. The feature
+  lists reproduce element order. Eight more points with report numbers
+  belong to eight Hole-owned sketches outside this roster.
+  - The combined check detected a low-bit change at every one of the
+    1,150 word positions. It also caught all 5,248 individual report
+    bit changes in the roster and 1,424 in the encoded feature values.
+    Swapping two complete element/key/report triples within a sketch
+    preserved all individual matches but broke list order in all 3,793
+    cases. Changing both copies of element 6668's number from 2 to 1
+    still passed. Agreement does not establish historical correctness.
+  - Across 41 distinct files, nine had no entries. All 1,811 values in
+    the other 32 matched, including 33 with an extra field-type byte.
+    Four tables had one ambiguous unrelated row each. Compared only
+    rows where the least and greatest ordered ID assignments agreed
+    on both ID and offset, without assuming the table high. This checks
+    report numbers, not every key, effective visibility or continuous
+    trims. FTC-08 remains refused.
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
   the final CGM allocation, four planes, two half-cylinders, 12 edges
