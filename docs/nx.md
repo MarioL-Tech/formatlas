@@ -50,6 +50,15 @@ and measurements.
   trim curves, persistent face IDs or which Parasolid deltas apply.
   Unselected plain body images are not substitutes for the display
   or the partition.
+- Check the partition's straight, circular and elliptical edges against
+  their endpoints. In both seam graphs, straight paths must stay on the
+  finite segment. For arcs, allow straight chords between curve points:
+  require the path to stay in the arc plane, inside the disk and on the
+  arc side of the endpoint chord. For ellipses, first stretch the minor
+  axis to form a circle. Each comparison uses 0.00005 mm in the checked
+  coordinates. A detour inside those limits can still pass. For the
+  degree-one intersection polylines, check connectivity only; the
+  control points need not bound the displayed path.
 
 ## Parts with cached bodies before the partition
 

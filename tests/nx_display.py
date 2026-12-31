@@ -43,6 +43,7 @@ def partition():
     xyz = sorted({p for p, _ in corners})
     geometry = dict(bodies=[dict(id=1, kind="solid")], regions=[dict(id=2, body=1, shells=[3])],
                     shells=[dict(id=3, region=2)], faces=[], loops=[], edges=[], coedges=[],
+                    curves=[], procedural_curves=[],
                     vertices=[dict(id=i, point=i) for i in range(4)],
                     points=[dict(id=i, position=dict(zip("xyz", p))) for i, p in enumerate(xyz)])
     for i in range(4):
@@ -52,7 +53,11 @@ def partition():
         for a, b in zip(tri, tri[1:]+tri[:1]):
             key = min(a, b)*4+max(a, b)
             if a < b:
-                geometry["edges"].append(dict(id=key, ends=dict(start=a, end=b)))
+                delta = nx.sub(xyz[b], xyz[a])
+                direction = [x/math.hypot(*delta) for x in delta]
+                line = dict(kind="line", origin=dict(zip("xyz", xyz[a])), direction=dict(zip("xyz", direction)))
+                geometry["curves"].append(dict(id=key, geometry=dict(kind="solved", value=line)))
+                geometry["edges"].append(dict(id=key, ends=dict(start=a, end=b), carrier=dict(curve=key)))
             ids.append(len(geometry["coedges"]))
             geometry["coedges"].append(dict(id=ids[-1], owner_loop=i, edge=key,
                                             sense="forward" if a < b else "reversed"))
@@ -105,6 +110,8 @@ class NxDisplay(unittest.TestCase):
         geometry = {k: [] for k in ("bodies", "regions", "shells", "loops", "coedges", "edges",
                                     "vertices", "points")}
         geometry.update(faces=[dict(id="nx:s2:f", surface="nx:s2:s")], surfaces=[dict(id="nx:s2:s")])
+        carrier = dict(curve="nx:s2:c")
+        geometry["edges"].append(dict(id="nx:s2:e", carrier=carrier))
         doc = dict(ir_version="11", fragment=False, units=dict(length="millimeter"),
                    source=dict(identity=identity), geometry=geometry)
         links = [dict(id=i, stream_ordinal=i, stream_kind=k)
@@ -114,6 +121,7 @@ class NxDisplay(unittest.TestCase):
         self.assertTrue(nx.check_report(report, doc, native))
         for obj, key, wrong in ((links[0], "stream_kind", "partition"), (bindings[1], "stream_role", 14),
                                 (bindings[2], "stream_link", 1), (geometry["faces"][0], "surface", "nx:s0:s"),
+                                (carrier, "curve", "nx:s0:c"),
                                 (report["decode_report"], "losses", [census]), (withheld, "message", "Withheld 1")):
             original, obj[key] = obj[key], wrong
             with self.assertRaises(ValueError):
@@ -205,7 +213,7 @@ class NxDisplay(unittest.TestCase):
         groups = [3, 0, 0, 2, 1]
         euler, boundary = nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
         matched, paths = boundary
-        self.assertEqual({(i, j) for i, _, j, _ in paths},
+        self.assertEqual({(i, j) for i, _, j, _, _ in paths},
                          {(i, j) for i in range(4) for j in range(4) if i != j})
         nx.mesh(shape, corners, groups, euler, boundary=boundary)
         with self.assertRaises(ValueError):
@@ -253,13 +261,75 @@ class NxDisplay(unittest.TestCase):
     def test_one_corner_ring_consumes_a_complete_boundary_in_both_directions(self):
         sides = [(0, 1), (1, 2), (2, 0)]
         edges = {pair: 0 for pair in sides} | {(b, a): 1 for a, b in sides}
-        paths = [(0, "rim", 1, "rim"), (1, "rim", 0, "rim")]
+        paths = [(0, "rim", 1, "rim", None), (1, "rim", 0, "rim", None)]
         nx.check_boundary_paths(edges, [0, 1], {"rim": 0}, paths)
         with self.assertRaises(ValueError):
             nx.check_boundary_paths(edges, [0, 1], {"rim": 0, "another": 2}, paths)
         # A neighbor change between corners cannot be hidden in a long path.
         with self.assertRaises(ValueError):
             nx.check_boundary_paths(edges | {(2, 1): 2}, [0, 1, 2], {"rim": 0}, paths)
+
+    def test_boundary_must_stay_inside_the_analytic_edge_envelope(self):
+        shape, corners = tetrahedron(split=True)
+        groups = [0, 1, 1, 2, 3]
+        geometry = partition()
+        edge = next(e for e in geometry["edges"] if e["id"] == 3)
+        curve = next(c["geometry"] for c in geometry["curves"] if c["id"] == 3)
+
+        def verify():
+            euler, boundary = nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
+            return nx.mesh(shape, corners, groups, euler, boundary=boundary)
+
+        original = verify()
+        # A half-circle may be displayed as a chord, including a split
+        # station at its center. The arc must still start and end on the rim.
+        circle = dict(kind="circle", center=dict(x=5, y=0, z=0), axis=dict(x=0, y=0, z=1),
+                      ref_direction=dict(x=-1, y=0, z=0), radius=5)
+        edge["carrier"]["param_range"] = [0, math.pi]
+        curve["value"] = circle
+        self.assertEqual(verify(), original)
+        for change in (dict(radius=6), dict(axis=dict(x=1, y=0, z=0))):
+            curve["value"] = circle | change
+            with self.assertRaises(ValueError):
+                verify()
+
+    def test_arc_limits_exclude_detours_but_not_interior_chords(self):
+        x, z = dict(x=1, y=0, z=0), dict(x=0, y=0, z=1)
+        arc = dict(kind="ellipse", center=dict(x=0, y=0, z=2), axis=z, major_direction=x,
+                   major_radius=8, minor_radius=2)
+        limits = dict(param_range=[0, math.pi/2])
+        check = nx.edge_envelope(arc, limits, (8, 0, 2), (0, 2, 2))
+        self.assertTrue(check((4, 1, 2)))
+        self.assertTrue(check((4, 1.5, 2)))
+        self.assertFalse(check((4, .9, 2)))  # Wrong side of chord.
+        self.assertFalse(check((4, 1.8, 2)))  # Outside ellipse.
+        self.assertFalse(check((4, 1.5, 2.001)))  # Wrong plane.
+        with self.assertRaises(ValueError):
+            nx.edge_envelope(arc, dict(param_range=[0, 2.5*math.pi]), (8, 0, 2), (0, 2, 2))
+        # A detour can preserve both endpoints, the face pair and the ring.
+        a, b = (8, 0, 2), (0, 2, 2)
+        paths = [(0, "a", 1, "b", check), (1, "b", 0, "a", check)]
+        for mid in ((4, 1, 2), (4, 1, 3), (4, 2, 2), (0, 0, 2)):
+            edges = {(a, mid): 0, (mid, b): 0, (b, mid): 1, (mid, a): 1}
+            args = edges, [0, 1], {"a": a, "b": b}, paths
+            if mid == (4, 1, 2):
+                nx.check_boundary_paths(*args)
+            else:
+                with self.assertRaises(ValueError):
+                    nx.check_boundary_paths(*args)
+
+    def test_line_segment_includes_packed_center_offset_but_not_extensions(self):
+        line = dict(kind="line", origin=dict(x=0, y=2, z=3), direction=dict(x=1, y=0, z=0))
+        check = nx.edge_envelope(line, dict(param_range=[4, 6]), (4, 2, 3), (6, 2, 3))
+        self.assertFalse(check((6.01, 2, 3)))
+        self.assertFalse(check((5, 2.01, 3)))
+        a, b = (-1, 0, 0), (1, 0, 0)
+        edges = {(a, b): 0, (b, a): 1}
+        paths = [(0, "a", 1, "b", check), (1, "b", 0, "a", check)]
+        args = edges, [0, 1], {"a": a, "b": b}, paths
+        nx.check_boundary_paths(*args, offset=(5, 2, 3))
+        with self.assertRaises(ValueError):
+            nx.check_boundary_paths(*args, offset=(5.01, 2, 3))
 
     def test_roundoff_copies_count_on_each_face_and_ring_uses_are_unique(self):
         _, corners = tetrahedron()
