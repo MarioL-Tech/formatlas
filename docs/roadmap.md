@@ -427,6 +427,21 @@ accuracy. The 30-byte view settings and the extra trailer byte remain
 unverified. Do not admit the mesh by changing padding, flipping facets
 or inferring visibility. The source hash held; no preview was emitted.
 
+The separate `Shaft1.iam` (roster case 14) has the same six-zero
+trailer on all six draws. Unlike case 8, its 3,910 saved triangles
+pass both unchanged surface checks and display packing. Comparing
+684 effects across the two refusals and all 20 accepted IAMs, the
+367 short face effects repeat their buffer's vertex-slot and index
+counts at the same offsets in both lengths (178 and 179 bytes).
+No fixed byte discriminates the two lengths. In several controls,
+the 178-byte effect matches the longer prefix after excluding the
+leading identifiers and counts; those fields are not a verified
+width selector. The two shafts have byte-identical 30-byte view
+settings with two nonzero lanes, `0x8004` and `0x8003`. Two accepted
+controls have 30-byte settings with just `0x8007`, so the size alone
+does not identify the view layout. No wider admission or visibility
+inference; both shafts remain refused.
+
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
 file loader under their original names and mixed-case aliases (138 jobs).
