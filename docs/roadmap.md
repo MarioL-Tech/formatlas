@@ -2836,6 +2836,24 @@ passed 103 Rust, 20 Python and 23 native tests.
     the separate disk's face 1460911 and FastLoad key 1460913.
     Membership cannot justify dropping the disk. This checks stored
     relationships, not scene precedence, polygon counts or area.
+- **CAD-12 — NX closed intersection winding (#240):** all eight
+  closed CTC-02 guides and their displayed loops turned once in the
+  same direction in the guide's largest coordinate-plane projection.
+  An independent rational crossing count agreed. Reversing the guide
+  alone, reversing it with all four parameter-space records, swapping
+  just the two use directions or doubling the turn now fails on each
+  guide. Reversing guide, parameter records and uses together preserved
+  each preview.
+  - Across 1,880 steps in each of the raw and packed graphs, rejected
+    1,848 adjacent display swaps and 296 guide swaps per graph. All
+    1,864 single interior display omissions per graph still passed the
+    isolated order check. Removing a middle pole and corresponding
+    knots from all five records still returned the original packet on
+    each guide. This checks winding, not completeness or trim distance.
+  - 1,512 generated cases passed before and after packing. Four NIST
+    previews were byte-identical, seven refusals and 125 broader loader
+    outcomes held. Package: 284 Rust and 309 Python tests. No new layout,
+    native measurements or desktop test.
 - **CAD-12 — NX intersection guides (#239):** cross-check all 50
   degree-one guides against their two owning face supports. The 38
   full guides matched 76 attached parameter-space curves. On the 12
@@ -2854,7 +2872,7 @@ passed 103 Rust, 20 Python and 23 native tests.
     intersections. All 566 adjacent interior swaps per graph failed;
     advancing sideways detours can still pass. The eight closed
     intersections have no chord direction. Their 1,880 directed
-    steps per graph still get connectivity checks only.
+    steps per graph had connectivity checks only until #240.
   - Four NIST previews stayed byte-identical and seven refusals held.
     All 24 earlier triangle reassignments failed, 16 storage reorders
     retained the same packets, and 125 broader loader outcomes held.
@@ -2864,8 +2882,7 @@ passed 103 Rust, 20 Python and 23 native tests.
     alone or along with all four parameter-space records and knot
     intervals, still returned the same preview. Two offline projections
     gave consistent winding for every original guide and display loop,
-    but even removing a station can preserve winding. This remains an
-    open check, not evidence of recovered trims.
+    but even removing a station can preserve winding. See #240 above.
 - **CAD-12 — NX boundary order (#236):** in both seam graphs,
   require straight and curved paths to advance in the partition's
   direction. A chord cannot corroborate more than half a turn. On
