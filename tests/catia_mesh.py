@@ -939,9 +939,20 @@ class SavedDisplay(unittest.TestCase):
         xyz = [(1., 0., 0.), (0., 1., 0.), (0., 0., 1.)]
         for i, vector in enumerate(xyz):
             triad += record(0x55, 22+i, origin + pack("<3fHBBB", *vector, 10, 1, 1, b"xyz"[i]))
-        for i in range(3):
-            triad += record(0x56, 25+i, origin + pack("<7fB", *xyz[i], *xyz[(i+1) % 3], 10., 1))
+        d = math.sqrt(.5)
+        for i, axes in enumerate(((d, d, 0, d, -d, 0),
+                                  (0, d, d, 0, d, -d),
+                                  (d, 0, d, -d, 0, d))):
+            triad += record(0x56, 25+i, origin + pack("<7fB", *axes, 10., 1))
         reader.axis_system(triad, 20)
+        # All are unit, orthogonal and perpendicular to Z. Only the
+        # original ordered diagonals recover positive X then positive Y.
+        for axes in ((d, -d, 0, d, d, 0), (-d, -d, 0, -d, d, 0),
+                     (1, 0, 0, 0, -1, 0), (.6, .8, 0, .8, -.6, 0)):
+            altered = bytearray(triad)
+            struct.pack_into("<6f", altered, 208+19, *axes)
+            with self.subTest(axes=axes), self.assertRaises(ValueError):
+                reader.axis_system(altered, 20)
         for at in (1, 3, 38, 46, 47, 120+1, 76+7, 76+35, 208+27, 375):
             altered = bytearray(triad)
             altered[at] ^= 1
@@ -955,7 +966,10 @@ class SavedDisplay(unittest.TestCase):
         basis = [xyz[1], (-1., 0., 0.), xyz[2]]
         for i, vector in enumerate(basis):
             struct.pack_into("<3f", rotated, 76+44*i+19, *vector)
-            struct.pack_into("<6f", rotated, 208+56*i+19, *vector, *basis[(i+1) % 3])
+            at = 208+56*i+19
+            for offset in (at, at+12):
+                x, y, z = struct.unpack_from("<3f", triad, offset)
+                struct.pack_into("<3f", rotated, offset, -y, x, z)
         reader.axis_system(rotated, 20, placed=True)
         with self.assertRaises(ValueError):
             reader.axis_system(rotated, 20)
@@ -964,6 +978,21 @@ class SavedDisplay(unittest.TestCase):
             altered[at] ^= 128
             with self.subTest(at=at), self.assertRaises(ValueError):
                 reader.axis_system(altered, 20, placed=True)
+
+        # Tilt Y and Z by 45 degrees. The stored diagonals need not
+        # have exactly the same length as the labelled directions.
+        for i, vector in enumerate(((0, 1, 0), (-d, 0, -d), (-d, 0, d))):
+            struct.pack_into("<3f", rotated, 76+44*i+19, *vector)
+        for i, axes in enumerate(((-.5, d, -.5, .5, d, .5),
+                                  (-1, 0, 0, 0, 0, -1),
+                                  (-.5, d, .5, -.5, -d, .5))):
+            struct.pack_into("<6f", rotated, 208+56*i+19, *axes)
+        reader.axis_system(rotated, 20, placed=True)
+        # The smallest binary32 step disappears when added to ±1 in
+        # floating point, but it changes the direction of both diagonals.
+        rotated[208+56+19+8] = 1
+        with self.assertRaises(ValueError):
+            reader.axis_system(rotated, 20, placed=True)
 
     def test_fragmented_stream_and_internal_length_lookalike(self):
         name = "abc8" + "x"*27

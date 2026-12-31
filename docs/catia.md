@@ -166,6 +166,11 @@ a self-contained STEP file from the original application.
   curved patch. Locate the final material identity after its two class
   selectors, not inside a later reference. These layouts do not enable arbitrary
   chamfers, materials or native dimensions.
+- For the saved coordinate systems, check the ordered plane diagonals
+  against the labelled axes. On the XY plane their sum must point along
+  positive X and their difference along positive Y. Check YZ and ZX
+  in the same order. Perpendicularity alone would allow a rotated or
+  reversed pair. These construction planes do not place the solid.
 - For the ring layouts, verify the main body's single Solid or its
   current fillet after a pocket, plus a separate coordinate system
   with origin, labelled axes and three planes. Only the part is drawn.
