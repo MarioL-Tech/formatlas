@@ -44,6 +44,7 @@ enum Action {
     ShowMatches,
     Isolate,
     IsolateVisible,
+    IsolateSameName,
     IsolateMatches,
     ExitIsolation,
     All,
@@ -175,6 +176,13 @@ impl Panel {
             self.before_isolation = None;
             return Some(self.set_hidden(rows, hidden));
         }
+        if let Action::IsolateSameName = action {
+            let selection = self.selection.as_ref()?;
+            if self.selected != Some(selection.index) {
+                return None;
+            }
+            selection.isolate_same_name_count(self.hidden.len())?;
+        }
         let mut hidden = HashSet::new();
         let matches = match action {
             Action::IsolateMatches => {
@@ -190,7 +198,7 @@ impl Panel {
             }
             _ => &[],
         };
-        let selection = &rows[self.selected.unwrap_or(0)].indices;
+        let selection = &rows[self.selected.unwrap_or(0)];
         let mut matches = matches.iter().copied().peekable();
         let mut any_visible = false;
         for (i, row) in rows.iter().enumerate() {
@@ -200,13 +208,14 @@ impl Panel {
             if is_group(rows, i) {
                 continue;
             }
-            let member = selection.contains(&row.indices.start);
+            let member = selection.indices.contains(&row.indices.start);
             let hide = match action {
                 Action::Hide => member || self.hidden.contains(&i),
                 Action::HideMatches => matched || self.hidden.contains(&i),
                 Action::Show => !member && self.hidden.contains(&i),
                 Action::Isolate => !member,
                 Action::IsolateVisible => !member || self.hidden.contains(&i),
+                Action::IsolateSameName => row.name != selection.name,
                 Action::IsolateMatches => !matched,
                 Action::ExitIsolation | Action::ShowMatches => unreachable!(),
                 Action::All => false,
@@ -221,7 +230,11 @@ impl Panel {
             return None;
         }
         // Moving between isolated parts should not lose the original view.
-        if let Action::Isolate | Action::IsolateVisible | Action::IsolateMatches = action {
+        if let Action::Isolate
+        | Action::IsolateVisible
+        | Action::IsolateSameName
+        | Action::IsolateMatches = action
+        {
             self.before_isolation
                 .get_or_insert_with(|| std::mem::take(&mut self.hidden));
         } else {
@@ -328,6 +341,13 @@ impl Panel {
                         .clicked()
                 {
                     action = Some(Action::IsolateVisible);
+                }
+                if let Some(count) = s.isolate_same_name_count(self.hidden.len())
+                    && ui.button(format!("Isolate same name ({count})"))
+                        .on_hover_text("Show all components with this exact name, including hidden copies and those outside the search. They may be different parts.")
+                        .clicked()
+                {
+                    action = Some(Action::IsolateSameName);
                 }
             }
             if let Some(count) = self.isolate_matches
@@ -610,6 +630,61 @@ mod tests {
         assert_eq!(&*panel.visible_rows(&rows), [0, 1, 2, 3]);
         assert_eq!(&*folded, [0, 1, 3]);
         assert_eq!(&*found, [0, 1, 2]);
+    }
+
+    #[test]
+    fn isolate_same_name_uses_exact_leaves_and_restores_the_original_view() {
+        let rows = [
+            (0, 0..21, "Root"),
+            (1, 0..12, "Bolt"),
+            (2, 0..3, "Bolt"),
+            (2, 3..6, "BOLT"),
+            (2, 6..12, "Bolt cap"),
+            (1, 12..18, "Bolt"),
+            (1, 18..21, "Bolt "),
+        ]
+        .map(|(depth, indices, name)| Component {
+            depth,
+            indices,
+            name: name.into(),
+        });
+        let mut panel = Panel::default();
+        panel.apply_saved_visibility(&rows, &[false, true, true, false, false]);
+        for i in [0, 1, 3, 4, 6] {
+            panel.reveal(&rows, i);
+            panel.refresh_selection(&rows);
+            assert!(panel.apply(&rows, Action::IsolateSameName).is_none());
+        }
+        panel.collapsed.insert(1);
+        panel.hidden_only = true;
+        panel.query = "#6".into();
+        panel.filter_changed(&rows);
+        panel.reveal(&rows, 5);
+        panel.refresh_selection(&rows);
+        let selection = panel.selection.as_ref().unwrap();
+        assert_eq!(
+            selection.isolate_same_name_count(panel.hidden.len()),
+            Some(2)
+        );
+        assert_eq!(
+            panel.apply(&rows, Action::IsolateSameName).as_deref(),
+            Some("10010")
+        );
+        assert_eq!(panel.visible.as_deref().unwrap(), [0..3, 12..18]);
+        assert!(panel.hidden_only && panel.visible_rows(&rows).is_empty());
+        assert!(panel.selected.is_none() && panel.selection.is_none());
+        panel.reveal(&rows, 5);
+        panel.refresh_selection(&rows);
+        assert!(panel.apply(&rows, Action::IsolateSameName).is_none());
+        assert_eq!(
+            panel.apply(&rows, Action::Isolate).as_deref(),
+            Some("00010")
+        );
+        assert_eq!(
+            panel.apply(&rows, Action::ExitIsolation).as_deref(),
+            Some("01100")
+        );
+        assert!(panel.collapsed.contains(&1));
     }
 
     #[test]

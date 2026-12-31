@@ -30,6 +30,15 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    pub(super) fn isolate_same_name_count(&self, hidden: usize) -> Option<usize> {
+        // The visibility mask has one ASCII digit per leaf, including hidden ones.
+        // A group has no same-name count. Leave the entire tree to Show all.
+        let leaves = self.mask.len();
+        let count = self.same_name.total;
+        let already_isolated = self.same_name.shown == count && leaves - hidden == count;
+        (count > 1 && count < leaves && !already_isolated).then_some(count)
+    }
+
     fn can_measure(&self, scope: Scope) -> bool {
         self.shown > 0 && (scope == Scope::Selection || self.same_name.shown > 1)
     }
