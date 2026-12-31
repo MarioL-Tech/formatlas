@@ -15,7 +15,9 @@ const COLORS: &[u8] = b"formatlas-colors-v1\n";
 const TRIANGLE_LIMIT: usize = 3_000_000;
 const VERTEX_LIMIT: usize = 4_500_000;
 const VERTEX_BYTES: usize = 6 * size_of::<f32>();
-const VERTEX_BLOCK: usize = 16_384; // 384 KiB per read and validation pass.
+const BLOCK_BYTES: usize = 384 * 1024;
+const VERTEX_BLOCK: usize = BLOCK_BYTES / VERTEX_BYTES;
+const COLOR_BLOCK: usize = BLOCK_BYTES / 4;
 const INDEX_BYTES: usize = size_of::<u32>();
 const MAX_CACHE_BYTES: u64 = (VERTEX_LIMIT * (VERTEX_BYTES + 4)
     + TRIANGLE_LIMIT * 3 * INDEX_BYTES
@@ -435,10 +437,19 @@ fn decode_stream(mut input: impl BufRead, len: usize) -> LoadResult<Geometry> {
             .checked_sub(COLORS.len() + vertices * 4)
             .ok_or("Incomplete STEP colors.")?;
         let mut colors = vec![[0_u8; 4]; vertices];
-        input
-            .read_exact(bytemuck::cast_slice_mut(&mut colors))
-            .map_err(|_| SIZE_ERROR)?;
-        if colors.iter().any(|c| c[3] != 255 && *c != [0; 4]) {
+        let mut invalid = false;
+        for block in colors.chunks_mut(COLOR_BLOCK) {
+            input
+                .read_exact(bytemuck::cast_slice_mut(block))
+                .map_err(|_| SIZE_ERROR)?;
+            // Put alpha in the high byte on every host. Only zero (no
+            // style) and opaque RGBA are valid. Reduce while the block is
+            // hot, but let a short read in a later block take precedence.
+            invalid |= block.iter().fold(false, |bad, &rgba| {
+                bad | (1..0xff00_0000).contains(&u32::from_le_bytes(rgba))
+            });
+        }
+        if invalid {
             return Err("Invalid STEP color.".into());
         }
         table.clear();
@@ -884,6 +895,33 @@ mod tests {
         assert!(read(&bytes, end).is_err());
         assert!(read(&bytes[..end], end + 1).is_err());
         assert!(read(&bytes, end + components::MAX_BYTES + 1).is_err());
+    }
+
+    #[test]
+    fn color_blocks_check_unused_slots_and_keep_short_read_priority() {
+        let count = COLOR_BLOCK + 1;
+        let mut bytes = format!("formatlas-mesh-v4\n1 {count} detail mm 1\n").into_bytes();
+        bytes.resize(bytes.len() + count * VERTEX_BYTES + 3 * INDEX_BYTES, 0);
+        bytes.extend(COLORS);
+        let start = bytes.len();
+        bytes.resize(start + count * 4, 0);
+        for i in [1, COLOR_BLOCK - 1, COLOR_BLOCK] {
+            let offset = start + i * 4;
+            for rgba in [[0, 0, 0, 255], [255; 4], [0; 4]] {
+                bytes[offset..offset + 4].copy_from_slice(&rgba);
+                assert_eq!(decode(&bytes).unwrap().colors[i], rgba);
+            }
+            for rgba in [[1, 0, 0, 0], [0, 0, 0, 1], [255, 255, 255, 254]] {
+                bytes[offset..offset + 4].copy_from_slice(&rgba);
+                assert!(matches!(decode(&bytes), Err(e) if e == "Invalid STEP color."));
+            }
+            bytes[offset..offset + 4].fill(0);
+        }
+        bytes[start] = 1;
+        let short = &bytes[..bytes.len() - 1];
+        assert!(
+            matches!(decode_stream(short, bytes.len()), Err(e) if e == "Unexpected STEP mesh data length.")
+        );
     }
 
     #[test]
