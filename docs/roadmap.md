@@ -2219,6 +2219,24 @@ passed 103 Rust, 20 Python and 23 native tests.
   recomputed record hashes. Renaming two unshared mesh IDs left the
   packet unchanged. All 125 broader loader results and the offline
   package checks (269 Rust, 294 Python) passed. No desktop test.
+- **CAD-03 — HaptHexa three-part save, roster case 37 (blocked).**
+  The two point copies without connector mappings (constraints 24
+  and 26) land on the corresponding X axes within 0.000000000001 mm.
+  None of the 18 reported constraints, including ten projections,
+  names occurrence 5 in its side paths. A 25-byte Default-view member
+  of type `320598d9` is also unexplained. Neither the point check nor
+  the placement symmetry between occurrences 2 and 5 resolves the view.
+  - All 15 draws matched their Meta placements. The three individual
+    meshes passed the single-shell checks (4,570 triangles). But on
+    occurrence 1, **209 distinct surface positions** (331 slots, 453
+    of 1,390 triangles) extend beyond the AmDc body's upper Y limit
+    by up to 4.638 mm. An independent index-buffer walk confirmed
+    those counts. Neither other occurrence had an outlying position.
+    The scene boxes agree with AmRx to float precision apart from
+    near-zero roundoff. For each of the three occurrences the AmRx
+    identifier fields at 30, 46 and 62 match its cache link; none of
+    the corresponding three AmDc body identifiers occur in the
+    LWUFRx stream. Do not select one roster over the other.
 - **CAD-03 — 2021 HaptHexa coxa and tibia (blocked).** In each,
   three render nodes labelled zero contain unindexed 20 mm lines
   through the origin along Z, Y and X. Coxa has 44 matching AmRx
