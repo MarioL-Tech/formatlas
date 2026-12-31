@@ -273,13 +273,19 @@ impl Panel {
             self.visible = None;
             return String::new();
         }
-        let mut mask = String::new();
+        // Mark hidden row IDs once instead of hashing every leaf. The
+        // measurement mask below skips groups; its offsets are not row IDs.
+        let mut hidden_rows = vec![false; rows.len()];
+        for &i in &self.hidden {
+            hidden_rows[i] = true;
+        }
+        let mut mask = String::with_capacity(rows.len());
         let mut visible: Vec<Range<usize>> = Vec::new();
         for (i, row) in rows.iter().enumerate() {
             if is_group(rows, i) {
                 continue;
             }
-            if self.hidden.contains(&i) {
+            if hidden_rows[i] {
                 mask.push('0');
             } else {
                 mask.push('1');
@@ -1243,6 +1249,45 @@ mod tests {
         panel.reveal(&rows, 1);
         assert_eq!(panel.apply(&rows, Action::Hide).as_deref(), Some("01"));
         assert_eq!(panel.hidden, HashSet::from([2]));
+    }
+
+    #[test]
+    fn saved_visibility_coalesces_adjacent_leaves_across_nested_groups() {
+        let rows = [
+            (0, 0..30),
+            (1, 0..9),
+            (2, 0..6),
+            (2, 6..9),
+            (1, 9..30),
+            (2, 9..21),
+            (3, 9..21),
+            (2, 21..30),
+        ]
+        .map(|(depth, indices)| Component {
+            depth,
+            indices,
+            name: "Repeated".into(),
+        });
+        let mut panel = Panel::default();
+        let merged = 6..21;
+        for (mask, bits, ranges) in [
+            (
+                [false, true, true, false],
+                "0110",
+                std::slice::from_ref(&merged),
+            ),
+            ([true, false, false, true], "1001", &[0..6, 21..30][..]),
+        ] {
+            assert_eq!(panel.apply_saved_visibility(&rows, &mask), bits);
+            assert_eq!(panel.visible.as_deref(), Some(ranges));
+            panel.selected = Some(5);
+            assert_eq!(panel.apply(&rows, Action::Isolate).as_deref(), Some("0010"));
+            assert_eq!(
+                panel.apply(&rows, Action::ExitIsolation).as_deref(),
+                Some(bits)
+            );
+            assert_eq!(panel.visible.as_deref(), Some(ranges));
+        }
     }
 
     #[test]
