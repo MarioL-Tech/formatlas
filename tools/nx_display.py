@@ -219,7 +219,56 @@ def check_face_groups(neighbors, groups):
                     pending.append(other)
 
 
-def check_boundary_paths(edges, groups, stations, paths):
+def edge_envelope(curve, carrier, start, end):
+    """Bound a chordal display, not the distance to the exact trim."""
+    tol = 5e-5  # mm, as for seam comparisons
+    if curve["kind"] == "line":
+        origin, axis = vector(curve["origin"]), vector(curve["direction"])
+        require(abs(math.hypot(*axis)-1) < 1e-12)
+        lo, hi = (dot(sub(p, origin), axis) for p in (start, end))
+        require(lo < hi and all(math.hypot(*cross(sub(p, origin), axis)) <= tol
+                                for p in (start, end)))
+        if "param_range" in carrier:
+            require(all(abs(a-b) <= tol for a, b in zip(carrier["param_range"], (lo, hi), strict=True)))
+        span = sub(end, start)
+        length = dot(span, span)
+
+        def segment(point):
+            t = min(1., max(0., dot(sub(point, start), span)/length))
+            return math.dist(point, [x+t*d for x, d in zip(start, span)]) <= tol
+
+        return segment
+
+    require(curve["kind"] in ("circle", "ellipse"))
+    circle = curve["kind"] == "circle"
+    a = curve["radius" if circle else "major_radius"]
+    b = a if circle else curve["minor_radius"]
+    center, axis = vector(curve["center"]), vector(curve["axis"])
+    x = vector(curve["ref_direction" if circle else "major_direction"])
+    y = cross(axis, x)
+    lo, hi = carrier["param_range"]
+    require(0 < b <= a and math.isfinite(a) and abs(dot(axis, x)) < 1e-12
+            and all(abs(math.hypot(*v)-1) < 1e-12 for v in (axis, x))
+            and 0 < hi-lo <= math.tau and max(abs(lo), abs(hi)) <= 2*math.tau)
+    for t, corner in ((lo, start), (hi, end)):
+        predicted = [c+a*math.cos(t)*u+b*math.sin(t)*v for c, u, v in zip(center, x, y)]
+        require(math.dist(predicted, corner) <= tol)
+
+    # Stretch the minor axis to a circle. The convex hull of the arc
+    # is the disk cut by the chord, on the side containing the midpoint.
+    mid = (lo+hi)/2
+    limit = a*math.cos((hi-lo)/2)
+
+    def arc(point):
+        delta = sub(point, center)
+        u, v = dot(delta, x), dot(delta, y)*(a/b)
+        return (abs(dot(delta, axis)) <= tol and math.hypot(u, v) <= a+tol
+                and u*math.cos(mid)+v*math.sin(mid) >= limit-tol)
+
+    return arc
+
+
+def check_boundary_paths(edges, groups, stations, paths, offset=(0, 0, 0)):
     """Consume each directed inter-group segment once, including virtual splits."""
     corners = set(stations.values())
     require(len(corners) == len(stations))
@@ -229,10 +278,12 @@ def check_boundary_paths(edges, groups, stations, paths):
         if group != other:
             require((group, a) not in outgoing)
             outgoing[group, a] = other, b
-    for group, start, neighbor, end in paths:
+    for group, start, neighbor, end, inside in paths:
         # A circular edge can end at its own start. Always take a step.
         point = stations[start]
         while True:
+            if inside is not None:
+                require(inside(tuple(x+c for x, c in zip(point, offset))))
             step = outgoing.pop((group, point), None)
             require(step is not None and step[0] == neighbor)
             point = step[1]
@@ -242,7 +293,7 @@ def check_boundary_paths(edges, groups, stations, paths):
     require(not outgoing)
 
 
-def closed(edges, groups, euler, stations=None, paths=None):
+def closed(edges, groups, euler, stations=None, paths=None, offset=(0, 0, 0)):
     """Match T-junctions for the topology check only. Never edit the display."""
     open_edges = [(a, b) for a, b in edges if (b, a) not in edges]
     require(len(open_edges) <= 8192)
@@ -300,7 +351,7 @@ def closed(edges, groups, euler, stations=None, paths=None):
     require(len(seen) == count and len(fans)-len(edges)//2+count == euler)
     check_face_groups(neighbors, groups)
     if paths is not None:
-        check_boundary_paths(edges, groups, stations, paths)
+        check_boundary_paths(edges, groups, stations, paths, offset)
     return staggered(short, edges, groups)
 
 
@@ -324,6 +375,24 @@ def face_boundaries(geometry, vertices, groups):
         require(len(data) == len(geometry[key]))
     uses = {u["id"]: u for u in geometry["coedges"]}
     require(len(uses) == len(geometry["coedges"]))
+    curves = {c["id"]: c["geometry"] for c in geometry["curves"]}
+    require(len(curves) == len(geometry["curves"]))
+    procedures = {p["curve"] for p in geometry["procedural_curves"]}
+    checks = {}
+    for edge in geometry["edges"]:
+        carrier = edge["carrier"]
+        key = carrier["curve"]
+        require(curves[key]["kind"] == "solved")
+        curve = curves[key]["value"]
+        if key in procedures:
+            # The intersection polyline isn't an analytic trim. Only
+            # check its directed incidence, never fit a replacement.
+            require(curve["kind"] == "nurbs" and curve["degree"] == 1
+                    and curve["poles"]["kind"] == "polynomial")
+            checks[edge["id"]] = None
+        else:
+            a, b = ends[edge["id"]]
+            checks[edge["id"]] = edge_envelope(curve, carrier, nodes[a], nodes[b])
     remaining = set(uses)
     paths = []
     for loop in geometry["loops"]:
@@ -350,7 +419,7 @@ def face_boundaries(geometry, vertices, groups):
                 require(a not in native[face])
                 native[face].add(a)
                 ring.append((a, b))
-                paths.append((face, a, loops[mate["owner_loop"]], b))
+                paths.append((face, a, loops[mate["owner_loop"]], b, checks[use["edge"]]))
             require(all(x[1] == y[0] for x, y in zip(ring, ring[1:]+ring[:1])))
     require(not remaining and set().union(*native.values()) == nodes.keys())
 
@@ -373,7 +442,7 @@ def face_boundaries(geometry, vertices, groups):
     require(len(by_corners) == len(native)
             and {frozenset(v) for v in native.values()} == by_corners.keys())
     mapped = {f: by_corners[frozenset(v)] for f, v in native.items()}
-    return matched, [(mapped[f], a, mapped[g], b) for f, a, g, b in paths]
+    return matched, [(mapped[f], a, mapped[g], b, check) for f, a, g, b, check in paths]
 
 
 def verify_body(geometry, product, vertices, groups):
@@ -592,7 +661,7 @@ def mesh(shape, vertices, groups, euler, geometry=None, boundary=None):
     else:
         require(math.isclose(area, declared*1e6, rel_tol=1e-5))
     require(closed(edges, groups, euler, stations, paths)
-            == closed(packed_edges, groups, euler, packed_stations, paths))
+            == closed(packed_edges, groups, euler, packed_stations, paths, center))
     result.extend(pack(f"<{len(vertices)}I", *range(len(vertices))))
     return result
 
@@ -615,13 +684,14 @@ def check_report(report, document, native):
     cached = len(links)-2
     bindings = sorted(native["segment_body_bindings"], key=lambda x: x["stream_ordinal"])
     leading = kinds[0] == "plain"
+    prefix = f"nx:s{cached if leading else 0}:"
+    geometry = document["geometry"]
+    require(all(e["carrier"]["curve"].startswith(prefix) for e in geometry["edges"]))
     if leading:
         require(cached >= 2 and kinds == ["plain"]*cached + ["partition", "deltas"]
                 and [b["stream_role"] for b in bindings] == [14]*(cached-1) + [16, 19])
         # Unselected images can leave unused carriers, but not topology
         # or face supports from a different stream in the selected body.
-        prefix = f"nx:s{cached}:"
-        geometry = document["geometry"]
         supports = {s["id"] for s in geometry["surfaces"] if s["id"].startswith(prefix)}
         require(all(row["id"].startswith(prefix)
                     for key in ("bodies", "regions", "shells", "faces", "loops", "coedges",
