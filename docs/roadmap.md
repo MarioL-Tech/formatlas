@@ -1203,6 +1203,17 @@ Keep measurement pins temporary and tab-local by default.
   alternating names gave 13,500 jumps and six wraps across three masks.
   All 125 loader outcomes held and 524 package tests passed. No live
   button or wrapping check during desktop recovery.
+- **CAD-11 — Same-name triangles (#221):** selection properties and
+  component CSV columns 12–13 sum each matching leaf's actual display
+  triangles, total and visible before clipping. Use the first matching
+  row once per name, even if hidden. Groups leave the fields blank.
+  Compared 2,745 snapshots across 21 IAM previews, STEP (including
+  4,500 cylinders), FreeCAD and generated trees. The first 11 columns
+  stayed byte-identical across 84,567 rows. Checked 24,843 selections
+  and 2,485 isolation restores. On generated trees, multiplying one
+  copy's triangle count by the visible count gave the wrong result on
+  19,450 rows. All 125 loader outcomes held and 564 package tests
+  passed. Live layout remains unchecked during desktop recovery.
 - **CAD-11 — Hide matches (#198):** hide two or more directly matching
   visible parts across branches, leaving at least one other part in
   view. Keep unrelated children, previous hides, query and folds.
