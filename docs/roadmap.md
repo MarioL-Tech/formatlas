@@ -3078,6 +3078,32 @@ passed 103 Rust, 20 Python and 23 native tests.
   does not account for a complete part or establish the display owners
   of any positional records. Do not use these fragments as previews.
 
+- **CAD-12 — Creo 9 saved face segments (offline only):** on bars 1–6
+  the two body-tagged GPU references in `SolidPersistTable` lead to
+  separate records with six segments and one segment. The six slots
+  match the last six references in `SolidPrimdata`. Following them,
+  rather than reading the segment array in storage order, reproduces
+  all 36 face IDs in the order obtained from feature edits and native
+  next pointers. Bar 6 ends in 98, 124, not 96, 98. The separate
+  `segment_id` values run from 6 to 11 (20 to 25 on bar 3); these
+  are not the face IDs.
+  - The six face boxes combine to the six-segment record's box. All
+    42 corresponding radii match half the box diagonal rounded to
+    binary32 using the stored endpoints. On bars 3–5 the Y limits
+    are about −34.978672 and +4.978671 mm, whereas the separate
+    single segment spans the native −35 to +5 mm. Of 2–512 uniform
+    subdivisions per semicircle only 17 reproduce those face boxes.
+    All 256 even counts fit bars 1, 2 and 6. Matching bounds does
+    not recover the triangles or prove a subdivision rule.
+  - Two decoders agreed on the 12 expanded sections. The diagnostic
+    detected 6,840 single-bit changes in face IDs, boxes and radii,
+    plus 270 slot exchanges including paired edits. All 30 ordered
+    cross-file substitutions of the primitive section alone failed,
+    but exchanging both sections preserved the checks in eight cases
+    with matching shapes. This is not a file identity or visibility
+    check. No decoding of `DispDataTable` or change to gallery-only
+    handling.
+
 ### CATIA saved graphics
 
 - **CAD-12 — PBL planar Pad (#145):** at
