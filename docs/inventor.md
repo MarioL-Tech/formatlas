@@ -339,6 +339,16 @@ and a constraint arena or design-scope mismatch on the examples below.
 Formatlas does not rebuild the design or rely on derived solids.
 The mesh comes from the embedded display streams, not a STEP conversion.
 
+The single-part shaft layout requires one grounded occurrence at the
+identity transform, one external part reference and one body. The
+Default view must contain exactly a camera and the checked settings
+record. Formatlas does not interpret the settings as a visibility
+mask. It checks the occurrence and grounding links in both directions,
+the original part and cache identifiers, the body bounds and all five
+face draws plus the edge draw. The named cache properties must specify
+revision 36 and one document. Equal browser names do not identify
+parts; another shaft with the same label remains unsupported.
+
 Some assemblies have no transferred occurrence tree even though all
 graphics placements are present. One supported layout requires a
 connected chain of 2–64 distinct part references with one grounded part

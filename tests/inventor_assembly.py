@@ -7,6 +7,8 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+from unittest.mock import patch
+import uuid
 import zlib
 
 sys.dont_write_bytecode = True
@@ -370,6 +372,82 @@ class AssemblyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(bad)
 
+    def test_single_grounding_and_graphics_links_must_agree(self):
+        first = 0x80000001
+        native = dict(
+            assembly_occurrences=[dict(node_index=10, record_ordinal=20, ordinal_key=4,
+                                       segment_token="dc", related_references=[first+8])],
+            assembly_groundings=[dict(record_ordinal=8, flags=0x2000200, segment_token="dc")],
+            assembly_placements=[dict(record_ordinal=11, graphics_index=9, segment_token="gr",
+                                      object_reference=first+10, attribute_reference=0, owner_reference=0,
+                                      transform_encoding=[0x8421, 0x7bde], transform_prefix=False)])
+        state = struct.pack("<IH7I", 0, 34, first+23, 0x2000200, first+2, 11, 0xffffffff, 3, first+20)
+        owner = (struct.pack("<IHIIIIii", 0, 32, 0, 512, first+2, 10, -1, -1)
+                 + ints(0x30000002, 0, 4, 0x30000002, 1, 1, 0, first+8, first+32)
+                 + struct.pack("<HI", 512, 1)+iam.tag("DCx")+b"\1\0")
+        limit = sys.float_info.max
+        graphic = (struct.pack("<IH", 0, 159)+bytes(8)+b"\1"+struct.pack("<HH", 0x8421, 0x7bde)
+                   + b"\0\7"+ints(1)+iam.tag("GRx")+b"\1\0"+ints(9, first+10, 1)
+                   + struct.pack("<3d", limit, limit, limit)+struct.pack("<3d", -limit, -limit, -limit))
+        rows = {
+            "am_dc": {8: dict(type_id="614d8790d011f8d10008cabc0663dc09", data=state),
+                      20: dict(type_id="604d8790d011f8d10008cabc0663dc09", data=owner, token="dc")},
+            "am_graphics": {11: dict(type_id="a26371cad011b2d30008bfbb21eddc09", data=graphic, token="gr")}}
+
+        def read(row, size):
+            self.assertEqual(len(row["data"]), size)
+            return row["data"]
+
+        with patch.object(flat, "record_payloads", lambda store, doc, name: (rows[name], read)):
+            flat.single_placement(None, native)
+            for kind, key, offsets in (("am_dc", 8, (13, 30)), ("am_dc", 20, (58, 68)),
+                                       ("am_graphics", 11, (15, 21, 37, 41))):
+                row = rows[kind][key]
+                data = row["data"] = bytearray(row["data"])
+                for pos in offsets:
+                    data[pos] ^= 1
+                    with self.assertRaises(ValueError):
+                        flat.single_placement(None, native)
+                    data[pos] ^= 1
+
+    def test_single_cache_requires_named_revision_and_document_count(self):
+        data = bytearray(struct.pack("<HHI16xI", 65534, 0, 0x2000a, 2))
+        for kind, offset in (("d5cdd502-2e9c-101b-9397-08002b2cf9ae", 68),
+                             ("d5cdd505-2e9c-101b-9397-08002b2cf9ae", 108)):
+            data += uuid.UUID(kind).bytes_le + ints(offset)
+        locale = ints(2, 1200, 19, 1033)
+        data += ints(40, 2, 1, 24, 0x80000000, 32) + locale
+        data += ints(156, 5, 0, 48, 1, 124, 0x80000000, 132, 2, 140, 3, 148)
+        data += ints(2, 2, 11) + "SCHEMA_REV".encode("utf-16le") + bytes(4)
+        data += ints(3, 15) + "DOCUMENT_COUNT".encode("utf-16le") + bytes(4)
+        data += locale + ints(3, 36, 3, 1)
+        flat.single_cache_summary(data)
+        for pos in range(len(data)):
+            data[pos] ^= 1
+            with self.assertRaises(ValueError):
+                flat.single_cache_summary(data)
+            data[pos] ^= 1
+        for bad in (data[:-1], data+b"\0", data[:-12]+ints(35, 3, 1)):
+            with self.assertRaises(ValueError):
+                flat.single_cache_summary(bad)
+
+    def test_revision36_effect_width_does_not_change_the_placement_layout(self):
+        _, _, _, buff, world = scene()
+        start = world.index(node(iam.SUB, 104))
+        end = world.index(iam.tag(iam.EDGES))
+        header = node("ARenderList", 1)+ints(5, 1)
+        for revision36 in (False, True):
+            for padding in (4, 5, 6, 7):
+                data = header+world[start:end-5]+bytes(padding)+iam.tag(iam.EDGES)
+                reader = iam.Scene(data, buff, False, revision36=revision36)
+                self.assertFalse(reader.extended)
+                if padding == (6 if revision36 else 5):
+                    self.assertEqual(len(reader.group(iam.IDENTITY, "part", False)), 1)
+                    self.assertEqual(reader.pos, len(data))
+                else:
+                    with self.assertRaises(ValueError):
+                        reader.group(iam.IDENTITY, "part", False)
+
     def test_compact_view_needs_both_default_selectors_and_no_other_members(self):
         token = "v"*26
         kinds = ["eac28f32d144c53ef05abeb87d4aabca", "41a2c29dd211cc99a0002aa976d456c9",
@@ -383,7 +461,7 @@ class AssemblyTests(unittest.TestCase):
                    bytes(4)+b"\3\0"+bytes(112)+b"\1",
                    bytes(4)+b"\4\0"+ints(1, 6)+b"\5\x80"+bytes(10)]
 
-        def verify(values, selected="Default", tail=b"", *, planar=False, winding=False):
+        def verify(values, selected="Default", tail=b"", *, planar=False, winding=False, single=False):
             data, rows = b"", []
             for i, value in enumerate(values):
                 data += ints(0x100+i)
@@ -402,7 +480,7 @@ class AssemblyTests(unittest.TestCase):
                 def openstream(self, path):
                     return io.BytesIO(bytes(16)+b"\x04\x01"+zlib.compress(data))
 
-            iam.compact_view(Storage(), native, planar=planar, winding=winding)
+            iam.compact_view(Storage(), native, planar=planar, winding=winding, single=single)
 
         verify(records)
         for i, offset in [(0, -2), (1, 44), (2, -1), (3, -1)]:
@@ -417,6 +495,17 @@ class AssemblyTests(unittest.TestCase):
             verify(records, tail=b"\0")
 
         view.update(suffix_len=14, suffix_sha256=hashlib.sha256(records[1][-14:]).hexdigest())
+        settings = bytes(4)+b"\4\0"+ints(1, 8, 0x8004, 0x8003, 0, 0)
+        single = records[:3]+[settings]
+        verify(single, single=True)
+        for bad in (records, records[:3]+[settings[:14]+ints(0x8007, 0, 0, 0)],
+                    records[:3]+[settings[:-1]+b"\1"]):
+            with self.assertRaises(ValueError):
+                verify(bad, single=True)
+        with self.assertRaises(ValueError):
+            verify(single, "Master", single=True)
+        with self.assertRaises(ValueError):
+            verify(single)
         handle = records[:3]+[bytes(4)+b"\4\0"+ints(1, 9)+b"\10\x80"+bytes(16)]
         verify(handle, winding=True)
         with self.assertRaises(ValueError):
