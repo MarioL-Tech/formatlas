@@ -2593,6 +2593,23 @@ passed 103 Rust, 20 Python and 23 native tests.
     all 228 jobs with stale checksums and all 228 after recalculating
     both checksums. All 125 broader loader outcomes held. Package:
     273 Rust and 297 Python tests passed. No desktop or 3D test.
+- **CAD-12 — Creo 6 compressed main pictures (#232):** the three
+  previously refused fan parts now open as 256 × 256 saved pictures.
+  The file job returned 35 galleries from 36 sources for both plain
+  and numbered names. All 114 previously supported images retained
+  identical RGB bytes. The distinct Creo 9 mode-2 bar remains refused.
+  This does not decode `DispDataTable` or provide 3D geometry.
+  - Only revision 1934, type 12, mode 1 on `THMB_IMG_MAIN` can use
+    the non-block Unix compress reader. Check stored checksums, bound
+    both lengths at 512 KiB, require zero padding, exact expansion
+    and no extra bytes. Independent re-encoding reproduced the three
+    original streams. Compared 239 generated streams through dictionary
+    saturation and rejected all 24,140 strict prefixes of the four
+    compressed sources at their original expanded lengths.
+  - Wrong JPEG heights failed 234 file jobs with stale checksums and
+    234 after recalculation. Another 332 damaged cases with valid
+    checksums failed. All 125 broader loader outcomes held. Package:
+    278 Rust and 304 Python tests passed. No desktop test.
 - **CAD-12 — solid import still blocked:** cadmpeg 0.7.13 admitted
   417 of 651 candidate faces on Creo 10 CTC-02, up from 382. All 22
   parts still report incomplete geometry. Both gzip and a separate LZW
