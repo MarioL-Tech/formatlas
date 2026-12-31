@@ -127,8 +127,16 @@ select its part separately. Clicking the model selects the part.
 the same occurrence selected. If the search would hide that occurrence,
 Formatlas clears the search. The 3D root has no inventory row.
 To find an occurrence in 3D, select it in **Structure** and choose
-a saved state under **3D mesh**. A part hidden by that state stays
-hidden: its row is selected, but no triangles are highlighted. Use
+a saved state under **3D mesh**. Each state lists how many placed
+parts it will show out of the whole assembly. With a selection in
+Structure, the menu also says whether that copy will be shown or
+hidden. For a subassembly it counts the visible parts in that branch.
+The row number is from **Tree**, even when selecting a copy in **Parts**.
+These counts describe the saved state, not the reference flags or
+manual changes in 3D.
+
+A part hidden by that state stays hidden: its row is selected, but
+no triangles are highlighted. Use
 **Show** to reveal it. Choosing a state while already in 3D resets
 visibility and selection, not the camera.
 

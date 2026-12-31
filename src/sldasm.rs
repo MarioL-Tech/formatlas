@@ -187,6 +187,26 @@ struct SavedMesh {
     showing: bool,
 }
 
+fn state_label(name: &str, mask: &[bool], rows: &[tree::Row], selected: Option<usize>) -> String {
+    let visible = |parts: &[bool]| parts.iter().filter(|&&shown| shown).count();
+    let label = format!("{name}\n{}/{} visible", visible(mask), mask.len());
+    let Some(i) = selected else {
+        return label;
+    };
+    // The mask follows expanded leaf order, not row numbers, Parts groups
+    // or the order of the saved display-state columns.
+    let first = rows[..i].iter().filter(|row| !row.assembly).count();
+    let number = i + 1;
+    if rows[i].assembly {
+        let total = rows[i].references.total;
+        let shown = visible(&mask[first..first + total]);
+        format!("{label} · Row #{number}: {shown}/{total} visible")
+    } else {
+        let status = if mask[first] { "shown" } else { "hidden" };
+        format!("{label} · Row #{number} {status}")
+    }
+}
+
 impl SavedMesh {
     // Both decoders preserve the inventory's depth-first occurrence order.
     // Only the 3D tree includes the document root.
@@ -300,13 +320,18 @@ impl Assembly {
             }
             ui.menu_button("3D mesh", |ui| {
                 ui.weak("Saved display states");
-                for (state, (name, _)) in mesh.states.iter().enumerate() {
-                    if ui.button(name.as_str()).clicked() {
-                        mesh.choose_state(state, &mut self.selected);
-                        ui.close();
-                        break;
-                    }
-                }
+                egui::ScrollArea::vertical()
+                    .max_height(280.0)
+                    .show(ui, |ui| {
+                        for (state, (name, mask)) in mesh.states.iter().enumerate() {
+                            let label = state_label(name, mask, &self.tree.rows, self.selected);
+                            if ui.button(label).clicked() {
+                                mesh.choose_state(state, &mut self.selected);
+                                ui.close();
+                                break;
+                            }
+                        }
+                    });
             });
             if mesh.showing {
                 mesh.model.toolbar(ui);
