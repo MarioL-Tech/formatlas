@@ -3350,6 +3350,18 @@ passed 103 Rust, 20 Python and 23 native tests.
     in the primitive list, GPU list and both together, holding segment
     numbers fixed. Neither complete geometry nor visibility is proved.
     No change to gallery-only support.
+  - A separate check linked all 6,327 segment numbers back to the
+    segment's own application data. Among the decoded dword entries,
+    the sole value matched on 227 slots and the second on the other
+    6,100. Always taking the first failed 6,086 times; taking the last
+    failed 217 times. Both slots sharing number 5 also repeated it
+    locally, so this is not a unique identifier.
+    All 5,898 adjacent exchanges above pass the sequence check if
+    the two segment numbers also move. The local comparison caught
+    every such exchange. Of 82,416 single-bit edits to those local
+    values, 68,785 broke agreement and 13,631 broke the diagnostic
+    encoding or field count. Edits to 6,579 other dwords preserved
+    the comparison. This does not verify the entire record.
 - **CAD-12 — Creo 9 display and selection boxes (offline):** the two
   BasicData outlines match each other on bars 1–6, but they are not
   the preceding segment boxes. Expanding each end of the VisibGeom
