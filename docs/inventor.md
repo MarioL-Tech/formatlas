@@ -18,6 +18,13 @@ be visible, consistently oriented and have one closed outer shell.
 Selected sheet-metal parts show the saved form only. The reader does
 not reconstruct bends, calculate allowances or generate a flat pattern.
 
+The default validity check samples points. In a separate, more thorough
+Open Cascade check, the intake plate, connecting rod and clutch shoe
+had edges where the 3D curve and the curve drawn on a face reached
+different positions at the same parameter. That can happen even when
+the 3D edge lies on the surface. Treat these as visual previews, not
+validated solid transfers.
+
 Some parts store sketch members that the converter cannot reconstruct.
 For these parts, Formatlas can show a saved solid with up to 512 planar
 or cylindrical faces. It checks every face's type, trimmed area and

@@ -5029,6 +5029,42 @@ passed 103 Rust, 20 Python and 23 native tests.
   Checked 76 transfer area cases, six truncations and cancellation.
   Now 26 of 68 public IPTs open; the separate eleven NIST outcomes
   and supplied IPT held. No thread reconstruction or feature replay.
+- **Inventor fishing-reel cover (case 3, offline).** Not just a
+  conservative box. A fresh strict conversion reproduced the saved
+  report, STEP and measurements. The ordinary OCCT 7.9.3 validity
+  check with one solid and 48 faces passed in isolation. Supplying
+  the original 8,084.188652 mm³ volume stopped the helper with no
+  output: 8,084.010692 mm³ at the production integration setting,
+  about 22 ppm low. The packaged preview refused the IPT.
+  - At four integration settings, nine transferred face areas (seven
+    splines and two tori) matched **none** of the original 48 within
+    10 ppm. Reordering cannot resolve this. Faces 484 and 486 alone
+    lost about 1.50744 mm² at the production setting. Keep refused.
+- **Inventor transferred edges (offline, no reader change).** Reopened
+  all 28 supported public IPTs and separately compared their fresh
+  STEP conversions, including conversions not used for display.
+  OCCT's default sampled validity check passed all 28. Its exact-method
+  option flagged the intake plate, clutch shoe and connecting rod.
+  Reversing the check order gave the same results. This option is not a
+  proof: direct comparison at 513 parameters per nondegenerate edge
+  use found 13 edge/face pairs above the transferred edge tolerance,
+  including all seven reported by that option. The refused cover
+  separately had 51 sampled pairs versus 24 reported.
+  - Reproduced every packed vertex position in the three preview
+    packets. On the plate and rod, the 3D ellipses differed from
+    the face curves at equal parameters. Bounding the trigonometric
+    coefficients of squared radial error put all 12 elliptical uses
+    within 9e−15 mm of their cylinders over the full spans. All 149
+    mesh stations before packing matched the space curves within
+    1.4e−14 mm. The largest equal-parameter discrepancy there was
+    0.00000366 mm on the plate and under 0.000000030 mm on the rod.
+  - The shoe's four fitted edges shared 48 interior mesh stations.
+    Five station/face comparisons exceeded the transferred
+    equal-parameter tolerance. The separate original fitted-curve
+    and surface checks passed. Moving both copies of each interior
+    station by ±0.0001 mm in Z failed all 96 controls. Neither check
+    replaces the other. No geometry edits, tolerance changes or new
+    measurement source.
 - **Inventor clutch shoe 2 (case 41, offline).** The converted volume
   and summed area agree within 0.017 ppm, but one of 37 faces fails
   the 10 ppm area check. On torus face 156 the original measurement
