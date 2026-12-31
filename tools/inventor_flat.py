@@ -5,8 +5,9 @@ import math
 import struct
 from collections import Counter
 
-from inventor_assembly import (IDENTITY, body_boxes, cache_links, compact_view, cross, derived_records,
-                               dot, flat_references, placed, record_payloads, require, sub, tag, unique)
+from inventor_assembly import (IDENTITY, WINDING_KEYS, body_boxes, cache_links, compact_inserts, compact_view,
+                               cross, derived_records, dot, flat_references, placed, record_payloads,
+                               require, sub, tag, unique)
 from inventor_nested import BODY, FIELDS, LINK, PATH, POSE
 
 
@@ -157,6 +158,77 @@ def assembly(storage, native, parts, data):
             else:
                 prefix += bytes(4)+style
             require(item["type_id"] == kind and value[6:] == prefix+tail)
+    return roster
+
+
+def winding_bounds(record, matrix):
+    """OGS takes a world-aligned box and bounds it again in part space."""
+    box = struct.unpack_from("<6d", record, 122)
+    centre = [(a+b)/2 for a, b in zip(box[:3], box[3:])]
+    half = [(b-a)/2 for a, b in zip(box[:3], box[3:])]
+    axes = [tuple(abs(x) for x in matrix[i:i+3]) for i in (0, 4, 8)]
+    world = [dot(axis, half) for axis in axes]
+    local = [dot(axis, world) for axis in zip(*axes)]
+    return struct.unpack("<6f", struct.pack("<6f", *(c+s*h for s in (-1, 1) for c, h in zip(centre, local))))
+
+
+def winding_assembly(storage, native, parts, data):
+    """Two spindle/grip pairs on one fixed handle, not a component pattern."""
+    require(tuple(parts) == WINDING_KEYS and parts[2][2] == IDENTITY
+            and flat_references(native, parts) == [1, 2, 2])
+    state, = native["ufrx"]
+    require(state["representation"] is None and state["detail"] is None)
+    compact_view(storage, native, winding=True)
+    compact_inserts(native, parts, winding=True)
+    records, _ = derived_records(storage, native, winding=True)
+    cache = cache_links(data, WINDING_KEYS)
+    require(cache[3] == cache[5] and cache[7] == cache[8]
+            and len({item[22:38] for item in cache.values()}) == 3
+            and len({(parts[k][1], cache[k]) for k in parts}) == 3)
+    refs = unique(native["external_references"], "reference_id")
+    instances = unique(native["assembly_occurrences"], "occurrence_id")
+    placements = unique(native["assembly_placements"], "occurrence_id")
+    graphics, draw = record_payloads(storage, native, "am_graphics")
+    poses, read = record_payloads(storage, native, "am_rx")
+    counts = Counter(row["type_id"] for row in poses.values())
+    require(counts[POSE] == counts[LINK] == 5)
+    roster = {}
+    for i, key in enumerate(WINDING_KEYS):
+        item = cache[key]
+        raw = records[key]
+        ref = (2, 3, 3, 5, 5)[i]
+        require(struct.unpack_from("<I", raw, 4) == (ref,)
+                and raw[178:194] == bytes.fromhex(refs[ref]["document_id"]))
+        # The rubber grip has three more fields after its prototype ID.
+        first = -305 if key in (7, 8) else -224
+        for (code, at), pos in zip(FIELDS, (first, -197, -170, -143, -116, -89, -62)):
+            require(item[at-1] == code and raw[pos-6:pos] == struct.pack("<BIB", code, 1, code)
+                    and raw[pos:pos+16] == item[at:at+16] == item[at+16:at+32])
+        pose, body = poses[2+i], poses[9+i]
+        number = (7, 10, 16, 22, 25)[i]
+        matrix = parts[key][2]
+        encoded = struct.pack("<I", 0x7bde8421) if not i else struct.pack("<I12d", 0x70008000, *matrix[:12])
+        placement = placements[key]
+        graphic = graphics[11+2*i]
+        require(placement["graphics_index"] == 9+i and placement["record_ordinal"] == 11+2*i
+                and graphic["token"] == placement["segment_token"]
+                and graphic["type_id"] == "a26371cad011b2d30008bfbb21eddc09"
+                and draw(graphic, 93+len(encoded))[15:-78] == encoded)
+        extra = struct.pack("<I", 515) if not i else b""
+        frame = read(pose, 134+len(extra)+len(encoded))
+        require(pose["type_id"] == POSE and body["type_id"] == LINK
+                and frame[:-124] == struct.pack("<IHI", 0, number+2, ORIGIN+9+i)+extra+encoded
+                and all(abs(x) < 1e6 for x in struct.unpack_from("<9d", frame, len(frame)-124))
+                and frame[-52:] == b"\2"+bytes(39)+struct.pack("<3I", key, 0, instances[key]["node_index"]+1))
+        record = read(body, (236, 212, 212, 234, 234)[i])
+        header = struct.pack("<IHHI", 0, number, 512, key)+tag("AmRx")+struct.pack("<HI", 1, ORIGIN+15+i)
+        require(record[:78] == header+item[22:38]+item[154:170]+item[88:104])
+        style = ("Anodized - Subtle Dark Bronze" if key == 2 else
+                 "Chrome - Polished" if key in (3, 5) else "Rubber - Black - Version 1.1")
+        boxes = body_boxes(record, tag(style))
+        ident = 15 if key in (7, 8) else 2
+        require(list(boxes) == [ident])
+        roster[key] = {ident: (boxes[ident], winding_bounds(record, matrix))}
     return roster
 
 

@@ -13,6 +13,7 @@ import zlib
 
 MIB = 1024 * 1024
 IDENTITY = (1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.)
+WINDING_KEYS = (2, 3, 5, 7, 8)
 ERROR = "Could not verify the saved Inventor assembly mesh. Export STEP instead."
 
 
@@ -793,7 +794,8 @@ def tag(name):
     return struct.pack("<I", len(name)) + name.encode("utf-16le")
 
 
-def compact_view(storage, native, *, planar=False, mirrored=False, nested=False, split=False, contact=False, paired=False):
+def compact_view(storage, native, *, planar=False, mirrored=False, nested=False, split=False, contact=False,
+                 paired=False, winding=False):
     """One Default view, camera, empty settings and optionally per-part appearances."""
     view, = native["design_view_representations"]
     state, = native["ufrx"]
@@ -814,7 +816,7 @@ def compact_view(storage, native, *, planar=False, mirrored=False, nested=False,
     selected = struct.pack("<IH", 0, first)+tag(default)
     selected += struct.pack(f"<4I{count}I", 0x30000002, count, 19 if mirrored else count, 0, *members)
     selected += bytes.fromhex("0015000011040200003000000000" if default == "既定" else "0035000009040200003000000000")
-    if nested or split or contact or paired:
+    if nested or split or contact or paired or winding:
         require(view["suffix_len"] == 14 and view["suffix_sha256"] == hashlib.sha256(selected[-14:]).hexdigest())
     require(payload(rows[0], len(root)) == root and payload(rows[1], len(selected)) == selected)
     camera = payload(rows[2], 119)
@@ -826,8 +828,8 @@ def compact_view(storage, native, *, planar=False, mirrored=False, nested=False,
         require(payload(rows[3], 50) == settings)
         appearance_paths(rows, payload, split=True)
         return
-    if paired or contact:
-        require(size == (46 if paired else 34))
+    if paired or contact or winding:
+        require(size == (46 if paired else 34 if contact else 32))
     else:
         require(size in ((48,) if mirrored else (30,) if planar else (28,) if nested else (26, 28)))
     count = (size-14)//2
@@ -879,17 +881,23 @@ def appearance_paths(rows, payload, *, nested=False, split=False):
             path(target, number+1, (key,), extra=key == 1)
 
 
-def compact_inserts(native, parts):
+def compact_inserts(native, parts, *, winding=False):
     # These are fully transferred placements, not the insert-only fallback.
-    # Corroborate centres and opposed axes; the two rim radii can differ.
+    # Corroborate centres and axis directions; the two rim radii can differ.
     joints = native["am_dc_constraints"]
     grounds = unique(native["assembly_groundings"], "record_ordinal")
     require(len(joints)+1 == len(grounds) == len(parts)
             and sum(g["flags"] == 0x2000200 for g in grounds.values()) == 1)
     linked = {}
+    if winding:
+        instances = unique(native["assembly_occurrences"], "occurrence_id")
+        # Both spindles align with the handle. Each grip opposes its spindle.
+        expected = {(3, 2): True, (5, 2): True, (8, 5): False, (7, 3): False}
+        rims = {key: [] for key in parts}
     for joint in joints:
         offset, = joint["holders"]
-        require(joint["kind"] == 5 and joint["flags"] in (0x1c00200, 0x800200)
+        aligned = winding and joint["flags"] == 0x1800200
+        require(joint["kind"] == 5 and joint["flags"] in (0x1c00200, 0x1800200 if winding else 0x800200)
                 and joint["suppressed"] is False and joint["status"] == joint["bits"] == 0
                 and offset["role"] == 3 and offset["value"] == offset["nominal"] == 0)
         axes = {}
@@ -905,9 +913,22 @@ def compact_inserts(native, parts):
                     and len(circle["centre"]) == len(circle["normal"]) == 3
                     and abs(math.hypot(*circle["normal"])-1) < 1e-8)
             axes[key] = placed(circle["centre"]+circle["normal"], parts[key][2])
+            if winding:
+                axis = 0 if key in (3, 5) else 2
+                require(abs(circle["normal"][axis]) == 1 and sum(map(abs, circle["normal"])) == 1
+                        and instances[key]["related_references"] == [side["occurrence_reference"]]
+                        and grounds[ordinal]["flags"] == (0x2000200 if key == 2 else 512))
+                rims[key].append((circle["centre"], circle["radius"], axis))
         a, b = axes.values()
-        require(math.dist(a[:3], b[:3]) < 1e-8 and math.dist(a[3:], [-v for v in b[3:]]) < 1e-8)
+        if winding:
+            require(expected.pop(tuple(axes), None) == aligned)
+        require(math.dist(a[:3], b[:3]) < 1e-8
+                and math.dist(a[3:], b[3:] if aligned else [-v for v in b[3:]]) < 1e-8)
     require(set(linked.values()) == parts.keys())
+    if winding:
+        require(not expected)
+        for key, circles in rims.items():
+            parts[key] = (*parts[key][:3], circles)
 
 
 def planar_placements(native, parts):
@@ -1036,7 +1057,7 @@ def body_boxes(record, style=tag("既定")):
     return bodies
 
 
-def derived_records(storage, native, *, nested=False, split=False, contact=False, slots=None):
+def derived_records(storage, native, *, nested=False, split=False, contact=False, slots=None, winding=False):
     """Reconcile the raw view catalog and the counted UFRx occurrence records."""
     state, = native["ufrx"]
     source = storage.openstream("UFRxDoc").read(MIB+1)
@@ -1045,11 +1066,16 @@ def derived_records(storage, native, *, nested=False, split=False, contact=False
     start = 156+2*struct.unpack_from("<I", source, 84)[0]
     original = state["original_file_name"]
     require(0 < len(original) <= 512)
-    default = tag("Default" if contact else "既定")
-    embedded = int(not (nested or contact))
+    default = tag("Default" if contact or winding else "既定")
+    embedded = int(not (nested or contact or winding))
     catalog = tag(original)+bytes(6)+struct.pack("<I", 1)+default+tag("DesignView")
     count, refs = (42, 7) if slots else (6, 4) if contact else (3, 3) if nested else (13, 6)
-    catalog += struct.pack("<I", 2)+default+struct.pack("<IHIHHII", 2, 31 if contact else 29, count, 0, 1, refs, embedded)
+    if winding:
+        # Sparse IDs: the catalog stores 9 and 6, but the counted
+        # tables contain five occurrences and three references.
+        count, refs = 5, 3
+    catalog += struct.pack("<I", 2)+default+struct.pack(
+        "<IHIHHII", 2, 31 if contact else 29, 9 if winding else count, 0, 1, 6 if winding else refs, embedded)
     catalog += bytes.fromhex("e1810fe6d011b349077ec39300000006")*2+struct.pack("<II", 0, refs)
     require(source.startswith(catalog, start))
     # One OLE Package attachment, outside the occurrence table. Check only
@@ -1068,12 +1094,12 @@ def derived_records(storage, native, *, nested=False, split=False, contact=False
     prefix = struct.pack("<I", embedded)+package+struct.pack("<BI", 0, count)
     require(start+len(catalog)+len(prefix) <= pos <= end <= len(source) and source[pos-len(prefix):pos] == prefix)
     records = {}
-    for k in range(1, count+1):
+    for i, k in enumerate(WINDING_KEYS if winding else range(1, count+1)):
         occ = occurrences[k]
         raw = source[pos:pos+occ["record_len"]]
         pos += len(raw)
-        key = slots[k] if slots else (2, 1, 3)[k-1] if split else k
-        require(occ["ordinal"] == k-1 and occ["occurrence_key"] == key
+        key = slots[k] if slots else (2, 1, 3)[i] if split else i+1
+        require(occ["ordinal"] == i and occ["occurrence_key"] == key
                 and hashlib.sha256(raw).hexdigest() == occ["record_sha256"]
                 and struct.unpack_from("<4I", raw) == (0, occ["reference_id"], k, key))
         records[k] = raw
@@ -1152,14 +1178,15 @@ FORMATS = {
 
 
 class Scene:
-    def __init__(self, data, buffer, extended, patterned=False, texture=None, *, paired=False):
+    def __init__(self, data, buffer, extended, patterned=False, texture=None, *, paired=False, winding=False):
         self.paired = paired
+        self.winding = winding
         self.data = data
         self.buffer = buffer
         self.extended = extended
         self.effect_padding = 6 if extended or patterned or texture else 5
         self.texture = texture
-        self.overlay = False
+        self.overlay = 0
         self.allow_seam_normals = False
         self.pos = self.used = self.items = 0
         self.formats = {}
@@ -1268,13 +1295,17 @@ class Scene:
         nested = None
         while self.data.startswith((tag(SUB), tag(NESTED)), self.pos):
             if self.data.startswith(tag(NESTED), self.pos):
-                require(self.texture and not lines and not self.overlay)
+                require(self.texture and not lines and nested is None)
+                if self.winding:
+                    require(self.overlay < 4 and self.items == (0, 3, 7, 11)[self.overlay])
+                else:
+                    require(not self.overlay)
                 self.node(NESTED)
                 self.expect(b"\1")
                 self.transform(IDENTITY)
                 self.expect(bytes(5))
                 nested = len(keys)
-                self.overlay = True
+                self.overlay += 1
             self.items += 1
             require(self.items <= 4096)
             self.node(SUB)
@@ -1302,15 +1333,16 @@ class Scene:
             require(len(tail) >= 64)
             if self.data.startswith(tag(NESTED_END), stop):
                 # The second draw reuses the exact mesh under the same
-                # transform, adding a texture, not another surface.
+                # transform, adding a material pass, not another surface.
+                textured = self.overlay == 1
                 require(nested is not None and len(keys) == nested+2 and keys[-1] == keys[-2]
                         and tail.endswith(b"\1\1\2"+bytes(5))
-                        and tail.count(tag("OGS.Devices.ASimpleTexture")) == 2
-                        and tail.count(tag(self.texture)) == 1)
+                        and tail.count(tag("OGS.Devices.ASimpleTexture")) == 2*textured
+                        and tail.count(tag(self.texture)) == int(textured))
                 keys.pop()
                 self.expect(tag(NESTED_END))
                 nested = None
-                if self.paired:
+                if self.paired or (self.winding and self.overlay == 1):
                     require(self.data.startswith(tag(SUB), self.pos))
                     continue
                 break
@@ -1323,7 +1355,7 @@ class Scene:
         self.expect(tag("WorldSerializerEndMark") + b"\1")
         require(self.pos == len(self.data) and self.used == len(self.buffer))
         require(self.data.count(tag(NESTED)) == self.data.count(tag(NESTED_END))
-                == int(self.overlay) == int(bool(self.texture)))
+                == self.overlay == (4 if self.winding else int(bool(self.texture))))
         if self.texture:
             require(self.data.count(tag(self.texture)) == 1)
         for name in ("SimpleMesh", SUB, "RenderItem"):
@@ -1335,11 +1367,12 @@ class Scene:
             require(self.data.count(tag(name)) == len(self.meshes))
 
 
-def check_rim(edges, centre, radius):
+def check_rim(edges, centre, radius, axis=2):
     # Require a full circle of actual mesh edges, not just a matching box.
     points = {}
     for point, _ in edges:
-        x, y, z = sub(point, centre)
+        delta = sub(point, centre)
+        x, y, z = delta[axis+1:]+delta[:axis+1]
         if abs(z) < 1e-6 and abs(math.hypot(x, y)-radius) < 1e-6:
             points[point] = math.atan2(y, x)
     ring = sorted(points, key=points.get)
@@ -1391,7 +1424,7 @@ def validate(vertices, indices, rims, shells=1):
         check_rim(edges, centre, radius)
 
 
-def indexed_surface(vertices, indices):
+def indexed_surface(vertices, indices, rims=()):
     """Keep distinct surfaces touching at a flat end of the part separate."""
     require(0 < len(vertices) <= 65536 and 0 < len(indices) <= 150000)
     points = [v[:3] for v in vertices]
@@ -1442,6 +1475,9 @@ def indexed_surface(vertices, indices):
         else:
             interior.add(edge)
     require(not interior.intersection(seams))
+    if rims:
+        for centre, radius, axis in rims:
+            check_rim(interior | seams.keys(), centre, radius, axis)
     seen, pending = set(), [0]
     while pending:
         i = pending.pop()
@@ -1471,16 +1507,20 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
         # Nested metadata has already been checked and composed into world space.
         require(roster is not None)
         ids, extended = list(parts), False
-    if pairs:
+    winding = compact and roster is not None
+    if winding:
+        require(texture and not (extended or pattern or split or group or contact or pairs)
+                and tuple(ids) == tuple(roster) == WINDING_KEYS)
+    elif pairs:
         require(extended and texture and not (pattern or split or group or compact or contact)
                 and roster.keys() == parts.keys() and all(list(boxes) == [2] for boxes in roster.values()))
     elif contact:
         require(extended and not (texture or pattern or split or group) and roster.keys() == parts.keys())
     elif roster is not None:
         require(not (extended or pattern or texture) and list(roster) == ids)
-    require(not compact or (texture and not extended and 2 <= len(ids) <= 3))
+    require(not compact or winding or (texture and not extended and 2 <= len(ids) <= 3))
     require(pairs or not texture or (not pattern and (extended or compact) and ids == list(parts)))
-    scene = Scene(world, buffer, extended, bool(pattern), texture, paired=bool(pairs))
+    scene = Scene(world, buffer, extended, bool(pattern), texture, paired=bool(pairs), winding=winding)
     vertices, indices = [], []
     slivers = {}
     prototypes = {}
@@ -1492,7 +1532,12 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
         if bounds is None:
             bounds = scene.occurrence(key, body)
         draw = matrix
-        if roster is not None:
+        if winding:
+            local_box, expanded = box
+            # Only the spindle's near-zero lower X changes in the round trip.
+            require(bounds == expanded or (key in (3, 5) and bounds[1:] == expanded[1:]
+                    and abs(bounds[0]) < 1e-14 and abs(expanded[0]) < 1e-14))
+        elif roster is not None:
             require(bounds == box or (group is not None and math.dist(bounds, box) < 1e-12))
             # AmRx and Meta agree with the original placement. For the
             # first two parts OGS writes exact identity on every draw.
@@ -1506,6 +1551,9 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
                 draw = IDENTITY
         had_overlay = scene.overlay
         faces = scene.group(draw, prototype, False)
+        if winding:
+            expected = (3, 2) if key == 2 else (2, 1) if key in (3, 5) else (7, 0)
+            require((len(faces), scene.overlay-had_overlay) == expected)
         if pairs:
             require((scene.overlay != had_overlay) == (key == 3)
                     and len(faces) == {1: 3, 2: 3, 3: 4}.get(key, 1))
@@ -1522,9 +1570,11 @@ def mesh(parts, aux, meta, buffer, world, pattern=(), texture=None, *, compact=F
             cells.extend(len(local)+i for i in order)
             local.extend(points)
         require(all(bounds[i]-1e-5 <= v[i] <= bounds[i+3]+1e-5 for v in local for i in range(3)))
+        if winding:
+            require(rims and all(local_box[i] <= v[i] <= local_box[i+3] for v in local for i in range(3)))
         if texture and not pairs:
-            require(not rims)
-            for i, normal in indexed_surface(local, cells).items():
+            require(winding or not rims)
+            for i, normal in indexed_surface(local, cells, rims).items():
                 slivers[len(indices)+i] = placed((0, 0, 0)+tuple(normal), matrix)[3:]
         else:
             validate(local, cells, rims, (1, 2, 4)[key-1] if split else 1)
@@ -1625,7 +1675,7 @@ def preview():
         compact = False
         if paired or (not count and directional(native)):
             texture, buffer, world = streams(data, (None, *names), 24*MIB)
-        elif 2 <= count <= 3 and not keys and not nested and not split:
+        elif not (keys or nested or split) and (2 <= count <= 3 or (count == 5 and tuple(parts) == WINDING_KEYS)):
             texture, buffer, world = streams(data, names, 24*MIB, optional_texture=True)
             compact = bool(texture)
         else:
@@ -1647,6 +1697,9 @@ def preview():
                 roster = inventor_flat.assembly(storage, native, parts, links)
             elif mirrored:
                 roster = mirrored_links(storage, native, parts, links)
+            elif compact and count == 5:
+                import inventor_flat
+                roster = inventor_flat.winding_assembly(storage, native, parts, links)
             else:
                 compact_links(storage, native, parts, links, planar=planar)
             if planar:
