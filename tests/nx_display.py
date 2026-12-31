@@ -263,7 +263,7 @@ class NxDisplay(unittest.TestCase):
         sides = [(a, b), (b, c), (c, d), (d, a)]
         edges = {pair: 0 for pair in sides} | {(q, p): 1 for p, q in sides}
 
-        def verify(points, shift=(0, 0, 0)):
+        def verify(points, shift=(0, 0, 0), direction=1):
             poles = [tuple(x+y for x, y in zip(p, shift)) for p in points]
             knots = [0, *range(len(points)), len(points)-1]
 
@@ -280,11 +280,14 @@ class NxDisplay(unittest.TestCase):
             project = nx.intersection_projection(space, dict(param_range=limits),
                                                  dict(kind="intersection", context=context),
                                                  poles[0], poles[0], owners, refs)
-            paths = [(0, "rim", 1, "rim", project, 1), (1, "rim", 0, "rim", project, -1)]
+            paths = [(0, "rim", 1, "rim", project, direction),
+                     (1, "rim", 0, "rim", project, -direction)]
             nx.check_boundary_paths(edges, [0, 1], {"rim": a}, paths, shift)
 
         verify([a, b, c, d, a])
         verify([a, b, c, d, a], (3, 5, -4))
+        # Reversing the guide and both uses leaves the same display.
+        verify([a, d, c, b, a], direction=-1)
         for bad in ([a, d, c, b, a], [a, b, c, d, a, b, c, d, a], [a, b, d, c, a]):
             with self.assertRaises(ValueError):
                 verify(bad)
