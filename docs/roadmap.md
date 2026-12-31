@@ -1770,6 +1770,20 @@ STEP reader and matches local placements against the original transfer.
   4.56–4.73 µs instead of 6.58–6.87 µs. Last-part and mixed results
   varied. All 125 background outcomes unchanged; 515 package tests
   passed. Not an end-to-end click or frame-time measurement.
+- **CAD-13 — ordered assembly line draws (#219):** each crease or
+  wireframe pass now walks the remaining leaves using the same short
+  scan and long skip as exploded placements. Compared 49,088 ranges
+  on 80 loaded models with 2,123,159 identical line segments. On 20
+  IAM and three STEP packets, matched 871,128 ranges and transform
+  bit patterns including hidden parts, selection and all four explosion
+  layouts. An independent check covered 745,070 generated runs
+  (129,209 without lines) and caught six faulty variants.
+  - Three paired optimized runs on 5,119 cylinders: preparing wireframe
+    ranges took 57–63 µs instead of 239–247 µs when exploded and
+    58–63 instead of 169–172 µs with alternating visibility and no
+    explosion. These are elapsed times per pass from batches of CPU
+    work without GL calls, not file-opening times or frame rates.
+    All 125 background loader outcomes held and 559 package tests passed.
 - **CAD-13 — exploded placement traversal (#187):** consume sorted
   placement ranges once per draw pass or pick. Skip short gaps directly
   and binary-search larger ones. The original linear-only trial made
