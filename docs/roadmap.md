@@ -3445,6 +3445,26 @@ passed 103 Rust, 20 Python and 23 native tests.
     on both ID and offset, without assuming the table high. This checks
     report numbers, not every key, effective visibility or continuous
     trims. FTC-08 remains refused.
+- **CATIA construction groups and displayed axes (offline).** Compared
+  65 AxisSystems directly under 28 GSMTool groups in CTC-02, both
+  FTC-06 files, FTC-07/08/09 and both FTC-10 files. Matched membership,
+  part-side CATMFBRP allocations, CATSeeBodyCont slots and placed
+  scene frames. Axis codes 196 and 197 occur both on and off screen.
+  All 20 under groups with VPGlobal 1 had frames, none of 43 under
+  groups with 9 did. The two FTC-10 instances under group 1435 also
+  had frames **without a group VPGlobal**. Requiring 1 everywhere
+  would miss them. Both fail the plane check: four absolute dot
+  products per triad are about 2.57e−12 instead of zero.
+  - Changing the group classification broke all 28 comparisons, as
+    did all 1,408 single-bit edits to frame axis and slot IDs. Of
+    269 pairwise allocation exchanges, 144 broke the display join.
+    All 125 exchanges between two absent axes went undetected by
+    that check alone.
+  - The diagnostic handles additional style records and FTC-09's
+    drawing declaration number 12 instead of 11. This is a comparison
+    of saved group membership with saved frames, not a general rule
+    for inherited visibility, other parent types or the active solid.
+    No reader or tolerance changed.
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
   the final CGM allocation, four planes, two half-cylinders, 12 edges
