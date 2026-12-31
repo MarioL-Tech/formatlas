@@ -1,4 +1,5 @@
 //! Static Creo thumbnails only. No external references or feature replay.
+mod compress;
 mod index;
 
 use std::{io::Read, path::Path};
@@ -39,7 +40,7 @@ pub fn open(path: &Path) -> LoadResult<Vec<egui::ColorImage>> {
     images
         .into_iter()
         .map(|(jpeg, side)| {
-            loaders::embedded_image(jpeg, image::ImageFormat::Jpeg, side)
+            loaders::embedded_image(&jpeg, image::ImageFormat::Jpeg, side)
                 .filter(|img| img.size == [side as usize; 2])
                 .ok_or_else(|| "Invalid saved Creo picture.".into())
         })

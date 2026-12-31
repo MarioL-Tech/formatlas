@@ -1,6 +1,6 @@
 //! Creo UGC v2: two linked directories with fixed-width ASCII records.
 //! Return only explicitly indexed images, never search the binary for JPEGs.
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 fn row<'a>(data: &mut &'a [u8]) -> Option<&'a str> {
     let (line, rest) = data.split_at_checked(81)?;
@@ -25,7 +25,9 @@ fn checksum(data: &[u8]) -> (u16, u16) {
     })
 }
 
-pub(super) fn images(data: &[u8]) -> Option<Vec<(&[u8], u32)>> {
+type Picture<'a> = (Cow<'a, [u8]>, u32);
+
+pub(super) fn images(data: &[u8]) -> Option<Vec<Picture<'_>>> {
     let line = data.split(|&b| b == b'\n').next()?;
     let header = std::str::from_utf8(line)
         .ok()?
@@ -120,11 +122,20 @@ pub(super) fn images(data: &[u8]) -> Option<Vec<(&[u8], u32)>> {
             };
             if !names.insert(name)
                 || names.len() > 17
-                || (rev, kind, mode) != (revision, "11", "-1")
-                || hex(expanded)? != bytes.len()
+                || rev != revision
                 || bytes.len() > 512 * 1024
-                || !bytes.starts_with(b"\xff\xd8\xff\xe0\0\x10JFIF\0")
-                || !bytes.ends_with(b"\xff\xd9")
+            {
+                return None;
+            }
+            let size = hex(expanded)?;
+            let bytes = match (revision, name, kind, mode) {
+                (_, _, "11", "-1") if size == bytes.len() => Cow::Borrowed(bytes),
+                ("1934", "THMB_IMG_MAIN", "12", "1") => {
+                    Cow::Owned(super::compress::expand(bytes, size)?)
+                }
+                _ => return None,
+            };
+            if !bytes.starts_with(b"\xff\xd8\xff\xe0\0\x10JFIF\0") || !bytes.ends_with(b"\xff\xd9")
             {
                 return None;
             }
@@ -167,13 +178,25 @@ mod tests {
         main: &[u8],
         other: &[u8],
     ) -> Vec<u8> {
+        with_encoding(extra, revision, version, main, other, "11 -1", main.len())
+    }
+
+    fn with_encoding(
+        extra: &str,
+        revision: &str,
+        version: &str,
+        main: &[u8],
+        other: &[u8],
+        encoding: &str,
+        expanded: usize,
+    ) -> Vec<u8> {
         let line = |s: &str| format!("{s:#<80}\n");
         let header = format!(
             "#UGC:2 PART {revision} 1860 800 1 1 15 4100 2023294 00000000\n#-END_OF_UGC_HEADER\n"
         );
         let banner = format!("#Creo  TM  {version}  test\n");
         let mut sections = Vec::new();
-        let mut entry = |name: &str, jpeg: &[u8]| {
+        let mut entry = |name: &str, jpeg: &[u8], kind: &str, length: usize| {
             let start = banner.len() + 3 * 81 + sections.len();
             let (a, b) = checksum(jpeg);
             let label = format!("#{name}\n");
@@ -182,12 +205,11 @@ mod tests {
             sections.extend_from_slice(jpeg);
             sections.extend_from_slice(b"#\n");
             line(&format!(
-                "{name} {start:x} {size:x} {:x} {revision} 11 -1 {a:x} {b:x}",
-                jpeg.len()
+                "{name} {start:x} {size:x} {length:x} {revision} {kind} {a:x} {b:x}"
             ))
         };
-        let first = entry(extra, other);
-        let second = entry("THMB_IMG_MAIN", main);
+        let first = entry(extra, other, "11 -1", other.len());
+        let second = entry("THMB_IMG_MAIN", main, encoding, expanded);
         let toc = banner.len() + 3 * 81 + sections.len();
         let mut file = header
             .replace("00000000", &format!("{:08x}", header.len()))
@@ -212,6 +234,55 @@ mod tests {
             file.extend_from_slice(item.as_bytes());
         }
         file
+    }
+
+    #[test]
+    fn creo_six_compressed_main_requires_the_exact_mode_length_and_stream() {
+        // Literal nine-bit codes, least significant bit first.
+        let mut stored = vec![0x1f, 0x9d, 0x10];
+        let mut bits = 0u32;
+        let mut len = 0;
+        for &byte in STUB {
+            bits |= u32::from(byte) << len;
+            len += 9;
+            while len >= 8 {
+                stored.push(bits as u8);
+                len -= 8;
+                bits >>= 8;
+            }
+        }
+        stored.push(bits as u8);
+        let make = |bytes: &[u8], rev, version, mode, expanded: usize| {
+            with_encoding(
+                "THMB_IMG_ICON",
+                rev,
+                version,
+                bytes,
+                STUB,
+                &format!("12 {mode}"),
+                expanded,
+            )
+        };
+        let part = |bytes: &[u8]| make(bytes, "1934", "6.0", "1", STUB.len());
+        let data = part(&stored);
+        let result = images(&data).unwrap();
+        assert_eq!(&result[0].0[..], STUB);
+        assert_eq!(result[0].1, 256);
+        for wrong in [
+            make(&stored, "2063", "9.0", "1", STUB.len()),
+            make(&stored, "1934", "6.0", "2", STUB.len()),
+            make(&stored, "1934", "6.0", "1", STUB.len() - 1),
+            make(&stored, "1934", "6.0", "1", STUB.len() + 1),
+            part(&stored[..stored.len() - 1]),
+            part(&[&stored[..], &[0]].concat()),
+        ] {
+            assert!(images(&wrong).is_none());
+        }
+        for i in [0, 1, 2, stored.len() - 1] {
+            let mut bad = stored.clone();
+            bad[i] ^= 128;
+            assert!(images(&part(&bad)).is_none());
+        }
     }
 
     #[test]
