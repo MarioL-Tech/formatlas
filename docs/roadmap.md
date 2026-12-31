@@ -5029,6 +5029,17 @@ passed 103 Rust, 20 Python and 23 native tests.
   Checked 76 transfer area cases, six truncations and cancellation.
   Now 26 of 68 public IPTs open; the separate eleven NIST outcomes
   and supplied IPT held. No thread reconstruction or feature replay.
+- **Converted solid limits (#238, non-graphical).** The native fixture
+  now checks both signs at 9 and 11 ppm around the 10 ppm limit for
+  total volume, individual body volume and face area. Equal and opposite
+  face errors leave total area unchanged. A mismatch in just the last
+  record must still give the expected error and no mesh bytes.
+  - All 41 native, 284 Rust and 306 Python tests passed. The new check
+    caught ten faulty builds, including one that wrote a byte on refusal.
+    Before/after comparisons matched on 120 box, sphere and two-cylinder
+    cases, including ±9.99 and ±10.01 ppm. All 28 supported public IPT
+    packets, the cover refusal and 125 broader loader outcomes held.
+    Installed STEP and 3MF binaries were byte-identical. No GUI test.
 - **Inventor fishing-reel cover (case 3, offline).** Not just a
   conservative box. A fresh strict conversion reproduced the saved
   report, STEP and measurements. The ordinary OCCT 7.9.3 validity
