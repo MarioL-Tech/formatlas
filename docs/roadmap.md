@@ -3294,7 +3294,28 @@ passed 103 Rust, 20 Python and 23 native tests.
     entity ID, outside the existing tool layout's range. Keep this
     scene refused rather than ignoring the frame or inferring the
     active solid from CurrentFeature.
-
+- **CATIA FTC-08 axis ownership (offline).** The extra frame is
+  `01 00` followed by the same 46-byte empty record checked in
+  `tools/catia_mesh.py` by `ring_scene`. Among 41 distinct CATParts,
+  12 had this payload, 24 times in total. Each run starts with
+  index 0 or 1 and advances by one. In FTC-08 the frame occupies
+  the second of three root child positions, between the tool and
+  group 6215. The diagnostic consumed the entire scene framing and
+  rejected all 384 single-bit changes in this record. This establishes
+  its length and position, not the meaning of the index.
+  - The part CGM header lists one solid and ten axis allocations.
+    Joined all ten through CATMFBRP to their AxisSystem and containing
+    group. Each has three native plane faces. Their loop edges lead
+    through type-36 joints to three type-14 lines. The origins and
+    directions derived from the lines round to the two displayed
+    triads for allocations 703500 and 703582 in group 6215.
+  - Four other allocations in groups 6217, 6219 and 6221 give the
+    same rounded triads. Substituting each other allocation for each
+    displayed one, including changing the display roster and auxiliary
+    IDs, passed four of 18 times without the owner check and zero
+    times with it. Identical placements are not interchangeable.
+    Effective visibility, the entity high value and full trim checks
+    remain open. No new preview.
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
   the final CGM allocation, four planes, two half-cylinders, 12 edges
