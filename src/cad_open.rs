@@ -2,7 +2,7 @@
 use super::*;
 use step::LengthUnit;
 
-fn load(path: &Path) -> loaders::LoadResult<Loaded> {
+pub(crate) fn load(path: &Path) -> loaders::LoadResult<Loaded> {
     let path = path.canonicalize().unwrap();
     let before = std::fs::read(&path).unwrap();
     let job = Formatlas::load_file(
