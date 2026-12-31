@@ -296,18 +296,16 @@ def check_boundary_paths(edges, groups, stations, paths, offset=(0, 0, 0)):
     for group, start, neighbor, end, project, direction in paths:
         # A circular edge can end at its own start. Always take a step.
         point = stations[start]
-        if project is not None:
-            previous = project(tuple(x+c for x, c in zip(point, offset)), -direction)
+        previous = project(tuple(x+c for x, c in zip(point, offset)), -direction)
         while True:
             step = outgoing.pop((group, point), None)
             require(step is not None and step[0] == neighbor)
             point = step[1]
             corner = point in corners
-            if project is not None:
-                current = project(tuple(x+c for x, c in zip(point, offset)), direction if corner else 0)
-                # Each chord must advance, and cannot witness more than half a turn.
-                require(0 < direction*(current-previous) <= 1)
-                previous = current
+            current = project(tuple(x+c for x, c in zip(point, offset)), direction if corner else 0)
+            # Each chord must advance, and cannot witness more than half a turn.
+            require(0 < direction*(current-previous) <= 1)
+            previous = current
             if corner:
                 require(point == stations[end])
                 break
@@ -402,6 +400,42 @@ def intersection_cylinder(cylinder, uv, poles, start, end, tol):
     return axis
 
 
+def closed_projection(poles, start, tol):
+    """Compare winding in the guide's largest coordinate-plane projection."""
+    ring = poles[:-1]  # The last pole repeats the anchored first corner.
+    require(len(ring) >= 3)
+    center = tuple(math.fsum(p[i] for p in ring)/len(ring) for i in range(3))
+    area = [0., 0., 0.]
+    last = sub(ring[-1], center)
+    for point in ring:
+        radial = sub(point, center)
+        area = [x+y for x, y in zip(area, cross(last, radial))]
+        last = radial
+    axis = max(range(3), key=lambda k: abs(area[k]))
+    require(area[axis] != 0)
+    sign = 1 if area[axis] > 0 else -1
+    i, j = (axis+1) % 3, (axis+2) % 3
+    u, v = start[i]-center[i], start[j]-center[j]
+    require(math.hypot(u, v) > tol)
+
+    def project(point, corner):
+        if corner:
+            require(math.dist(point, start) <= tol)
+            return 0. if corner < 0 else 2.
+        x, y = point[i]-center[i], point[j]-center[j]
+        require(math.hypot(x, y) > tol)
+        return (math.atan2(sign*(u*y-v*x), u*x+v*y)/math.pi) % 2
+
+    # A signed area alone cannot rule out local reversals or extra turns.
+    previous = 0.
+    for point in ring[1:]:
+        current = project(point, 0)
+        require(0 < current-previous < 1)
+        previous = current
+    require(1 < previous < 2)
+    return project
+
+
 def intersection_projection(curve, carrier, definition, start, end, owners, pcurves):
     """Corroborate an intersection guide, not a reconstruction of its trim."""
     tol = 5e-5
@@ -452,8 +486,7 @@ def intersection_projection(curve, carrier, definition, start, end, owners, pcur
             require(abs(fraction-(limit-lo)/(hi-lo))*length <= tol)
 
     if start == end:
-        require(len(set(poles[:-1])) >= 3)
-        return None  # No chord direction on a closed loop.
+        return closed_projection(poles, start, tol)
     span = sub(end, start)
     length2 = dot(span, span)
     require(length2 > 0 and all(dot(sub(q, p), span) > 0 for p, q in zip(poles, poles[1:])))

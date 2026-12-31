@@ -74,9 +74,13 @@ and measurements.
   corner need not lie on the straight guide itself.
 - On open intersections, require both the guide and the display path
   to advance along the chord between the partition corners. This does
-  not bound sideways deviations. A closed intersection has no chord
-  direction: still check the guide and its attachments, but only
-  check connectivity along the displayed loop.
+  not bound sideways deviations.
+- On closed intersections, use the coordinate plane where the guide
+  encloses the largest absolute signed area. Around the mean of its
+  projected control points (counting the closing point once), the
+  guide and the displayed loop must each turn once in the same
+  direction without doubling back. This checks order, not whether
+  every intermediate point was saved or the two curves coincide.
 
 ## Parts with cached bodies before the partition
 
