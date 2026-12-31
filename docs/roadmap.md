@@ -3325,6 +3325,31 @@ passed 103 Rust, 20 Python and 23 native tests.
     with matching shapes. This is not a file identity or visibility
     check. No decoding of `DispDataTable` or change to gallery-only
     handling.
+- **CAD-12 — Creo graphics order across versions (offline):** compared
+  36 parts, including 22 NIST saves. Two decoders agreed on all 72
+  primitive and persistence sections. The GPU lists account for all
+  6,327 segment slots once each. In each part the longest list matches
+  a contiguous run in the primitive table, with consecutive segment
+  numbers. It need not be the last run: Creo 4 CTC-04, CTC-05, FTC-08
+  and FTC-10 have one, one, one and two more slots respectively. Nor
+  are segment numbers globally unique: one fan part uses 5 for slots
+  with IDs 1 and 4399.
+  - The longest list contained more entries than the active VisibGeom
+    surface array in 14 parts and fewer in eight. In the 14 equal-count
+    cases, all 1,088 IDs matched the surface headers. Following the
+    native next pointers reproduced the graphics order in ten, including
+    both FTC-11 versions and two fan parts. In **both** Creo 4 and 10
+    saves of FTC-07 and FTC-09, one plane appears 32 places later in
+    the graphics list, at the end: respectively IDs 4779 and 2482.
+    Matching sets are not enough to assign faces by position.
+  - On each FTC-11, the graphics list and native chain agreed on 14
+    entries. The diagnostic cadmpeg 0.7.11 surface list contained ten.
+    The other four compact headers (276–279) point to 279, 281, 282
+    and 280 respectively. This compares headers, not recovered surfaces.
+    Detected 1,088 redirected links and 5,898 adjacent exchanges each
+    in the primitive list, GPU list and both together, holding segment
+    numbers fixed. Neither complete geometry nor visibility is proved.
+    No change to gallery-only support.
 - **CAD-12 — Creo 9 display and selection boxes (offline):** the two
   BasicData outlines match each other on bars 1–6, but they are not
   the preceding segment boxes. Expanding each end of the VisibGeom
