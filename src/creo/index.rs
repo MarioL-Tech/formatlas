@@ -146,33 +146,48 @@ pub(super) fn images(data: &[u8]) -> Option<Vec<(&[u8], u32)>> {
 mod tests {
     use super::*;
 
+    const STUB: &[u8; 14] = b"\xff\xd8\xff\xe0\0\x10JFIF\0?\xff\xd9";
+
     fn fixture(extra: &str) -> Vec<u8> {
         part(extra, "2149", "10.0")
     }
 
     fn part(extra: &str, revision: &str, version: &str) -> Vec<u8> {
+        let mut main = *STUB;
+        let mut other = main;
+        main[11] = 2;
+        other[11] = 1;
+        indexed_part(extra, revision, version, &main, &other)
+    }
+
+    fn indexed_part(
+        extra: &str,
+        revision: &str,
+        version: &str,
+        main: &[u8],
+        other: &[u8],
+    ) -> Vec<u8> {
         let line = |s: &str| format!("{s:#<80}\n");
         let header = format!(
             "#UGC:2 PART {revision} 1860 800 1 1 15 4100 2023294 00000000\n#-END_OF_UGC_HEADER\n"
         );
         let banner = format!("#Creo  TM  {version}  test\n");
         let mut sections = Vec::new();
-        let mut entry = |name: &str, marker: u8| {
+        let mut entry = |name: &str, jpeg: &[u8]| {
             let start = banner.len() + 3 * 81 + sections.len();
-            let mut jpeg = b"\xff\xd8\xff\xe0\0\x10JFIF\0?\xff\xd9".to_vec();
-            jpeg[11] = marker;
-            let (a, b) = checksum(&jpeg);
+            let (a, b) = checksum(jpeg);
             let label = format!("#{name}\n");
             let size = label.len() + jpeg.len();
             sections.extend_from_slice(label.as_bytes());
-            sections.extend_from_slice(&jpeg);
+            sections.extend_from_slice(jpeg);
             sections.extend_from_slice(b"#\n");
             line(&format!(
-                "{name} {start:x} {size:x} e {revision} 11 -1 {a:x} {b:x}"
+                "{name} {start:x} {size:x} {:x} {revision} 11 -1 {a:x} {b:x}",
+                jpeg.len()
             ))
         };
-        let first = entry(extra, 1);
-        let second = entry("THMB_IMG_MAIN", 2);
+        let first = entry(extra, other);
+        let second = entry("THMB_IMG_MAIN", main);
         let toc = banner.len() + 3 * 81 + sections.len();
         let mut file = header
             .replace("00000000", &format!("{:08x}", header.len()))
@@ -197,6 +212,47 @@ mod tests {
             file.extend_from_slice(item.as_bytes());
         }
         file
+    }
+
+    #[test]
+    fn numbered_and_plain_part_jobs_require_the_whole_indexed_gallery() {
+        use crate::{Loaded, cad_open::load};
+        use image::{Rgb, RgbImage, codecs::jpeg::JpegEncoder};
+
+        let jpeg = |side, rgb| {
+            let mut data = Vec::new();
+            JpegEncoder::new(&mut data)
+                .encode_image(&RgbImage::from_pixel(side, side, Rgb(rgb)))
+                .unwrap();
+            data
+        };
+        let main = jpeg(256, [255, 0, 0]);
+        let view = jpeg(300, [0, 0, 255]);
+        let part = |other: &[u8]| indexed_part("THMB_IMG_VMCS_-123_0", "2063", "9.0", &main, other);
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["bar.PrT.12", "bar.PrT"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, part(&view)).unwrap();
+            let Loaded::Creo(pictures) = load(&path).unwrap() else {
+                panic!("expected saved pictures for {name}");
+            };
+            let [first, second] = pictures.as_slice() else {
+                panic!("expected the main picture and one view");
+            };
+            assert_eq!(first.size, [256, 256]);
+            assert_eq!(second.size, [300, 300]);
+            assert!(first.pixels[0].r() > 250);
+            assert!(second.pixels[0].b() > 250);
+
+            // Both directories and checksums are still valid. Neither a
+            // wrong-size view nor an undecodable one permits a partial gallery.
+            for bad in [main.as_slice(), STUB] {
+                let bytes = part(bad);
+                assert_eq!(images(&bytes).unwrap().len(), 2);
+                std::fs::write(&path, bytes).unwrap();
+                assert!(matches!(load(&path), Err(e) if e == "Invalid saved Creo picture."));
+            }
+        }
     }
 
     #[test]
