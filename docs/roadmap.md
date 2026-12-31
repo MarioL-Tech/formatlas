@@ -3398,6 +3398,30 @@ passed 103 Rust, 20 Python and 23 native tests.
     values, 68,785 broke agreement and 13,631 broke the diagnostic
     encoding or field count. Edits to 6,579 other dwords preserved
     the comparison. This does not verify the entire record.
+- **CAD-12 — Creo FTC-11 native contours (offline):** read the
+  VisibGeom surface and curve records independently of graphics order.
+  Creo 4 and 10 give the same 14 surface frames and 32 paired curve
+  paths. The four surfaces absent from the diagnostic cadmpeg list
+  are two radius-31.5 cylinders (276/277), a plane at Z = 0.425 (278)
+  and a torus with radii 30 and 1.5 (279), in mm. Five curves are
+  missing from its topology rows: 242, 246, 248, 256 and 259. All 27
+  reported owner, direction and successor pairs agreed in each save.
+  - Matching directed endpoints in each surface's own parameters
+    recovered all 64 next links. Following the stored contour starts
+    consumed every side once: 16 loops, including two on each plane.
+    The 20 corner classes have 16 three-way and four four-way joins.
+    Of 424 paired stations, 258 agree in space within 3e−14 mm. At
+    all **166 interior stations on the eight plane boundaries**, the
+    planar side lies radially inward by 0.000000346–0.000014698 mm.
+    The largest difference is on curve 248. Matching endpoints do
+    not imply coincident trims.
+  - Per save, the diagnostic detected 1,984 next-link changes, 768
+    owner changes, 32 direction swaps and 3,392 parameter edits.
+    Checking positions alone missed 96 owner changes. Monotone
+    progression on the nonplanar sides caught 332 adjacent interior
+    swaps but not 360 individual interior omissions. No substitute
+    curves, new tolerance, display decoding or visibility inference.
+    Creo remains gallery-only.
 - **CAD-12 — Creo 9 display and selection boxes (offline):** the two
   BasicData outlines match each other on bars 1–6, but they are not
   the preceding segment boxes. Expanding each end of the VisibGeom
