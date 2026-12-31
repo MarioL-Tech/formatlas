@@ -4745,6 +4745,26 @@ passed 103 Rust, 20 Python and 23 native tests.
   Checked 76 transfer area cases, six truncations and cancellation.
   Now 26 of 68 public IPTs open; the separate eleven NIST outcomes
   and supplied IPT held. No thread reconstruction or feature replay.
+- **Inventor clutch shoe 2 (case 41, offline).** The converted volume
+  and summed area agree within 0.017 ppm, but one of 37 faces fails
+  the 10 ppm area check. On torus face 156 the original measurement
+  is 0.223414142987 mm² and OCCT gives 0.223424280988 mm², a 45.38 ppm
+  difference. All four integration precision settings retain it.
+  - At one end of edge 192 the fitted cubic and adjoining circle
+    are 0.000011036 mm apart. Their face curves end 0.000010814 mm
+    apart on the torus. This fits the transferred vertex tolerance
+    of 0.000012409 mm but matters for a face this small. The other
+    seven joins across this face and its counterpart on face 4 are
+    within 0.000000054 mm.
+  - The two original cubics matched the transferred space curves
+    at 8,193 parameters each within 3.3e−15 mm. Integrating the
+    transferred torus boundary independently reproduced the larger
+    area. The fitted edge starts about 0.00006428 radians beyond the
+    circular boundary. In a diagnostic integral, connecting the ends
+    to the native corners accounts for the area difference within
+    0.011 ppm of the face area. This is not a repair or a reason to
+    widen the check. The packaged helper refused both filename cases
+    without partial output; case 42 retained its previous mesh.
 - **Inventor clutch shoe bounds (research only).** On cases 42 and
   43 the second graphics parent also includes four fitted edge boxes
   each. Endpoints plus fit tolerance alone miss three upper Z values.
