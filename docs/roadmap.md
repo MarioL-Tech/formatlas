@@ -1597,6 +1597,25 @@ Keep measurement pins temporary and tab-local by default.
   depth 32, including 1,776 selection property comparisons. All 125
   loader outcomes held. Package: 253 Rust and 274 Python tests.
   No export dialog test during recovery.
+- **CAD-11 — [STEP selection coordinates](https://github.com/MarioL-Tech/formatlas/pull/227):**
+  Measure selection and Measure same name show the minimum and maximum
+  along each assembly axis, not the normalized view coordinates. Use
+  the matching STEP helper: the previous one rejects the new command.
+  The command requires an explicit component mask. Check the returned
+  leaf count, finite ordered corners and finite spans in double precision.
+  Corners need not lie on a part. Overall size and pick commands are
+  unchanged. No measurements from saved previews.
+  - Compared all 15 nonempty masks on 27 translated and rotated nested
+    assemblies, plus eight masks on 4,500 cylinders. All 2,478 coordinate
+    values matched analytic bounds within 0.00000001 mm. The prior and
+    new helpers agreed on 2,478 existing command responses. Checked
+    another 60 masks with four SI length units and four individual
+    selections translated far from the origin.
+  - The same-name tests checked coordinates on 88 sums and 28 shell
+    selections without sums. Verified active tool restoration, 48 late
+    reply cases and 125 unchanged loader outcomes. Passed 40 native
+    tests and 274 Rust and 297 Python package tests. Desktop layout
+    remains unchecked during recovery.
 - **CAD-11 — [Measure same name](https://github.com/MarioL-Tech/formatlas/pull/209):**
   select a visible STEP component to measure all visible occurrences
   with that exact loaded name, not just the current search results.
