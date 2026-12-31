@@ -219,7 +219,30 @@ def check_face_groups(neighbors, groups):
                     pending.append(other)
 
 
-def closed(edges, groups, euler, adjacency=None):
+def check_boundary_paths(edges, groups, stations, paths):
+    """Consume each directed inter-group segment once, including virtual splits."""
+    corners = set(stations.values())
+    require(len(corners) == len(stations))
+    outgoing = {}
+    for (a, b), index in edges.items():
+        group, other = groups[index], groups[edges[b, a]]
+        if group != other:
+            require((group, a) not in outgoing)
+            outgoing[group, a] = other, b
+    for group, start, neighbor, end in paths:
+        # A circular edge can end at its own start. Always take a step.
+        point = stations[start]
+        while True:
+            step = outgoing.pop((group, point), None)
+            require(step is not None and step[0] == neighbor)
+            point = step[1]
+            if point in corners:
+                require(point == stations[end])
+                break
+    require(not outgoing)
+
+
+def closed(edges, groups, euler, stations=None, paths=None):
     """Match T-junctions for the topology check only. Never edit the display."""
     open_edges = [(a, b) for a, b in edges if (b, a) not in edges]
     require(len(open_edges) <= 8192)
@@ -276,9 +299,8 @@ def closed(edges, groups, euler, adjacency=None):
         pending.update(neighbors[index]-seen)
     require(len(seen) == count and len(fans)-len(edges)//2+count == euler)
     check_face_groups(neighbors, groups)
-    if adjacency is not None:
-        require({(groups[i], groups[j]) for i, row in enumerate(neighbors)
-                 for j in row if groups[i] < groups[j]} == adjacency)
+    if paths is not None:
+        check_boundary_paths(edges, groups, stations, paths)
     return staggered(short, edges, groups)
 
 
@@ -290,7 +312,7 @@ def seam_key(point):
     return tuple(round(x, 9) for x in point)
 
 
-def face_adjacency(geometry, vertices, groups):
+def face_boundaries(geometry, vertices, groups):
     """Match faces by their sets of partition vertices, not by record order."""
     points = {p["id"]: vector(p["position"]) for p in geometry["points"]}
     nodes = {v["id"]: points[v["point"]] for v in geometry["vertices"]}
@@ -302,21 +324,35 @@ def face_adjacency(geometry, vertices, groups):
         require(len(data) == len(geometry[key]))
     uses = {u["id"]: u for u in geometry["coedges"]}
     require(len(uses) == len(geometry["coedges"]))
-    owners = {}
+    remaining = set(uses)
+    paths = []
     for loop in geometry["loops"]:
         face = loop["face"]
         boundary = loop["boundary"]
         if boundary["kind"] == "vertex":
             # A cone tip may be a loop with one vertex and no coedges.
+            require(boundary["vertex"] not in native[face])
             native[face].add(boundary["vertex"])
         else:
             require(boundary["kind"] == "ring" and boundary["coedges"])
+            ring = []
             for key in boundary["coedges"]:
-                use = uses.pop(key, None)
-                require(use is not None and use["owner_loop"] == loop["id"])
-                native[face].update(ends[use["edge"]])
-                owners.setdefault(use["edge"], []).append(face)
-    require(not uses and set().union(*native.values()) == nodes.keys())
+                require(key in remaining)
+                remaining.remove(key)
+                use = uses[key]
+                mate = uses.get(use["radial_next"])
+                require(use["owner_loop"] == loop["id"] and mate is not None
+                        and mate["radial_next"] == key and mate["edge"] == use["edge"]
+                        and mate["sense"] != use["sense"])
+                a, b = ends[use["edge"]]
+                if use["sense"] == "reversed":
+                    a, b = b, a
+                require(a not in native[face])
+                native[face].add(a)
+                ring.append((a, b))
+                paths.append((face, a, loops[mate["owner_loop"]], b))
+            require(all(x[1] == y[0] for x, y in zip(ring, ring[1:]+ring[:1])))
+    require(not remaining and set().union(*native.values()) == nodes.keys())
 
     candidates = Candidates({p for p, _ in vertices})
     matched = {}
@@ -337,7 +373,7 @@ def face_adjacency(geometry, vertices, groups):
     require(len(by_corners) == len(native)
             and {frozenset(v) for v in native.values()} == by_corners.keys())
     mapped = {f: by_corners[frozenset(v)] for f, v in native.items()}
-    return {tuple(sorted((mapped[a], mapped[b]))) for a, b in owners.values()}
+    return matched, [(mapped[f], a, mapped[g], b) for f, a, g, b in paths]
 
 
 def verify_body(geometry, product, vertices, groups):
@@ -357,13 +393,14 @@ def verify_body(geometry, product, vertices, groups):
     loops = geometry["loops"]
     uses = geometry["coedges"]
     require(len(uses) == 2*len(edges)
+            and sum(len(f["loops"]["loops"]) for f in faces) == len(loops)
             and {(u["edge"], u["sense"]) for u in uses}
             == {(e["id"], sense) for e in edges for sense in ("forward", "reversed")}
             and {(f["id"], key) for f in faces for key in f["loops"]["loops"]}
             == {(loop["face"], loop["id"]) for loop in loops})
     # A trimmed face contributes 2 minus its loop count, including pole loops.
     euler = len(records)-len(edges)+2*len(faces)-len(loops)
-    return euler, face_adjacency(geometry, vertices, groups)
+    return euler, face_boundaries(geometry, vertices, groups)
 
 
 def corners(native, source, tessellation):
@@ -481,7 +518,7 @@ def grouped_area(groups, areas):
     return total
 
 
-def mesh(shape, vertices, groups, euler, geometry=None, adjacency=None):
+def mesh(shape, vertices, groups, euler, geometry=None, boundary=None):
     count = len(vertices)//3
     require(4 <= count == len(groups) <= 30000 and shape["polygon_count_range"] == [count, count])
     cols = list(zip(*(p for p, _ in vertices)))
@@ -497,6 +534,8 @@ def mesh(shape, vertices, groups, euler, geometry=None, adjacency=None):
         scale = 1000 * 2.0**round(math.log2(scale/1000))
     result = bytearray(f"formatlas-mesh-v4\n{count} {len(vertices)} detail mm {scale}\n".encode())
     edges, packed_edges = {}, {}
+    matched, paths = boundary if boundary is not None else ({}, None)
+    stations, packed_stations = {}, {}
     areas = []
     volume = 0.0
     slivers = {}
@@ -519,6 +558,11 @@ def mesh(shape, vertices, groups, euler, geometry=None, adjacency=None):
             record = pack("<6f", *(x/scale for x in sub(p, center)), *n)
             result.extend(record)
             packed.append(unpack("<6f", record))
+            if p in matched:
+                node = matched[p]
+                stations[node] = seam_key(p)
+                key = seam_key(tuple(x*scale for x in packed[-1][:3]))
+                require(packed_stations.setdefault(node, key) == key)
         a, b, c = packed
         packed_face = cross(sub(b[:3], a[:3]), sub(c[:3], a[:3]))
         length = math.hypot(*packed_face)
@@ -547,7 +591,8 @@ def mesh(shape, vertices, groups, euler, geometry=None, adjacency=None):
                 and abs(grouped_area(groups, areas)-declared) <= 2*ulp)
     else:
         require(math.isclose(area, declared*1e6, rel_tol=1e-5))
-    require(closed(edges, groups, euler, adjacency) == closed(packed_edges, groups, euler, adjacency))
+    require(closed(edges, groups, euler, stations, paths)
+            == closed(packed_edges, groups, euler, packed_stations, paths))
     result.extend(pack(f"<{len(vertices)}I", *range(len(vertices))))
     return result
 
@@ -635,8 +680,8 @@ def decode(data, document, report):
             and tess["of"] == {"kind": "display", "definition": product["id"]}
             and tess["source_object"] == {"format": "nx", "object_id": shape["id"], "instance_path": []})
     groups, vertices = corners(native, source, tess)
-    euler, adjacency = verify_body(document["geometry"], product, vertices, groups)
-    return mesh(shape, vertices, groups, euler, document["geometry"] if leading else None, adjacency)
+    euler, boundary = verify_body(document["geometry"], product, vertices, groups)
+    return mesh(shape, vertices, groups, euler, document["geometry"] if leading else None, boundary)
 
 
 def preview():

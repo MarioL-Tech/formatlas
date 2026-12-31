@@ -40,11 +40,16 @@ and measurements.
   vertex to one distinct display position within 0.001 mm, comparing
   roundoff-level duplicates as for seams. Match each group to one face
   by its complete set of partition vertices, including isolated loop
-  vertices at poles. The sets must be nonempty and unique. Require
-  the same neighboring face pairs in the partition and both display
-  seam graphs. This checks incidence, not the exact trims, persistent
-  face IDs or which Parasolid deltas apply. Unselected plain body
-  images are not substitutes for the display or the partition.
+  vertices at poles. The sets must be nonempty and unique. Each
+  boundary loop must close in order, and the two uses of each edge
+  must point to one another in opposite directions. Follow each use
+  from its start corner to its end corner in both display seam graphs,
+  before and after packing. The neighboring group must stay the same
+  along the path. Account for every segment between groups exactly
+  once in each direction. This checks connectivity, not the exact
+  trim curves, persistent face IDs or which Parasolid deltas apply.
+  Unselected plain body images are not substitutes for the display
+  or the partition.
 
 ## Parts with cached bodies before the partition
 

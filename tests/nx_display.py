@@ -57,6 +57,9 @@ def partition():
             geometry["coedges"].append(dict(id=ids[-1], owner_loop=i, edge=key,
                                             sense="forward" if a < b else "reversed"))
         geometry["loops"].append(dict(id=i, face=i, boundary=dict(kind="ring", coedges=ids)))
+    for use in geometry["coedges"]:
+        mate, = (u for u in geometry["coedges"] if u["edge"] == use["edge"] and u != use)
+        use["radial_next"] = mate["id"]
     return geometry
 
 
@@ -200,15 +203,63 @@ class NxDisplay(unittest.TestCase):
         shape, corners = tetrahedron(split=True)
         geometry = partition()
         groups = [3, 0, 0, 2, 1]
-        euler, pairs = nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
-        self.assertEqual(pairs, {(i, j) for i in range(4) for j in range(i+1, 4)})
-        nx.mesh(shape, corners, groups, euler, adjacency=pairs)
+        euler, boundary = nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
+        matched, paths = boundary
+        self.assertEqual({(i, j) for i, _, j, _ in paths},
+                         {(i, j) for i in range(4) for j in range(4) if i != j})
+        nx.mesh(shape, corners, groups, euler, boundary=boundary)
         with self.assertRaises(ValueError):
-            nx.mesh(shape, corners, groups, euler, adjacency=pairs-{(0, 3)})
+            nx.mesh(shape, corners, groups, euler, boundary=(matched, paths[:-1]))
         # A second station within tolerance makes the native corner ambiguous.
         _, close = tetrahedron(True, (0.0005, 0, 0))
         with self.assertRaises(ValueError):
             nx.verify_body(geometry, dict(bodies=[1]), close, [3, 3, 0, 0, 2, 1])
+
+    def test_directed_partition_rings_must_follow_the_display(self):
+        shape, corners = tetrahedron(split=True)
+        groups = [0, 1, 1, 2, 3]
+
+        def verify(geometry):
+            euler, boundary = nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
+            return nx.mesh(shape, corners, groups, euler, boundary=boundary)
+
+        geometry = partition()
+        original = verify(geometry)
+        ring = geometry["loops"][0]["boundary"]["coedges"]
+        ring.append(ring.pop(0))
+        self.assertEqual(verify(geometry), original)
+        # Same corners, neighbors and Euler characteristic, but disconnected uses.
+        ring.reverse()
+        with self.assertRaises(ValueError):
+            verify(geometry)
+        geometry = partition()
+        geometry["faces"][0]["loops"]["loops"].append(0)
+        with self.assertRaises(ValueError):
+            verify(geometry)
+        geometry = partition()
+        geometry["coedges"][0]["radial_next"] = 0
+        with self.assertRaises(ValueError):
+            verify(geometry)
+        # Reverse every ring consistently. The partition still closes,
+        # but every directed boundary now disagrees with the display.
+        geometry = partition()
+        for loop in geometry["loops"]:
+            loop["boundary"]["coedges"].reverse()
+        for use in geometry["coedges"]:
+            use["sense"] = "forward" if use["sense"] == "reversed" else "reversed"
+        with self.assertRaises(ValueError):
+            verify(geometry)
+
+    def test_one_corner_ring_consumes_a_complete_boundary_in_both_directions(self):
+        sides = [(0, 1), (1, 2), (2, 0)]
+        edges = {pair: 0 for pair in sides} | {(b, a): 1 for a, b in sides}
+        paths = [(0, "rim", 1, "rim"), (1, "rim", 0, "rim")]
+        nx.check_boundary_paths(edges, [0, 1], {"rim": 0}, paths)
+        with self.assertRaises(ValueError):
+            nx.check_boundary_paths(edges, [0, 1], {"rim": 0, "another": 2}, paths)
+        # A neighbor change between corners cannot be hidden in a long path.
+        with self.assertRaises(ValueError):
+            nx.check_boundary_paths(edges | {(2, 1): 2}, [0, 1, 2], {"rim": 0}, paths)
 
     def test_roundoff_copies_count_on_each_face_and_ring_uses_are_unique(self):
         _, corners = tetrahedron()
