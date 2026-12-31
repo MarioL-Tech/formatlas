@@ -2629,6 +2629,20 @@ passed 103 Rust, 20 Python and 23 native tests.
     definitions. Detected six faulty variants. All 125 background
     loader results held. Package: 271 Rust and 297 Python tests passed.
     Live layout and export dialogs still await desktop recovery.
+- **CAD-12 — SOLIDWORKS display-state menu (#237):** **3D mesh**
+  shows how many parts each saved state will display. For the selected
+  Structure row it also reports whether the copy will be shown, or
+  how many parts in that branch will be visible. NIST Rev-D shows
+  36 or 10 parts despite no Hidden flags. Reading its visibility
+  columns in row order instead of matching IDs mislabels 20 copies.
+  - Compared 115 labels with independently read XML across eight
+    states in seven assemblies. Checked applied visibility, selection
+    on return to Structure and both saved CSVs. On the nested car,
+    checked 13,299 row selections across all 1,023 nonempty synthetic
+    masks; its actual saved state shows all ten parts.
+  - All 125 background loader outcomes held. Package: 284 Rust and
+    306 Python tests. No new layout. Menu rendering and scrolling
+    still await desktop recovery.
 - **CAD-12 — SOLIDWORKS Parts CSV (#117):** Files → Export writes the
   full saved list, even from a filtered view. Reopened 24 exports in
   the CSV parser and verified byte-identical serialization. Compared
