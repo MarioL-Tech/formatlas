@@ -3362,6 +3362,37 @@ passed 103 Rust, 20 Python and 23 native tests.
     preserved it. Bounds do not establish trim identity. Full curve
     checks, visibility and the scene and entity gates remain open.
     No reader change.
+- **CATIA FTC-08 saved edge positions (offline).** Starting from the
+  previously joined topology, supplied the display station counts but
+  no display coordinates to the curve evaluation. Sampled each joint's
+  first curve in native endpoint order. At a corner, used the first
+  stored connection: 437 endpoint records and five sphere anchors.
+  All 442 corners and 5,598 positions on the 705 edges matched the
+  packed binary32 coordinates. Each edge matched in exactly one order;
+  353 display sequences ran backwards. The comparison detected 16,794
+  single-coordinate changes and reversing the interior samples on
+  all 326 edges with more than one interior point.
+  - This does not make the adjacent trims interchangeable. Across
+    the 1,410 face uses, all 8,376 interior samples matched, including
+    the two great circles evaluated geometrically rather than by
+    interpolating shading parameters. Of 2,820 endpoint evaluations,
+    40 differed near zero by at most 1.8e−15 mm and 12 differed at
+    four corners on edges 684530 and 684544. At both ends of each
+    edge the two lifted positions differ by about 0.0000300421 mm.
+    The distance equals two repeated values on that joint. This
+    does not establish a general tolerance. Choosing the lowest
+    connection ID instead of the first missed nine corners; choosing
+    the last missed eleven. The first-connection rule also matched
+    eight corners on six FTC-06 control edges, not a full second part.
+  - Of the 470 rectangle substitutions above, 446 changed the limits
+    by at most 4.27e−13. The other 24 shifted a torus by one full
+    turn. Their unwrapped U intervals are disjoint from the recovered
+    edge ranges even though the 3D boxes agree. Trim endpoints give
+    the saved limits within 3.17e−13 on 116 of 118 rectangles. On
+    spheres 696996 and 697164 the saved lower V extends about 0.0284003
+    below the curve minimum. That extension remains unexplained.
+    This verifies sampled positions, not continuous agreement between
+    trims or effective visibility. FTC-08 remains refused.
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
   the final CGM allocation, four planes, two half-cylinders, 12 edges
