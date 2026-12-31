@@ -189,6 +189,17 @@ pub(super) struct Row {
     pub flexible: bool,
 }
 
+// Follow the expanded occurrence path, not the shared model definition.
+// Each flag can come from a different row. Prefer the nearest direct flag.
+pub(super) fn flag_sources(rows: &[Row], index: usize) -> (Option<usize>, Option<usize>) {
+    let mut path = std::iter::successors(Some(index), |&i| rows[i].parent);
+    let hidden = path
+        .clone()
+        .find(|&i| rows[i].hidden && !rows[i].inherited_hidden);
+    let suppressed = path.find(|&i| rows[i].suppressed && !rows[i].inherited_suppression);
+    (hidden, suppressed)
+}
+
 type Id = u64;
 
 #[derive(Clone, Copy)]
@@ -840,6 +851,8 @@ mod tests {
                 "true",
                 "'-Main",
                 "true",
+                "1",
+                "1",
             ]
         );
         assert_eq!(
@@ -859,6 +872,8 @@ mod tests {
                 "false",
                 "'-Main",
                 "true",
+                "1",
+                "1",
             ]
         );
         assert_eq!(
@@ -878,10 +893,13 @@ mod tests {
                 "false",
                 "'-Main",
                 "true",
+                "",
+                "",
             ]
         );
         assert_eq!(&rows[4][1], "");
         assert_eq!(&rows[4][6], "1");
+        assert_eq!((&rows[4][14], &rows[4][15]), ("5", ""));
     }
 
     #[test]
@@ -1292,6 +1310,47 @@ mod tests {
             &models,
             r#"<swConfiguration id="6" swName="Active" swModelRef="100" swMostRecentConfiguration="YES" swConfigurationNeedsUpdate="NO"/>"#,
         )
+    }
+
+    #[test]
+    fn saved_flags_point_to_the_nearest_direct_row_in_each_copy() {
+        let xml = graph(3, 2, 0)
+            .replace(r#"id="103" swFileRef="2""#, r#"id="103" swFileRef="3""#)
+            .replacen(r#"swHidden="NO""#, r#"swHidden="YES""#, 1)
+            .replace(
+                r#"swModelRef="102" swHidden="NO" swSuppressed="NO""#,
+                r#"swModelRef="102" swHidden="NO" swSuppressed="YES""#,
+            )
+            .replace(
+                r#"swReferenceNumber="1" swModelRef="103" swHidden="NO""#,
+                r#"swReferenceNumber="1" swModelRef="103" swHidden="YES""#,
+            );
+        let tree = parse(xml.as_bytes()).unwrap();
+        let bytes = crate::sldasm::Occurrences::snapshot(&tree).csv().unwrap();
+        let mut reader = csv::Reader::from_reader(&bytes[..]);
+        let headers = reader.headers().unwrap();
+        assert_eq!(
+            (&headers[14], &headers[15]),
+            ("Hidden by row", "Suppressed by row")
+        );
+        let rows = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        for (i, hidden, suppressed) in [
+            (2, "1", "2"),
+            (3, "4", "2"),
+            (5, "1", "5"),
+            (9, "", "9"),
+            (10, "11", "9"),
+        ] {
+            assert_eq!((&rows[i][14], &rows[i][15]), (hidden, suppressed));
+        }
+        assert_eq!(
+            crate::sldasm::reference_flags(&tree.rows, 2),
+            "Hidden by row #1 · Suppressed by row #2"
+        );
+        assert_eq!(
+            crate::sldasm::reference_flags(&tree.rows, 3),
+            "Hidden · Suppressed by row #2"
+        );
     }
 
     #[test]
