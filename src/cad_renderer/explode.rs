@@ -24,7 +24,7 @@ pub struct Placement {
 
 #[cfg(test)]
 pub fn spread_for_test(model: &Geometry, axis: usize) -> Arc<[Placement]> {
-    arrange(&bounds(model, || false).unwrap(), Some(axis), 1.0)
+    Layout::new(bounds(model, || false).unwrap()).arrange(Some(axis), 1.0)
 }
 
 /// Consume ordered, disjoint ranges of complete leaves. Start each draw
@@ -92,7 +92,7 @@ fn bounds(model: &Geometry, mut cancelled: impl FnMut() -> bool) -> Option<Vec<B
 
 // Include hidden leaves in the layout so isolating or showing a part never
 // moves the other occurrences. Axis order breaks center ties by tree order.
-fn arrange(parts: &[Bounds], axis: Option<usize>, amount: f32) -> Arc<[Placement]> {
+fn offsets(parts: &[Bounds], axis: Option<usize>) -> Vec<Vec3> {
     let mut offsets = vec![Vec3::ZERO; parts.len()];
     if let Some(axis) = axis {
         let mut order: Vec<_> = (0..parts.len()).collect();
@@ -106,36 +106,65 @@ fn arrange(parts: &[Bounds], axis: Option<usize>, amount: f32) -> Arc<[Placement
             offsets[pair[1]][axis] = spread;
         }
         for offset in &mut offsets {
-            offset[axis] = (offset[axis] - spread * 0.5) * amount;
+            offset[axis] -= spread * 0.5;
         }
     } else {
         let center = parts.iter().map(|p| p.center).sum::<Vec3>() / parts.len() as f32;
         for (offset, part) in offsets.iter_mut().zip(parts) {
-            *offset = (part.center - center) * (2. * amount);
+            *offset = part.center - center;
         }
     }
-    // Fit the displaced bounds at any orbit angle without changing the user's zoom.
-    let radius = parts
-        .iter()
-        .zip(&offsets)
-        .map(|(p, offset)| ((p.center + *offset).abs() + p.half).length())
-        .fold(1_f32, f32::max);
-    parts
-        .iter()
-        .zip(offsets)
-        .map(|(p, delta)| Placement {
-            indices: p.indices.clone(),
-            limits: p.limits,
-            transform: delta.extend(radius.recip()),
-        })
-        .collect()
+    offsets
+}
+
+struct Layout {
+    parts: Vec<Bounds>,
+    axis: Option<usize>,
+    offsets: Vec<Vec3>,
+}
+
+impl Layout {
+    fn new(parts: Vec<Bounds>) -> Self {
+        Self {
+            parts,
+            axis: None,
+            offsets: Vec::new(),
+        }
+    }
+
+    fn arrange(&mut self, axis: Option<usize>, amount: f32) -> Arc<[Placement]> {
+        // Moving the slider changes neither the sort order nor the gaps
+        // at full spread. Keep just the current layout for this model.
+        if self.offsets.is_empty() || self.axis != axis {
+            self.offsets = offsets(&self.parts, axis);
+            self.axis = axis;
+        }
+        let factor = if axis.is_some() { amount } else { 2. * amount };
+        let displaced = self
+            .parts
+            .iter()
+            .zip(&self.offsets)
+            .map(|(p, offset)| (p, *offset * factor));
+        // Fit the displaced bounds at any orbit angle without changing the user's zoom.
+        let radius = displaced
+            .clone()
+            .map(|(p, delta)| ((p.center + delta).abs() + p.half).length())
+            .fold(1_f32, f32::max);
+        displaced
+            .map(|(p, delta)| Placement {
+                indices: p.indices.clone(),
+                limits: p.limits,
+                transform: delta.extend(radius.recip()),
+            })
+            .collect()
+    }
 }
 
 pub struct Explosion {
     pub enabled: bool,
     percent: u32,
     axis: Option<usize>,
-    bounds: Option<Vec<Bounds>>,
+    layout: Option<Layout>,
     pending: Option<(Job<Vec<Bounds>>, Arc<()>)>,
     pub placements: Option<Arc<[Placement]>>,
 }
@@ -146,7 +175,7 @@ impl Default for Explosion {
             enabled: false,
             percent: 60,
             axis: None,
-            bounds: None,
+            layout: None,
             pending: None,
             placements: None,
         }
@@ -199,7 +228,7 @@ impl Explosion {
                     if self.axis.is_none() && parts.iter().all(|p| p.center == parts[0].center) {
                         self.axis = Some(0);
                     }
-                    self.bounds = Some(parts);
+                    self.layout = Some(Layout::new(parts));
                 }
                 Err(error) => {
                     self.enabled = false;
@@ -209,9 +238,9 @@ impl Explosion {
             }
             changed = true;
         }
-        if let Some(bounds) = &self.bounds {
+        if let Some(layout) = &mut self.layout {
             if changed {
-                self.placements = Some(arrange(bounds, self.axis, self.percent as f32 / 100.));
+                self.placements = Some(layout.arrange(self.axis, self.percent as f32 / 100.));
             }
         } else {
             if self.pending.is_none() {
@@ -292,10 +321,35 @@ mod tests {
     }
 
     #[test]
+    fn slider_reuses_spread_but_refits_each_snapshot_and_switches_axes() {
+        let mut layout = Layout::new(parts().into());
+        let full = layout.arrange(Some(0), 1.);
+        let offsets = layout.offsets.as_ptr();
+        let quarter = layout.arrange(Some(0), 0.25);
+        assert_eq!(offsets, layout.offsets.as_ptr());
+        assert!(quarter[0].transform.w > full[0].transform.w);
+        for (old, new) in full.iter().zip(quarter.iter()) {
+            assert_eq!(new.transform.x, old.transform.x * 0.25);
+            assert_eq!(new.limits, old.limits);
+        }
+        let along_y = layout.arrange(Some(1), 1.);
+        assert_eq!(along_y[0].transform.x, 0.);
+        assert_eq!(along_y[0].transform.y, full[0].transform.x);
+        let radial = layout.arrange(None, 1.);
+        assert_eq!(radial[1].transform, radial[2].transform);
+        assert_ne!(radial[0].transform.z, 0.);
+        let back = layout.arrange(Some(0), 1.);
+        for (old, new) in full.iter().zip(back.iter()) {
+            assert_eq!(new.transform, old.transform);
+        }
+    }
+
+    #[test]
     fn axis_spread_separates_ties_without_reordering_draws_or_closing_gaps() {
-        let parts = parts();
+        let mut layout = Layout::new(parts().into());
         for axis in 0..3 {
-            let placements = arrange(&parts, Some(axis), 1.);
+            let placements = layout.arrange(Some(axis), 1.);
+            let parts = &layout.parts;
             let at = |i: usize| parts[i].center[axis] + placements[i].transform[axis];
             assert!(at(1) + 0.2 < at(2));
             assert!(at(2) + 1.1 < at(0));
@@ -310,8 +364,7 @@ mod tests {
 
     #[test]
     fn radial_layout_preserves_relative_offsets_and_filtered_draws() {
-        let parts = parts();
-        let placements = arrange(&parts, None, 0.5);
+        let placements = Layout::new(parts().into()).arrange(None, 0.5);
         let (first, last) = (placements[0].transform, placements[2].transform);
         assert_eq!(last, placements[1].transform);
         assert!(
@@ -352,7 +405,7 @@ mod tests {
 
     #[test]
     fn placement_cursor_skips_hidden_leaves_and_restarts_each_pass() {
-        let poses = arrange(&parts(), Some(0), 1.0);
+        let poses = Layout::new(parts().into()).arrange(Some(0), 1.0);
         for _ in 0..2 {
             let mut cursor = Some(poses.as_ref());
             let first = pieces(0..3, &mut cursor);
