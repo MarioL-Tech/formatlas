@@ -1562,6 +1562,22 @@ Keep measurement pins temporary and tab-local by default.
   cases, 2,928 block-boundary checks and 36 signed-zero cases.
   Four broken variants detected. All 125 background loader outcomes
   held; all 532 package tests passed. No desktop or whole-application speed claim.
+- **CAD-10 — blockwise STEP color checks (#233):** read and check the
+  optional RGBA table in 384 KiB blocks. Only an all-zero unstyled
+  marker or opaque RGBA is valid, including on unused vertices. A
+  later short read still takes priority over an invalid color. The
+  triangle check, cache version and path without colors are unchanged.
+  - On the synthetic #127 colored cache (2.16 million triangles,
+    4.32 million opaque slots), three alternating trials of 32 pairs
+    gave median paired savings of 0.81, 0.41 and 0.73 ms on a warm
+    read and decode of about 56 ms. The new reader won 77 of 96 pairs.
+    No timing claim for cold transfer, rendering or the application.
+  - Compared 98,560 generated color cases, 336 block-boundary cases,
+    306 short reads, 22 IAM and eight STEP packets, 640 mutations
+    or truncations, and three large mixed or unstyled arrays. Checked
+    error precedence at 4.5 million slots. Detected six faulty variants.
+    All 125 background loader outcomes held. Package: 279 Rust and
+    304 Python tests passed.
 - **CAD-10 — cancel running imports (#210):** closing a loading STEP,
   IGES, BREP or FreeCAD tab closes its dedicated pipe. The Linux helper
   watches it during Open Cascade calls and blocked writes. This does
