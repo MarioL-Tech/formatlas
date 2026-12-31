@@ -2031,6 +2031,13 @@ STEP reader and matches local placements against the original transfer.
   preparation on those meshes cost an extra 0.01–0.16 ms; shuffled
   triangle soup took 1,562 vs 1,536 ms in a paired stress run.
   All 361 package tests passed. No live tab or frame timing checks.
+- **Components name search (offline, not adopted):** reusing one
+  lowercasing buffer for ASCII labels matched 1,680 searches including
+  Unicode, numbered and Hidden only queries. In three optimized CPU
+  runs on 5,119 cylinders, median unfiltered name search fell from
+  122–136 to 111–121 µs, but long ASCII labels took 339–343 instead
+  of 323–324 µs, and mixed-script labels also slowed down. Kept the
+  current search. This measured filter updates, not redraws.
 - **CAD-13 — indexed saved searches (#193):** exact SOLIDWORKS
   Structure row and part numbers use existing occurrence indices.
   Follow parents only until reaching a path already included by
