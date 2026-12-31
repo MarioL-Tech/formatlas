@@ -586,10 +586,11 @@ impl CadRenderer {
                     self.uploaded_lines = current;
                 }
                 gl.uniform_1_i32(self.line_kind.as_ref(), if *wire { 2 } else { 1 });
+                let mut pass = edges.pass();
                 for (range, highlighted, placement) in ranges() {
                     gl.uniform_4_f32_slice(self.placement.as_ref(), &placement.to_array());
                     gl.uniform_1_i32(self.highlighted.as_ref(), i32::from(highlighted));
-                    for lines in edges.ranges(range, *wire) {
+                    for lines in pass.ranges(range, *wire) {
                         draw(glow::LINES, lines);
                     }
                 }
@@ -609,6 +610,28 @@ impl CadRenderer {
             gl.delete_program(self.program);
         }
     }
+}
+
+/// Consume ordered, disjoint runs of complete leaves. Start each draw
+/// pass or pick with the full slice, including hidden leaves.
+fn take_leaves<'a, T>(
+    rows: &mut &'a [T],
+    range: &Range<usize>,
+    start: impl Fn(&T) -> usize,
+) -> &'a [T] {
+    // Short alternating runs are common with visibility masks. Keep
+    // logarithmic lookup for large gaps (e.g. isolating the last part).
+    let advance = |rows: &[T], target| {
+        if rows.get(16).is_some_and(|p| start(p) < target) {
+            rows.partition_point(|p| start(p) < target)
+        } else {
+            rows.iter().take_while(|p| start(p) < target).count()
+        }
+    };
+    *rows = &rows[advance(rows, range.start)..];
+    let (selected, rest) = rows.split_at(advance(rows, range.end));
+    *rows = rest;
+    selected
 }
 
 fn step_draw_ranges(

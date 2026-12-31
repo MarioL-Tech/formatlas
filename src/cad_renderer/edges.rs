@@ -299,19 +299,21 @@ impl Edges {
         Ok(())
     }
 
-    // The visibility and highlight ranges always start/end at leaf boundaries.
+    pub fn pass(&self) -> LinePass<'_> {
+        LinePass(&self.parts)
+    }
+}
+
+pub(super) struct LinePass<'a>(&'a [Part]);
+
+impl LinePass<'_> {
+    // Visibility, highlight and placement ranges arrive in leaf order.
     pub fn ranges(
-        &self,
+        &mut self,
         triangles: Range<usize>,
         wire: bool,
-    ) -> impl Iterator<Item = Range<usize>> {
-        let first = self
-            .parts
-            .partition_point(|p| p.first_triangle_index < triangles.start);
-        let last = self
-            .parts
-            .partition_point(|p| p.first_triangle_index < triangles.end);
-        let parts = &self.parts[first..last];
+    ) -> impl Iterator<Item = Range<usize>> + use<> {
+        let parts = super::take_leaves(&mut self.0, &triangles, |p| p.first_triangle_index);
         let mut creases = 0..0;
         let mut extra = 0..0;
         if let (Some(a), Some(b)) = (parts.first(), parts.last()) {
@@ -480,16 +482,16 @@ mod tests {
     #[test]
     fn duplicated_vertices_do_not_turn_a_flat_diagonal_into_a_crease() {
         let edges = pair(Vec3::X + Vec3::Y);
-        assert_eq!(edges.ranges(0..6, false).next(), Some(0..8));
-        assert_eq!(edges.ranges(0..6, true).next(), Some(0..10));
+        assert_eq!(edges.pass().ranges(0..6, false).next(), Some(0..8));
+        assert_eq!(edges.pass().ranges(0..6, true).next(), Some(0..10));
         assert!(matches!(&edges.indices[8..], [1, 2] | [3, 4]));
     }
 
     #[test]
     fn retain_sharp_bends_but_not_smooth_facets() {
         let bend = |height| pair(Vec3::new(1., 1., height));
-        assert_eq!(bend(0.1).ranges(0..6, false).next(), Some(0..8));
-        assert_eq!(bend(1.).ranges(0..6, false).next(), Some(0..10));
+        assert_eq!(bend(0.1).pass().ranges(0..6, false).next(), Some(0..8));
+        assert_eq!(bend(1.).pass().ranges(0..6, false).next(), Some(0..10));
     }
 
     #[test]
@@ -507,8 +509,8 @@ mod tests {
                 || false,
             )
             .unwrap();
-        assert_eq!(edges.ranges(0..12, false).next(), Some(0..14));
-        assert_eq!(edges.ranges(0..12, true).next(), Some(0..14));
+        assert_eq!(edges.pass().ranges(0..12, false).next(), Some(0..14));
+        assert_eq!(edges.pass().ranges(0..12, true).next(), Some(0..14));
         assert!(edges.indices.chunks_exact(2).all(|pair| pair[0] != pair[1]));
     }
 
@@ -529,10 +531,10 @@ mod tests {
                 .unwrap();
         }
         edges.finish(|| false).unwrap();
-        assert!(edges.ranges(0..12, true).eq(std::iter::once(0..18)));
-        assert!(edges.ranges(0..12, false).eq(std::iter::once(0..16)));
-        assert!(edges.ranges(0..6, true).eq(std::iter::once(0..8)));
-        assert!(edges.ranges(6..12, true).eq(std::iter::once(8..18)));
+        assert!(edges.pass().ranges(0..12, true).eq(std::iter::once(0..18)));
+        assert!(edges.pass().ranges(0..12, false).eq(std::iter::once(0..16)));
+        assert!(edges.pass().ranges(0..6, true).eq(std::iter::once(0..8)));
+        assert!(edges.pass().ranges(6..12, true).eq(std::iter::once(8..18)));
     }
 
     #[test]
@@ -571,8 +573,8 @@ mod tests {
         };
         edges.finish(|| false).unwrap();
         assert_eq!(edges.indices, [0, 1, 2, 3]);
-        assert!(edges.ranges(0..12, false).next().is_none());
-        assert!(edges.ranges(6..12, true).eq(std::iter::once(2..4)));
+        assert!(edges.pass().ranges(0..12, false).next().is_none());
+        assert!(edges.pass().ranges(6..12, true).eq(std::iter::once(2..4)));
     }
 
     #[test]
@@ -593,17 +595,44 @@ mod tests {
                 .unwrap();
         }
         edges.finish(|| false).unwrap();
-        assert!(edges.ranges(0..24, false).eq(std::iter::once(0..32)));
-        assert!(edges.ranges(0..24, true).eq(std::iter::once(0..40)));
-        assert!(edges.ranges(6..18, false).eq(std::iter::once(8..24)));
-        assert!(edges.ranges(6..18, true).eq([8..24, 34..38]));
+        assert!(edges.pass().ranges(0..24, false).eq(std::iter::once(0..32)));
+        assert!(edges.pass().ranges(0..24, true).eq(std::iter::once(0..40)));
+        assert!(edges.pass().ranges(6..18, false).eq(std::iter::once(8..24)));
+        assert!(edges.pass().ranges(6..18, true).eq([8..24, 34..38]));
         for i in 0..4 {
-            let lines = edges.ranges(6 * i..6 * i + 6, true);
+            let lines = edges.pass().ranges(6 * i..6 * i + 6, true);
             assert!(
                 lines
                     .flat_map(|r| &edges.indices[r])
                     .all(|k| *k as usize / 4 == i)
             );
+        }
+    }
+
+    #[test]
+    fn line_pass_skips_gaps_and_restarts_with_all_leaves() {
+        let mut edges = Edges::default();
+        for i in 0..100 {
+            edges.parts.push(Part {
+                first_triangle_index: 3 * i,
+                creases: 4 * i..4 * i + 4,
+                wire_only: 400 + 2 * i..402 + 2 * i,
+            });
+        }
+        for wire in [true, false] {
+            let mut pass = edges.pass();
+            for leaves in [0..1, 1..2, 3..4, 20..20, 20..37, 54..72, 99..100] {
+                let (a, b) = (leaves.start, leaves.end);
+                let mut lines = pass.ranges(3 * a..3 * b, wire);
+                if a < b {
+                    assert_eq!(lines.next(), Some(4 * a..4 * b));
+                    if wire {
+                        assert_eq!(lines.next(), Some(400 + 2 * a..400 + 2 * b));
+                    }
+                }
+                assert_eq!(lines.next(), None);
+                assert_eq!(pass.0.len(), 100 - b);
+            }
         }
     }
 
@@ -646,7 +675,7 @@ mod tests {
         let edges = Edges::build(&CadMesh::Step(mesh), || false).unwrap();
         for i in 0..copies {
             for wire in [false, true] {
-                let mut lines = edges.ranges(9 * i..9 * (i + 1), wire);
+                let mut lines = edges.pass().ranges(9 * i..9 * (i + 1), wire);
                 let ids = &edges.indices[lines.next().unwrap()];
                 assert_eq!(ids.len(), 10);
                 assert!(ids.iter().all(|&id| id as usize / 6 == i));
@@ -681,11 +710,11 @@ mod tests {
             ],
         };
         let edges = Edges::build(&CadMesh::Step(mesh), || false).unwrap();
-        assert_eq!(edges.ranges(0..9, true).next(), Some(0..16));
-        assert_eq!(edges.ranges(3..3, true).next(), None);
-        assert_eq!(edges.ranges(3..9, true).next(), Some(6..16));
-        assert_eq!(edges.ranges(3..9, false).next(), Some(6..16));
-        assert_eq!(edges.ranges(0..3, false).next(), Some(0..6));
+        assert_eq!(edges.pass().ranges(0..9, true).next(), Some(0..16));
+        assert_eq!(edges.pass().ranges(3..3, true).next(), None);
+        assert_eq!(edges.pass().ranges(3..9, true).next(), Some(6..16));
+        assert_eq!(edges.pass().ranges(3..9, false).next(), Some(6..16));
+        assert_eq!(edges.pass().ranges(0..3, false).next(), Some(0..6));
         assert!(edges.indices[..6].iter().all(|&id| id < 3));
         assert!(edges.indices[6..].contains(&3));
     }

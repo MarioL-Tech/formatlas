@@ -40,20 +40,9 @@ pub fn pick_pieces<'a>(
     range: Range<usize>,
     placements: &mut Option<&'a [Placement]>,
 ) -> impl Iterator<Item = (Range<usize>, Vec4, Option<[Vec3; 2]>)> + use<'a> {
-    // Short alternating runs are common with visibility masks. Keep
-    // logarithmic lookup for large gaps (e.g. isolating the last part).
-    fn advance(rows: &[Placement], target: usize) -> usize {
-        if rows.get(16).is_some_and(|p| p.indices.start < target) {
-            rows.partition_point(|p| p.indices.start < target)
-        } else {
-            rows.iter().take_while(|p| p.indices.start < target).count()
-        }
-    }
-
     let mut selected = &[][..];
     if let Some(rows) = placements {
-        *rows = &rows[advance(rows, range.start)..];
-        (selected, *rows) = rows.split_at(advance(rows, range.end));
+        selected = super::take_leaves(rows, &range, |p| p.indices.start);
     }
     placements
         .is_none()
