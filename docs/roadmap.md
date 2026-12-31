@@ -475,6 +475,38 @@ word and adding the results gave the array length minus one. This
 does not identify the owners or visibility of those entries. No
 reader change, label substitution or new preview shipped.
 
+**Inventor view settings versus browser entries (offline).** Re-read
+the 80 pinned IAMs with cadmpeg 0.7.11. Of 78 compared, 70 had one
+nonempty settings array in a single view. The low 15 bits of the
+first word equalled the AmBrowser root child count minus three in
+66, but the occurrence count plus three in only 50. Case 44 had an
+empty array. Cases 13 and 17 had a different segment header and
+schema 15; neither was compared.
+
+- In cases 1, 4, 8 and 14 the root has seven browser children.
+  Only AmRepresentationFolder has three children, and the sole
+  AmPartInstEntry is last. In all six order-preserving choices of
+  four rows that keep the part and match the nonzero branch sizes,
+  the second row is that folder. Empty assemblies 2 and 16 also
+  have this three-child branch. Case 9 instead selects Master and
+  fits the seven-child Origin folder in the Default settings.
+  The shape comparison rejected 896 individual bit changes across
+  these seven arrays. It does not identify the omitted rows or
+  prove that Inventor uses this browser projection.
+- In seven related nine-view files, 21 pairs of representations had
+  identical settings after the record header but different visibility
+  lists. For instance, views 4 and 9 had 36 versus zero single-key
+  records. Not every key still names a root occurrence. Checked the
+  separate membership, path references, values and suffixes; do
+  not use the settings array as a visibility mask.
+- For case 14, independently read all five face buffers. Exact rational
+  segment/triangle checks on the original positions and again after
+  binary32 display packing each classified 44,293 overlapping-box
+  pairs: 17,294 disjoint, 21,134 shared vertices and 5,865 shared
+  edges. No additional contact, overlap or crossing. Cases 8 and 14
+  have identical browser payloads but distinct document, database
+  and cache identities. The browser label cannot select the mesh.
+
 **NIST FTC/CTC part checkpoint after #189 (non-graphical).** Separate
 from the 125 jobs above, opened all 69 archive parts via the background
 file loader under their original names and mixed-case aliases (138 jobs).
@@ -3449,7 +3481,7 @@ passed 103 Rust, 20 Python and 23 native tests.
   65 AxisSystems directly under 28 GSMTool groups in CTC-02, both
   FTC-06 files, FTC-07/08/09 and both FTC-10 files. Matched membership,
   part-side CATMFBRP allocations, CATSeeBodyCont slots and placed
-  scene frames. Axis codes 196 and 197 occur both on and off screen.
+  scene frames. Axis codes 196 and 197 occur with and without saved frames.
   All 20 under groups with VPGlobal 1 had frames, none of 43 under
   groups with 9 did. The two FTC-10 instances under group 1435 also
   had frames **without a group VPGlobal**. Requiring 1 everywhere
