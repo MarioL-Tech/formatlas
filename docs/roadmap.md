@@ -3651,6 +3651,28 @@ passed 103 Rust, 20 Python and 23 native tests.
     of saved group membership with saved frames, not a general rule
     for inherited visibility, other parent types or the active solid.
     No reader or tolerance changed.
+- **CATIA coordinate planes (#226):** require the ordered diagonals of
+  each construction plane to recover the two positive labelled axes.
+  Swapping them used to pass all 60 plane checks in the 20 coordinate
+  systems of the six supported NIST parts. All now fail. One packaged
+  swap per triad failed; on one per file the prior package returned the
+  unchanged mesh. Offline, all 120 recovered directions agreed with the
+  native lines shared by adjacent plane loops within 1e−7.
+  - Adding a subnormal coordinate to 1 in floating point lost a real
+    change on a tilted axis. Use exact integer multiples of 2⁻¹⁴⁹.
+    Of 11,520 single-bit plane edits, 1,348 passed before and only 118
+    zero-sign changes pass now. All 420 nonidentity signed permutations
+    failed. Separate edits of axis lengths still pass in 196 cases
+    without changing direction. The existing length limits remain.
+  - Both FTC-10 revisions: allocation 31907 leads to three line joints.
+    The Y and Z direction dot product is already about −3.628e−12 in
+    the native binary64 lines. Their directions and the six diagonal
+    vectors calculated from the three lines reproduce the binary32
+    display. The nonzero dot product is not just display rounding.
+    No tolerance change or new layout. Six NIST and 16 local packets
+    were byte-identical; eight NIST and 193 local refusals held.
+    All 125 background loader outcomes held, 273 Rust and 297 Python
+    package tests passed. No live desktop checks.
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
   the final CGM allocation, four planes, two half-cylinders, 12 edges
