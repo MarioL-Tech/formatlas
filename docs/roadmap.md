@@ -481,7 +481,30 @@ detected 290 deliberately crossing probes and excluded 290 separated
 controls. This does not cover coplanar overlap, boundary-only contact
 or intersections between occurrences. It is not a runtime test.
 
-An offline refusal census still found 20 successful previews. The
+**Coplanar check after #236 (offline).** Reopened all 22 supported
+IAMs with the packaged helper. All packets matched the post-#222
+baseline. Within each of the 151 leaves (191,408 triangles), two
+independent exact checks found the same 151 pairs with positive-area
+coplanar overlap. One grouped integer planes and tested edge half
+spaces. The other swept 1,550,362 bounding-box candidates, then used
+projected intervals on the 136,883 coplanar candidates. Detected 453
+overlapping controls and excluded 302 touching or separated controls.
+
+- Seven pairs are the carburetor spring's opposite flat-cut triangles.
+  The other 144 are nine per spacer on all eight copies in each of
+  the mirrored servo and yaw unit. All overlaps face opposite ways.
+  This is distinct from transverse crossings or contact between parts.
+- Each spacer matches all 1,026 oriented triangles from the separate
+  IPT. Its graphics for cone key 5 include three narrow triangles
+  lying in the planes at X = ±0.5 mm to display precision. Their seven
+  corners repeat planar face positions and lie within 0.000000068 mm
+  of the cone. The chords depart from it: the largest edge-midpoint
+  deviation is 0.00003368 mm. Exact polygon intersections with the
+  triangles on keys 2 and 4 cover those three triangles completely,
+  totalling about 0.0000028874 mm² per spacer before packing. This
+  overlap is in the saved display. No repair or reader change.
+
+An earlier refusal census, before #220 and #222, found 20 successful previews. The
 HaptHexa force sensor assembly at roster case 56 passed the placement
 and four-occurrence view checks but lacks the required `CacheGraphics`
 streams. A separate compound stream inventory found no saved graphics
@@ -2289,6 +2312,26 @@ passed 103 Rust, 20 Python and 23 native tests.
   across 16 body records. Verified group and child isolation, separate
   spacers and tab restoration in the packaged viewer. 17 of 80 IAMs
   now open; the other 79 outcomes are unchanged.
+- **CAD-03 — Alternate mirrored yaw unit (offline, case 44).** Like
+  case 43 it displays 16 nodes on 15 leaf paths. Both AmRx group
+  records list zero child bodies. Unlike case 43, case 44 has no
+  AmDc path or body records of the checked types. The 14 design-view
+  paths are not a body list.
+  - The two direct parts share 184,928 bytes of mesh data between
+    saves, despite differences in six of seven cache identifier pairs
+    on each. All 17 differing whole link substitutions into case 43
+    failed, as did all seven combinations of switching the scene,
+    Meta and LWUFRx streams.
+  - Matched all 26 child and source links, 13 local transforms and 14
+    meshes to the respective standalone servos (49 and 50). Crossing
+    the saves still matched every source link and every body box
+    within 1e−14 cm, but only four meshes. Case 44 starts with the
+    alternate servo's 399,568 mesh bytes. All 43 draws agree with
+    the saved placements. On path 1:13, two exact classifiers found
+    the same seven transverse intersections in the 346-triangle
+    fastener before and after packing in the full yaw assembly.
+    No such crossings in case 43's 1,944-triangle fastener. Keep
+    case 44 refused; never substitute the other servo.
 - **CAD-03 — HaptHexa battery lid (#125).** The three
   occurrences each have one AmRx and one AmDc body, but the bodies
   contain one, two and four disconnected closed shells respectively.

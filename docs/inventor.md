@@ -508,6 +508,12 @@ use saved occurrence paths such as `Part · 1:3`, not guessed filenames.
 Two other parts sit beside the group. The first child owns two bodies,
 so 15 selectable parts account for 16 meshes and 20,982 triangles.
 
+The spacer displays in both assemblies have small overlaps. Three
+triangles on a curved face lie flat against the end faces, just as
+in the separate part's saved display. Formatlas keeps both sides.
+The similarly named `yaw_unit_mir1.iam` is not supported. It lacks
+the independent nested body list and its fastener mesh crosses itself.
+
 The parent's AmRx entry contains no child body list. Instead Formatlas
 checks the independent AmDc path, body ID, placement and box records
 against the parent's own display. Each child placement is the parent
