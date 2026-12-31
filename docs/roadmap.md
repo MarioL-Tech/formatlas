@@ -3260,6 +3260,26 @@ passed 103 Rust, 20 Python and 23 native tests.
     shading checks. The extra marker, effective visibility and wider
     scene layout remain unverified. No new preview or measurement
     source.
+- **CATIA FTC-08 feature path (offline).** Part 2 selects MainTool 3.
+  Its output refers to Pocket 14920, not the last listed sketch
+  14719. The Pocket consumes EdgeFillet 11092's output and names
+  Solid 14921. CATMFBRP entry 47983 binds that solid to allocation
+  702735 and all 270 display faces. CurrentFeature is instead GSMTool
+  19000, which lists a plane. Group 6215 owns AxisSystems 6243 and
+  6268; both saved triads pass the placed-axis check.
+  - The existing tool style reader stops at FeatureRSUR 20277.
+    Recognizing one additional key, `FeatureForColor` with tag
+    `0x81`, let the diagnostic consume all 3,558 visual records.
+    Checked 15 selected global-style values or absences, including
+    1 for the main tool, 0 for the Pocket, 9 for CurrentFeature and
+    1 for the axis group. Detected 22 flag changes and 32 scene ID
+    changes. These are stored codes, not a proof of effective visibility.
+  - The empty frame after the solid has ID zero, which does not
+    identify any of the 3,558 entities. Its preceding byte is
+    `01`. The table's high value (22,404) is 11 above the maximum
+    entity ID, outside the existing tool layout's range. Keep this
+    scene refused rather than ignoring the frame or inferring the
+    active solid from CurrentFeature.
 
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
