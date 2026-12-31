@@ -55,10 +55,16 @@ and measurements.
   finite segment. For arcs, allow straight chords between curve points:
   require the path to stay in the arc plane, inside the disk and on the
   arc side of the endpoint chord. For ellipses, first stretch the minor
-  axis to form a circle. Each comparison uses 0.00005 mm in the checked
-  coordinates. A detour inside those limits can still pass. For the
-  degree-one intersection polylines, check connectivity only; the
-  control points need not bound the displayed path.
+  axis to form a circle. Each distance check uses 0.00005 mm in the
+  checked coordinates.
+- Require the projected positions to advance in the partition's
+  direction on both uses of each line or arc. On an arc, no step may
+  span more than half a turn. In particular, a single chord cannot
+  confirm the long way around a circle. A semicircle's diameter chord
+  may have a split at its center, counted once at the middle angle.
+  These checks do not prove exact trim accuracy: a path can still bow
+  inward while advancing. For degree-one intersection polylines, check
+  connectivity only; the control points need not bound the display.
 
 ## Parts with cached bodies before the partition
 
