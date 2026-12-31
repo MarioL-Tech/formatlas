@@ -2772,6 +2772,24 @@ passed 103 Rust, 20 Python and 23 native tests.
     the separate disk's face 1460911 and FastLoad key 1460913.
     Membership cannot justify dropping the disk. This checks stored
     relationships, not scene precedence, polygon counts or area.
+- **CAD-12 — NX boundary order (#236):** in both seam graphs,
+  require straight and curved paths to advance in the partition's
+  direction. A chord cannot corroborate more than half a turn. On
+  CTC-05, replacing any one of the six short arcs below with its
+  long complement previously returned the same preview. All six
+  changes now fail, as do eight reversed full-circle controls.
+  - Per graph, checked 32,450 steps on 3,966 analytic uses against
+    independent line projections and signed angles between adjacent
+    stations. Rejected all 1,030 nonclosed complementary arc controls
+    and 26,662 adjacent interior swaps in isolated paths. On 64 uses
+    with at most one interior station, progress alone did not catch a
+    reversed direction flag. Reversing the paired uses on each of
+    those 32 edges failed the partition checks.
+  - All 24 earlier triangle reassignments remain refused. Sixteen
+    storage reorders retained identical packets. Four packaged NIST
+    previews, seven refusals and 125 broader loader outcomes held.
+    Package: 282 Rust and 306 Python tests. No new layout, desktop
+    check or exact trim guarantee. Inward deviations may still advance.
 - **CAD-12 — NX line and arc bounds (#229):** the three detours left
   by #228 now fail. All 24 triangle reassignments in the #207 set are
   refused. Sixteen reordered inputs kept their original packets. The
