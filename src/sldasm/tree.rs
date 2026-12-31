@@ -782,6 +782,22 @@ mod tests {
     }
 
     #[test]
+    fn state_counts_skip_group_rows_and_ignore_saved_reference_flags() {
+        let xml = graph(3, 2, 0)
+            .replace(r#"id="103" swFileRef="2""#, r#"id="103" swFileRef="3""#)
+            .replacen(r#"swHidden="NO""#, r#"swHidden="YES""#, 1);
+        let tree = parse(xml.as_bytes()).unwrap();
+        let mask = [true, false, true, true, false, false, false, true];
+        let label = |i| crate::sldasm::state_label("View", &mask, &tree.rows, Some(i));
+        assert_eq!(label(0), "View\n4/8 visible · Row #1: 3/4 visible");
+        assert_eq!(label(2), "View\n4/8 visible · Row #3 shown");
+        assert_eq!(label(7), "View\n4/8 visible · Row #8: 1/4 visible");
+        assert_eq!(label(8), "View\n4/8 visible · Row #9: 0/2 visible");
+        assert_eq!(label(9), "View\n4/8 visible · Row #10 hidden");
+        assert_eq!(label(13), "View\n4/8 visible · Row #14 shown");
+    }
+
+    #[test]
     fn lists_saved_occurrences_depth_first_with_effective_flags() {
         let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
         assert_eq!(tree.configuration, "Active");

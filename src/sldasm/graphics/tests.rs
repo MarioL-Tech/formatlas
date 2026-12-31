@@ -158,6 +158,27 @@ fn places_shared_strips_and_joins_visibility_by_occurrence_id() {
 }
 
 #[test]
+fn menu_reports_the_selected_copy_in_each_saved_display_state() {
+    let source = xml().replace(
+        "</swDisplayStateList>",
+        r#"<swDisplayState swDisplayStateName="Middle" swShowState="Yes,No,No,"/>
+        </swDisplayStateList>"#,
+    );
+    let tree = parse(source.as_bytes()).unwrap();
+    let (_, states) = decode(&display(), &tree).unwrap();
+    assert_eq!(states.len(), 2);
+    let label = |i: usize, selected| {
+        let (name, mask) = &states[i];
+        crate::sldasm::state_label(name, mask, &tree.rows, selected)
+    };
+    assert_eq!(label(0, None), "Ends\n2/3 visible");
+    assert_eq!(label(0, Some(1)), "Ends\n2/3 visible · Row #2 hidden");
+    assert_eq!(label(1, Some(1)), "Middle\n1/3 visible · Row #2 shown");
+    assert_eq!(label(1, Some(2)), "Middle\n1/3 visible · Row #3 hidden");
+    assert!(tree.rows.iter().all(|row| !row.hidden));
+}
+
+#[test]
 fn inventory_selection_follows_the_occurrence_not_the_visibility_column() {
     let tree = parse(xml().as_bytes()).unwrap();
     let mesh = decode(&display(), &tree).unwrap();
