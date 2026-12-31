@@ -220,7 +220,7 @@ def check_face_groups(neighbors, groups):
 
 
 def edge_envelope(curve, carrier, start, end):
-    """Bound a chordal display, not the distance to the exact trim."""
+    """Check each station and return its segment fraction or angle in half turns."""
     tol = 5e-5  # mm, as for seam comparisons
     if curve["kind"] == "line":
         origin, axis = vector(curve["origin"]), vector(curve["direction"])
@@ -233,9 +233,10 @@ def edge_envelope(curve, carrier, start, end):
         span = sub(end, start)
         length = dot(span, span)
 
-        def segment(point):
+        def segment(point, corner):
             t = min(1., max(0., dot(sub(point, start), span)/length))
-            return math.dist(point, [x+t*d for x, d in zip(start, span)]) <= tol
+            require(math.dist(point, [x+t*d for x, d in zip(start, span)]) <= tol)
+            return t
 
         return segment
 
@@ -257,13 +258,27 @@ def edge_envelope(curve, carrier, start, end):
     # Stretch the minor axis to a circle. The convex hull of the arc
     # is the disk cut by the chord, on the side containing the midpoint.
     mid = (lo+hi)/2
-    limit = a*math.cos((hi-lo)/2)
+    cosine, sine = math.cos(mid), math.sin(mid)
+    half = (hi-lo)/2
+    limit = a*math.cos(half)
 
-    def arc(point):
+    def arc(point, corner):
         delta = sub(point, center)
         u, v = dot(delta, x), dot(delta, y)*(a/b)
-        return (abs(dot(delta, axis)) <= tol and math.hypot(u, v) <= a+tol
-                and u*math.cos(mid)+v*math.sin(mid) >= limit-tol)
+        along = u*cosine+v*sine
+        radius = math.hypot(u, v)
+        require(abs(dot(delta, axis)) <= tol and radius <= a+tol
+                and along >= limit-tol)
+        # Center the angular cut opposite the arc midpoint. Use the
+        # matched limits at corners: a full turn has just one corner.
+        if corner:
+            return corner*half/math.pi
+        if radius <= tol:
+            # A diameter chord may split at the center, where packing
+            # roundoff can give an arbitrary angle. Count that split once.
+            require(hi-lo == math.pi)
+            return 0.
+        return math.atan2(v*cosine-u*sine, along)/math.pi
 
     return arc
 
@@ -278,16 +293,22 @@ def check_boundary_paths(edges, groups, stations, paths, offset=(0, 0, 0)):
         if group != other:
             require((group, a) not in outgoing)
             outgoing[group, a] = other, b
-    for group, start, neighbor, end, inside in paths:
+    for group, start, neighbor, end, project, direction in paths:
         # A circular edge can end at its own start. Always take a step.
         point = stations[start]
+        if project is not None:
+            previous = project(tuple(x+c for x, c in zip(point, offset)), -direction)
         while True:
-            if inside is not None:
-                require(inside(tuple(x+c for x, c in zip(point, offset))))
             step = outgoing.pop((group, point), None)
             require(step is not None and step[0] == neighbor)
             point = step[1]
-            if point in corners:
+            corner = point in corners
+            if project is not None:
+                current = project(tuple(x+c for x, c in zip(point, offset)), direction if corner else 0)
+                # Each chord must advance, and cannot witness more than half a turn.
+                require(0 < direction*(current-previous) <= 1)
+                previous = current
+            if corner:
                 require(point == stations[end])
                 break
     require(not outgoing)
@@ -414,12 +435,13 @@ def face_boundaries(geometry, vertices, groups):
                         and mate["radial_next"] == key and mate["edge"] == use["edge"]
                         and mate["sense"] != use["sense"])
                 a, b = ends[use["edge"]]
-                if use["sense"] == "reversed":
+                direction = -1 if use["sense"] == "reversed" else 1
+                if direction < 0:
                     a, b = b, a
                 require(a not in native[face])
                 native[face].add(a)
                 ring.append((a, b))
-                paths.append((face, a, loops[mate["owner_loop"]], b, checks[use["edge"]]))
+                paths.append((face, a, loops[mate["owner_loop"]], b, checks[use["edge"]], direction))
             require(all(x[1] == y[0] for x, y in zip(ring, ring[1:]+ring[:1])))
     require(not remaining and set().union(*native.values()) == nodes.keys())
 
@@ -442,7 +464,7 @@ def face_boundaries(geometry, vertices, groups):
     require(len(by_corners) == len(native)
             and {frozenset(v) for v in native.values()} == by_corners.keys())
     mapped = {f: by_corners[frozenset(v)] for f, v in native.items()}
-    return matched, [(mapped[f], a, mapped[g], b, check) for f, a, g, b, check in paths]
+    return matched, [(mapped[f], a, mapped[g], b, check, d) for f, a, g, b, check, d in paths]
 
 
 def verify_body(geometry, product, vertices, groups):

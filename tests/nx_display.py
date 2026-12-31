@@ -213,7 +213,7 @@ class NxDisplay(unittest.TestCase):
         groups = [3, 0, 0, 2, 1]
         euler, boundary = nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
         matched, paths = boundary
-        self.assertEqual({(i, j) for i, _, j, _, _ in paths},
+        self.assertEqual({(i, j) for i, _, j, _, _, _ in paths},
                          {(i, j) for i in range(4) for j in range(4) if i != j})
         nx.mesh(shape, corners, groups, euler, boundary=boundary)
         with self.assertRaises(ValueError):
@@ -261,7 +261,7 @@ class NxDisplay(unittest.TestCase):
     def test_one_corner_ring_consumes_a_complete_boundary_in_both_directions(self):
         sides = [(0, 1), (1, 2), (2, 0)]
         edges = {pair: 0 for pair in sides} | {(b, a): 1 for a, b in sides}
-        paths = [(0, "rim", 1, "rim", None), (1, "rim", 0, "rim", None)]
+        paths = [(0, "rim", 1, "rim", None, 1), (1, "rim", 0, "rim", None, -1)]
         nx.check_boundary_paths(edges, [0, 1], {"rim": 0}, paths)
         with self.assertRaises(ValueError):
             nx.check_boundary_paths(edges, [0, 1], {"rim": 0, "another": 2}, paths)
@@ -293,22 +293,42 @@ class NxDisplay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify()
 
+    def test_single_chord_cannot_confirm_the_complementary_long_arc(self):
+        shape, corners = tetrahedron()
+        groups = list(range(4))
+        geometry = partition()
+        edge = next(e for e in geometry["edges"] if e["id"] == 3)
+        curve = next(c["geometry"] for c in geometry["curves"] if c["id"] == 3)
+
+        def verify(sign, sweep):
+            curve["value"] = dict(kind="circle", center=dict(x=5, y=-5, z=0),
+                                  axis=dict(x=0, y=0, z=sign), radius=math.sqrt(50),
+                                  ref_direction=dict(x=-math.sqrt(.5), y=math.sqrt(.5), z=0))
+            edge["carrier"]["param_range"] = [0, sweep]
+            euler, boundary = nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
+            return nx.mesh(shape, corners, groups, euler, boundary=boundary)
+
+        verify(-1, math.pi/2)
+        with self.assertRaises(ValueError):
+            verify(1, 3*math.pi/2)
+
     def test_arc_limits_exclude_detours_but_not_interior_chords(self):
         x, z = dict(x=1, y=0, z=0), dict(x=0, y=0, z=1)
         arc = dict(kind="ellipse", center=dict(x=0, y=0, z=2), axis=z, major_direction=x,
                    major_radius=8, minor_radius=2)
         limits = dict(param_range=[0, math.pi/2])
         check = nx.edge_envelope(arc, limits, (8, 0, 2), (0, 2, 2))
-        self.assertTrue(check((4, 1, 2)))
-        self.assertTrue(check((4, 1.5, 2)))
-        self.assertFalse(check((4, .9, 2)))  # Wrong side of chord.
-        self.assertFalse(check((4, 1.8, 2)))  # Outside ellipse.
-        self.assertFalse(check((4, 1.5, 2.001)))  # Wrong plane.
+        self.assertAlmostEqual(check((4, 1, 2), 0), 0)
+        self.assertGreater(check((4, 1.5, 2), 0), 0)
+        # Wrong side of chord, outside ellipse or wrong plane.
+        for point in ((4, .9, 2), (4, 1.8, 2), (4, 1.5, 2.001)):
+            with self.assertRaises(ValueError):
+                check(point, 0)
         with self.assertRaises(ValueError):
             nx.edge_envelope(arc, dict(param_range=[0, 2.5*math.pi]), (8, 0, 2), (0, 2, 2))
         # A detour can preserve both endpoints, the face pair and the ring.
         a, b = (8, 0, 2), (0, 2, 2)
-        paths = [(0, "a", 1, "b", check), (1, "b", 0, "a", check)]
+        paths = [(0, "a", 1, "b", check, 1), (1, "b", 0, "a", check, -1)]
         for mid in ((4, 1, 2), (4, 1, 3), (4, 2, 2), (0, 0, 2)):
             edges = {(a, mid): 0, (mid, b): 0, (b, mid): 1, (mid, a): 1}
             args = edges, [0, 1], {"a": a, "b": b}, paths
@@ -321,15 +341,53 @@ class NxDisplay(unittest.TestCase):
     def test_line_segment_includes_packed_center_offset_but_not_extensions(self):
         line = dict(kind="line", origin=dict(x=0, y=2, z=3), direction=dict(x=1, y=0, z=0))
         check = nx.edge_envelope(line, dict(param_range=[4, 6]), (4, 2, 3), (6, 2, 3))
-        self.assertFalse(check((6.01, 2, 3)))
-        self.assertFalse(check((5, 2.01, 3)))
+        for point in ((6.01, 2, 3), (5, 2.01, 3)):
+            with self.assertRaises(ValueError):
+                check(point, 0)
         a, b = (-1, 0, 0), (1, 0, 0)
         edges = {(a, b): 0, (b, a): 1}
-        paths = [(0, "a", 1, "b", check), (1, "b", 0, "a", check)]
+        paths = [(0, "a", 1, "b", check, 1), (1, "b", 0, "a", check, -1)]
         args = edges, [0, 1], {"a": a, "b": b}, paths
         nx.check_boundary_paths(*args, offset=(5, 2, 3))
         with self.assertRaises(ValueError):
             nx.check_boundary_paths(*args, offset=(5.01, 2, 3))
+
+    def test_boundary_order_includes_both_directions_and_the_last_step(self):
+        x, z = dict(x=1, y=0, z=0), dict(x=0, y=0, z=1)
+        origin = dict(x=0, y=0, z=0)
+
+        def verify(project, points):
+            sides = list(zip(points, points[1:]))
+            edges = {pair: 0 for pair in sides} | {(b, a): 1 for a, b in sides}
+            a, b = points[0], points[-1]
+            paths = [(0, a, 1, b, project, 1), (1, b, 0, a, project, -1)]
+            nx.check_boundary_paths(edges, [0, 1], {a: a, b: b}, paths)
+
+        a, b = (1, 0, 0), (4, 0, 0)
+        line = nx.edge_envelope(dict(kind="line", origin=origin, direction=x), {}, a, b)
+        verify(line, [a, (2, 0, 0), (3, 0, 0), b])
+        with self.assertRaises(ValueError):
+            verify(line, [a, (3, 0, 0), (2, 0, 0), b])
+
+        circle = dict(kind="circle", center=origin, axis=z, ref_direction=x, radius=1)
+        turn = nx.edge_envelope(circle, dict(param_range=[-math.pi, math.pi]), (-1, 0, 0), (-1, 0, 0))
+        w, s, e, n = (-1, 0, 0), (0, -1, 0), (1, 0, 0), (0, 1, 0)
+        verify(turn, [w, s, e, n, w])
+        for path in ([w, s, n, e, w], [w, s, (.5, -.5, 0), w], [w, s, (0, 0, 0), n, w]):
+            with self.assertRaises(ValueError):
+                verify(turn, path)
+
+        arc = nx.edge_envelope(circle, dict(param_range=[math.pi, 5*math.pi/2]), w, n)
+        verify(arc, [w, s, e, n])
+        with self.assertRaises(ValueError):
+            verify(arc, [w, (-.5, -.5, 0), n])
+
+        ellipse = dict(kind="ellipse", center=origin, axis=z, major_direction=x,
+                       major_radius=4, minor_radius=1)
+        arc = nx.edge_envelope(ellipse, dict(param_range=[0, math.pi/2]), b, n)
+        verify(arc, [b, (3, .25, 0), (1, .75, 0), n])
+        with self.assertRaises(ValueError):
+            verify(arc, [b, (1, .75, 0), (3, .25, 0), n])
 
     def test_roundoff_copies_count_on_each_face_and_ring_uses_are_unique(self):
         _, corners = tetrahedron()
