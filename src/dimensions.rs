@@ -162,7 +162,7 @@ impl Reading {
 }
 
 fn number(value: f64) -> String {
-    if value != 0.0 && !(0.000_1..1e8).contains(&value) {
+    if value != 0.0 && !(0.000_1..1e8).contains(&value.abs()) {
         format!("{value:.6e}")
     } else {
         format!("{value:.6}")
@@ -471,15 +471,52 @@ struct SharedSession {
     visible: Arc<str>,
 }
 
-fn component_sums(line: &str, count: usize, unit: LengthUnit) -> LoadResult<String> {
+fn component_fields<'a>(line: &'a str, prefix: &str, count: usize) -> LoadResult<Fields<'a>> {
     let mut fields = Fields(
-        line.strip_prefix("ok sums ")
+        line.strip_prefix(prefix)
             .ok_or(INVALID)?
             .split_ascii_whitespace(),
     );
     if fields.0.next().and_then(|s| s.parse().ok()) != Some(count) {
         return Err(INVALID.into());
     }
+    Ok(fields)
+}
+
+fn component_bounds(line: &str, count: usize, unit: LengthUnit) -> LoadResult<String> {
+    let mut fields = component_fields(line, "ok bounds ", count)?;
+    // Keep both corners in assembly coordinates and double precision. The
+    // normalized f32 points used to draw Overall size have a different origin.
+    let min = fields.vector()?;
+    let max = fields.vector()?;
+    let size = max - min;
+    if !min.cmple(max).all() || !size.is_finite() || fields.0.next().is_some() {
+        return Err(INVALID.into());
+    }
+    let label = unit.label();
+    let [x, y, z] = size.to_array().map(number);
+    let corner = |point: DVec3| {
+        let [x, y, z] = point.to_array().map(|value| {
+            if value == 0.0 {
+                "0".into()
+            } else if value.abs() >= 1e8 {
+                // Scientific notation with six decimals can hide the entire span.
+                value.to_string()
+            } else {
+                number(value)
+            }
+        });
+        format!("X {x}  Y {y}  Z {z} {label}")
+    };
+    Ok(format!(
+        "X {x} × Y {y} × Z {z} {label}\nMin: {}\nMax: {}",
+        corner(min),
+        corner(max)
+    ))
+}
+
+fn component_sums(line: &str, count: usize, unit: LengthUnit) -> LoadResult<String> {
+    let mut fields = component_fields(line, "ok sums ", count)?;
     let area = fields.length()?;
     let volume = fields.length()?;
     if area == 0.0 || volume == 0.0 || fields.0.next().is_some() {
@@ -495,11 +532,11 @@ fn component_sums(line: &str, count: usize, unit: LengthUnit) -> LoadResult<Stri
 
 impl SharedSession {
     fn component_properties(&self, source: &MeasureSource, unit: LengthUnit) -> LoadResult<String> {
-        let bounds = parse(Tool::Bounds, &self.request(source, "bounds")?, unit)?.text;
         let count = self.visible.bytes().filter(|&b| b == b'1').count();
         if count == 0 {
-            return Ok(bounds);
+            return Ok(parse(Tool::Bounds, &self.request(source, "bounds")?, unit)?.text);
         }
+        let bounds = component_bounds(&self.request(source, "component-bounds")?, count, unit)?;
         let command = if count == 1 {
             "properties"
         } else {
@@ -990,6 +1027,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn component_bounds_keep_signed_assembly_coordinates_and_require_a_complete_box() {
+        let read = |s| component_bounds(s, 2, LengthUnit::Millimeters);
+        assert_eq!(
+            read("ok bounds 2 -12.25 -0 100000000 4.5 0 100000001").unwrap(),
+            "X 16.75 × Y 0 × Z 1 mm\nMin: X -12.25  Y 0  Z 100000000 mm\nMax: X 4.5  Y 0  Z 100000001 mm"
+        );
+        for line in [
+            "ok 2 0 0 0 1 1 1",
+            "ok bounds 1 0 0 0 1 1 1",
+            "ok bounds 2 0 0 0 1 1",
+            "ok bounds 2 0 0 0 1 1 1 1",
+            "ok bounds 2 0 0 0 1 -1 1",
+            "ok bounds 2 NaN 0 0 1 1 1",
+            "ok bounds 2 0 0 0 1 1 inf",
+            "ok bounds 2 -1e308 0 0 1e308 1 1",
+        ] {
+            assert!(read(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
     fn component_sums_require_the_full_count_and_positive_integrals() {
         for line in [
             "ok sums 1 92 48",
@@ -1254,26 +1312,27 @@ mod tests {
             ..Default::default()
         };
         let read = |s: &SharedSession| s.component_properties(&source, model.length_unit).unwrap();
-        let pair = "X 14 × Y 8 × Z 6 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³";
+        let pair = "X 14 × Y 8 × Z 6 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 14  Y 8  Z 6 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³";
         assert_eq!(read(&active), pair);
         assert!(active.request(&source, "properties").is_err());
         let mut part = active.clone();
         part.visible = "1000".into();
         assert_eq!(
             read(&part),
-            "X 8 × Y 3 × Z 2 mm\nArea: 92 mm² · Volume: 48 mm³"
+            "X 8 × Y 3 × Z 2 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 8  Y 3  Z 2 mm\nArea: 92 mm² · Volume: 48 mm³"
         );
         part.visible = "0100".into();
         assert_eq!(
             read(&part),
-            "X 3 × Y 8 × Z 2 mm\nArea: 92 mm² · Volume: 48 mm³"
+            "X 3 × Y 8 × Z 2 mm\nMin: X 11  Y 0  Z 4 mm\nMax: X 14  Y 8  Z 6 mm\nArea: 92 mm² · Volume: 48 mm³"
         );
         part.visible = "1111".into();
         assert_eq!(
             read(&part),
-            "X 30 × Y 20 × Z 16 mm\nSum of 4 solids (overlaps counted per solid)\nArea: 368 mm² · Volume: 192 mm³"
+            "X 30 × Y 20 × Z 16 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 30  Y 20  Z 16 mm\nSum of 4 solids (overlaps counted per solid)\nArea: 368 mm² · Volume: 192 mm³"
         );
         part.visible = "".into();
+        assert!(part.request(&source, "component-bounds").is_err());
         assert!(part.request(&source, "component-sums").is_err());
         assert_eq!(read(&active), pair);
     }
@@ -1294,12 +1353,17 @@ mod tests {
             .component_properties(&model.measure_source.unwrap(), model.length_unit)
             .unwrap()
         };
+        let translated = fixture.replace("(14.,0.,4.)", "(-14.,-10.,-4.)");
+        assert_eq!(
+            read("translated.step", translated),
+            "X 25 × Y 13 × Z 6 mm\nMin: X -17  Y -10  Z -4 mm\nMax: X 8  Y 3  Z 2 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
+        );
         let coincident = fixture
             .replace("(14.,0.,4.)", "(0.,0.,0.)")
             .replace("(1.110223024625E-16,1.,0.)", "(1.,0.,0.)");
         assert_eq!(
             read("coincident.step", coincident),
-            "X 8 × Y 3 × Z 2 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
+            "X 8 × Y 3 × Z 2 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 8  Y 3  Z 2 mm\nSum of 2 solids (overlaps counted per solid)\nArea: 184 mm² · Volume: 96 mm³"
         );
         let shells = fixture
             .replace(
@@ -1312,7 +1376,7 @@ mod tests {
             );
         assert_eq!(
             read("shells.step", shells),
-            "X 14 × Y 8 × Z 6 mm\nNo sum. This measurement needs one valid closed solid."
+            "X 14 × Y 8 × Z 6 mm\nMin: X 0  Y 0  Z 0 mm\nMax: X 14  Y 8  Z 6 mm\nNo sum. This measurement needs one valid closed solid."
         );
     }
 

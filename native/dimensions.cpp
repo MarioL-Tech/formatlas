@@ -112,9 +112,9 @@ public:
         in >> command;
         const bool hover = command == "hover";
         if (hover && !(in >> command)) throw std::runtime_error("Missing hover mode.");
-        if (command == "bounds" && !hover) {
+        if ((command == "bounds" || (command == "component-bounds" && masked_)) && !hover) {
             end_args(in);
-            bounds(out);
+            bounds(out, command == "component-bounds");
         } else if (command == "properties" && !hover) {
             end_args(in);
             properties(out);
@@ -330,7 +330,7 @@ private:
         write_xyz(out, normalize(intersector_.Pnt(2)));
     }
 
-    void bounds(std::ostream& out) const {
+    void bounds(std::ostream& out, bool assembly_coordinates) const {
         check_surfaces();
         for (TopExp_Explorer explorer(shape_, TopAbs_EDGE); explorer.More(); explorer.Next()) {
             const auto& edge = TopoDS::Edge(explorer.Current());
@@ -343,6 +343,13 @@ private:
         if (box.IsVoid() || box.IsOpen()) throw std::runtime_error("The model has no finite dimensions.");
         const auto min = box.CornerMin();
         const auto max = box.CornerMax();
+        if (assembly_coordinates) {
+            // Report the placed STEP bounds before centering the view.
+            out << " bounds " << shape_.NbChildren();
+            write_xyz(out, min.XYZ());
+            write_xyz(out, max.XYZ());
+            return;
+        }
         write_xyz(out, max.XYZ() - min.XYZ());
         write_xyz(out, normalize(min));
         write_xyz(out, normalize(max));
