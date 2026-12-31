@@ -1268,6 +1268,21 @@ Keep measurement pins temporary and tab-local by default.
   alternating occurrence names exercised five real changes and 115
   no-ops on 4,500 cylinders (1,116,000 triangles). All 519 package
   tests passed. No GUI checks during recovery.
+- **CAD-11 — visibility changes on large trees (#224):** mark hidden
+  row IDs once in a temporary byte per row. Skip groups when building
+  the measurement mask and keep merging adjacent visible runs across
+  group boundaries. In three alternating optimized runs on 5,119
+  leaves, the extracted Hide action for one part took 49–52 µs instead
+  of 102–105 µs. Isolating 2,559 matches took 138–139 µs instead of
+  212–214 µs. These are CPU timings, not rendering or click latency.
+  - Compared 96,768 generated action cases through depth 32, including
+    32,367 restores. Detected six faulty variants. The instrumented
+    application compared old and new paths on 22 IAM packets, nested
+    STEP, 4,500 cylinders, FreeCAD and generated trees: 3,947 masks,
+    256,193 visible runs and 190 CSV comparisons. Separate STEP checks
+    verified 88 same-name sums, 28 open-shell results and 48 delayed
+    reply cases. All 125 background loader results held. Package:
+    272 Rust and 297 Python tests passed. No live desktop checks.
 - **CAD-11 — Same name (#200):** selected component properties show
   visible and total counts for repeated exact labels. Jump to the
   next such leaf across branches, wrapping in tree order. A jump
