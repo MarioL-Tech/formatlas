@@ -30,7 +30,7 @@ pub(super) struct Tree {
 pub(super) struct Part {
     // Indices into the expanded tree, not the unexpanded reference table.
     pub copies: Vec<usize>,
-    pub suppressed: usize,
+    pub references: References,
 }
 
 fn parts(rows: &[Row]) -> Vec<Part> {
@@ -40,7 +40,7 @@ fn parts(rows: &[Row]) -> Vec<Part> {
         // the basename nor a generated instance name is an identity.
         let part = groups.entry(row.model).or_default();
         part.copies.push(i);
-        part.suppressed += usize::from(row.suppressed);
+        part.references.include(row);
     }
     let mut result: Vec<_> = groups.into_values().collect();
     result.sort_unstable_by_key(|part| (std::cmp::Reverse(part.copies.len()), part.copies[0]));
@@ -168,6 +168,29 @@ pub(super) struct References {
     pub total: usize,
     pub hidden: usize,
     pub suppressed: usize,
+    pub both: usize,
+}
+
+impl References {
+    fn include(&mut self, row: &Row) {
+        // Count expanded parts, never the subassembly itself. The two
+        // flags can come from different ancestors of the same copy.
+        if row.assembly {
+            self.total += row.references.total;
+            self.hidden += row.references.hidden;
+            self.suppressed += row.references.suppressed;
+            self.both += row.references.both;
+        } else {
+            self.total += 1;
+            self.hidden += usize::from(row.hidden);
+            self.suppressed += usize::from(row.suppressed);
+            self.both += usize::from(row.hidden && row.suppressed);
+        }
+    }
+
+    pub fn neither(self) -> usize {
+        self.total - self.hidden - (self.suppressed - self.both)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -562,22 +585,9 @@ fn expand(
             flexible: child.flexible,
         });
         expand(child.model, Some(index), models, files, rows)?;
-        // Count expanded part occurrences, never the subassembly itself.
-        // Inherited reference flags can overlap and are not display states.
         if let Some(i) = parent {
-            let nested = if file.assembly {
-                rows[index].references
-            } else {
-                References {
-                    total: 1,
-                    hidden: usize::from(hidden),
-                    suppressed: usize::from(suppressed),
-                }
-            };
-            let counts = &mut rows[i].references;
-            counts.total += nested.total;
-            counts.hidden += nested.hidden;
-            counts.suppressed += nested.suppressed;
+            let (ancestors, branch) = rows.split_at_mut(index);
+            ancestors[i].references.include(&branch[0]);
         }
     }
     Ok(())
@@ -910,9 +920,37 @@ mod tests {
         assert_eq!(text.lines().count(), 2);
         assert_eq!(
             text.lines().nth(1),
-            Some("1,Pin^Top.sldprt,Long,3,2,1,0,2,Active,true")
+            Some("1,Pin^Top.sldprt,Long,3,2,1,0,2,Active,true,1,1")
         );
         assert!(!text.contains("Example"));
+    }
+
+    #[test]
+    fn saved_parts_distinguish_overlapping_flags_from_separate_copies() {
+        // Move suppression to the second subassembly. The first ten
+        // columns stay the same but now every pin has exactly one flag.
+        let separate = MODELS
+            .replace(r#"swSuppressed="YES""#, r#"swSuppressed="NO""#)
+            .replacen(
+                r#"swHidden="NO" swSuppressed="NO""#,
+                r#"swHidden="NO" swSuppressed="YES""#,
+                1,
+            );
+        for (models, expected) in [(MODELS, "1,1"), (separate.as_str(), "0,0")] {
+            let tree = parse(document(models, CONFIGS).as_bytes()).unwrap();
+            let bytes = crate::sldasm::Inventory::snapshot(&tree).csv().unwrap();
+            let text = String::from_utf8(bytes).unwrap();
+            assert!(
+                text.lines()
+                    .next()
+                    .unwrap()
+                    .ends_with(",Hidden and suppressed,Neither hidden nor suppressed")
+            );
+            assert_eq!(
+                text.lines().nth(1).unwrap(),
+                format!("1,Pin^Top.sldprt,Long,3,2,1,0,2,Active,true,{expected}")
+            );
+        }
     }
 
     #[test]
@@ -920,7 +958,7 @@ mod tests {
         let tree = parse(document(MODELS, CONFIGS).as_bytes()).unwrap();
         assert_eq!(tree.parts.len(), 1);
         assert_eq!(tree.parts[0].copies, [1, 3, 4]);
-        assert_eq!(tree.parts[0].suppressed, 1);
+        assert_eq!(tree.parts[0].references.suppressed, 1);
         assert_eq!(tree.instance_path(1), "Sub-1 / Pin-3");
         assert_eq!(tree.instance_path(3), "Sub-2 / Pin-3");
         assert_eq!(tree.instance_path(4), "Pin-5");
@@ -1343,6 +1381,12 @@ mod tests {
         ] {
             assert_eq!((&rows[i][14], &rows[i][15]), (hidden, suppressed));
         }
+        // All eight pins inherit suppression. Four inherit hidden
+        // from the first branch; two more set it directly in the second.
+        assert_eq!(tree.rows[0].references.both, 4);
+        assert_eq!(tree.rows[7].references.both, 2);
+        assert_eq!(tree.parts[0].references.both, 6);
+        assert_eq!(tree.parts[0].references.neither(), 0);
         assert_eq!(
             crate::sldasm::reference_flags(&tree.rows, 2),
             "Hidden by row #1 · Suppressed by row #2"
@@ -1372,8 +1416,10 @@ mod tests {
                     total,
                     hidden: flagged,
                     suppressed: flagged,
+                    both: flagged,
                 }
             );
+            assert_eq!(tree.rows[i].references.neither(), total - flagged);
         }
         assert_eq!(tree.rows[0].parent, None);
         assert_eq!(tree.rows[2].parent, Some(1));
@@ -1383,6 +1429,8 @@ mod tests {
         assert_eq!(browse.query, "Pin");
         assert_eq!(browse.collapsed.len(), 2);
         assert_eq!(tree.parts[0].copies.len(), 8);
+        assert_eq!(tree.parts[0].references.both, 4);
+        assert_eq!(tree.parts[0].references.neither(), 4);
     }
 
     #[test]
