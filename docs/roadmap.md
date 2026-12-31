@@ -3749,6 +3749,28 @@ passed 103 Rust, 20 Python and 23 native tests.
     cannot verify the unwrapped chart, the two lower V extensions,
     effective visibility or the intended joint tolerances. No reader
     or measurement change.
+- **CATIA sphere bounds across three parts (offline).** All 14
+  type-29 curves in the primary CGM streams of CTC-04 (ten), CTC-05
+  (two) and FTC-08 (two) have the same distinction. The curved trim
+  and both straight chart boundaries give a minimum V within 2.41e−14
+  of zero. The saved rectangle extends 0.0284003 to 0.0730012 below
+  it. Using the stored rectangle reproduced all 84 binary32 box
+  limits; using the curve minimum instead changed 24, at least one
+  on every face. The margin affects the box, not the curve.
+  - Twelve curves meet cylinders; the two in CTC-05 meet constant-U
+    sections of tori. All 278 parameter pairs agree in 3D within
+    6.4e−14 mm. Using the nonlinear angular relation with each curve's
+    own gain matched 3,598 positions within 7.8e−14 mm. Linear
+    interpolation between pairs instead exceeded the repeated 0.001
+    field on 148 of 264 intervals, peaking at 0.008716 mm or less.
+    All 1,112 single-parameter edits of ±0.0001 failed the comparison.
+  - In CTC-04, four 5 mm spheres with the same gain have matching
+    lower margins within 1e−14, but their peak interpolation errors
+    differ by up to 0.000295 mm. Swapping lower limits between the
+    five radius/gain groups changed the box in all 152 trials. All
+    30 within-group swaps and 28 single-step changes preserved it.
+    Neither the boxes nor interpolation errors establish how to
+    derive the margin. No new layout, tolerance or visibility rule.
 - **CATIA FTC-08 independent result roster (offline).** The declared
   `CATBRepModeContainer` names 19000 in the current-feature position.
   Its eight root entries include all six construction groups, including
