@@ -168,6 +168,29 @@ sides, Euler characteristic −6 matching the source, and no improper
 contact among 19,753 candidate triangle pairs. Area and signed volume
 were 259 and 672 ppm below the original. No native measurements.
 
+**Inventor engine piston (IPT 53, offline only).** Still refused.
+The saved wrapper and kernel link select body 3046 in record 9.
+Six edits and five earlier evaluations lead to the current fillet at
+ordinal 11, delta 167. The diagnostic join rejected 562 changes.
+This checks the saved result, not the unresolved fillet operation.
+All 46 face and 98 edge boxes matched after including the two fitted
+edge boxes, each expanded by its own recorded fit tolerance, in the
+three adjoining cylinder bounds.
+
+Each closed cubic follows one branch of the pin bore through the
+outer wall. Rational Bézier bounds on all 32 spans put the curves
+within 0.000509 mm of the cylinder intersections, inside their
+approximately 0.001437 mm fit tolerances. That does not establish
+that the converted mesh follows the **saved curves**. Even with the
+solid and individual face checks passing, only 161 of 164 shared
+stations met the 0.000001 mm curve check used for the clutch shoe.
+At three added STEP seam vertices, subdivision excluded the entire
+saved curve: distances were about 0.000001394 mm twice and
+0.000003518 mm once before packing. All three still missed after
+packing. Seven tighter OCCT read precision settings down to
+0.0000001 mm returned identical mesh bytes. No vertex adjustment,
+tolerance change or new preview.
+
 **Inventor part checkpoint after #194 (non-graphical).** Loaded
 68 distinct public IPTs with original names and mixed-case aliases
 (136 file jobs). All input hashes held. Both names reproduced the
