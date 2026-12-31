@@ -1247,6 +1247,27 @@ Keep measurement pins temporary and tab-local by default.
   across zero. Rejected 9,321 in-memory changes. Neither the saved
   assembly draws nor the local Tagging links establish standalone
   visibility or current external resolution. No change to admission.
+- **Derived yaw parts with fitted edges (offline, IPT 14/15):** each
+  has 116 faces and passes OCCT's solid and volume checks. Total area
+  differs by only 0.0094 ppm or less, but **12 cylindrical faces per
+  part fail** the 10 ppm check at all four integration precisions.
+  Reversing cylinder axes in diagnostic CADIR copies exchanges the
+  readings on eight faces (1.01452709 versus 1.01464933 mm²) but
+  leaves four unchanged to within 3e−15 mm². Those four still differ
+  from transfer by 13.22 ppm (3.80308759 versus 3.80303732 mm²).
+  Axis stability therefore does not rule out a trim discrepancy.
+
+  On these radius-1 cylinders the signed loop integral of ρ(x−b) dθ
+  reproduces both sets of cadmpeg 0.7.11 areas in magnitude within
+  4.3e−13 mm². Here ρ is distance to the X-parallel axis and b is the
+  first axial vertex limit in the chosen direction. On the four stable
+  faces the contributions of (ρ−1) dθ cancel, but those of x(ρ−1) dθ
+  do not. Checked 16- and 32-point quadrature per span and 48 signed
+  control-point changes. The fitted 3D curves agree with OCCT within
+  1.2e−14 mm at 14,364 samples, including split edges. Using radius 1
+  throughout instead gives projected areas within 0.082 ppm of OCCT.
+  That is a diagnostic comparison, not a replacement measurement.
+  Both parts also have an external reference. Neither is admitted.
 - **Saved part boundary ownership (offline only):** across ten
   HaptHexa IPTs, the `506a679a` graphics records join 13 body nodes
   to PmDc source indices and list 3,582 face/edge key pairs. For all
