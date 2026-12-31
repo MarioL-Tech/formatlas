@@ -2607,6 +2607,25 @@ passed 103 Rust, 20 Python and 23 native tests.
     the separate disk's face 1460911 and FastLoad key 1460913.
     Membership cannot justify dropping the disk. This checks stored
     relationships, not scene precedence, polygon counts or area.
+- **CAD-12 — NX line and arc bounds (#229):** the three detours left
+  by #228 now fail. All 24 triangle reassignments in the #207 set are
+  refused. Sixteen reordered inputs kept their original packets. The
+  four packaged NIST previews stayed byte-identical; seven refusals
+  and 125 broader loader outcomes held. Offline package: 274 Rust
+  and 302 Python tests. No new layout, measurements or desktop test.
+  - In each seam graph an independent check compared 36,416 positions
+    (including repeated endpoints) on 2,314 straight, 1,420 circular
+    and 232 elliptical directed uses. It used signed distance from the
+    endpoint chord rather than the reader's arc midpoint. The largest
+    excess was under 0.000041 mm. All 31,272 off-plane, 1,652 radial
+    and 4,628 segment-extension controls per graph failed as expected.
+    Of 1,030 nonclosed arc uses, taking the complementary arc failed
+    on 1,018. The remaining six edges in both directions have just one
+    chord each. Endpoints alone cannot distinguish the two sweeps.
+  - The 100 directed uses of degree-one intersection polylines still
+    get connectivity checks only. On CTC-02 and CTC-05 some displayed
+    positions lie outside the box of their control points before and
+    after packing. No general trim accuracy or identity guarantee.
 - **CAD-12 — NX directed boundaries (#228):** in each of the saved
   and packed seam graphs, matched 4,066 directed partition edge uses
   to 35,032 directed segments. Each path followed one neighboring group
