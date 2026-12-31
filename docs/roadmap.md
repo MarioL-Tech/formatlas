@@ -3393,6 +3393,27 @@ passed 103 Rust, 20 Python and 23 native tests.
     below the curve minimum. That extension remains unexplained.
     This verifies sampled positions, not continuous agreement between
     trims or effective visibility. FTC-08 remains refused.
+- **CATIA FTC-08 independent result roster (offline).** The declared
+  `CATBRepModeContainer` names 19000 in the current-feature position.
+  Its eight root entries include all six construction groups, including
+  the three with non-displayed axes. Only MechanicalTool 3 has a
+  nonblank result, Solid 14921. This agrees with the Pocket and
+  CATMFBRP joins above. It is not a list of visible objects.
+  - Matched all 182 node positions to the ordered groups, reference
+    planes and 40 tool members, including 31 solid results. The 13
+    sketches name 164 elements. Two are owned through projected set
+    11898 under sketch 6343 rather than directly. Matched 278 nonblank
+    entity/key pairs to the feature definitions. All 18 paired axis
+    ID/key exchanges preserved individual keys but broke the ordered
+    join. A one-bit change per word was detected in 986 of 1,150
+    positions; a 164-word sketch lane remains unchecked.
+  - The counted arrays consumed all 41 distinct samples. The same key
+    interpretation matched all nonblank pairs in 20, was incomplete
+    in 11 and had no feature-table comparison in ten. Among 31 parsed
+    tables, 18 high values equalled the largest entity ID; the other
+    gaps ranged from 1 to 420. Changing FTC-08's high value to 22,393,
+    22,403, 22,405 or 23,000 preserved the entire entity/key join.
+    The result roster cannot validate that field. No gate changed.
 - **CAD-12 — V5R21 rounded Pad:** the cotter key opens independently.
   Its current Pad owns one Solid and consumes one hidden sketch. Verified
   the final CGM allocation, four planes, two half-cylinders, 12 edges
