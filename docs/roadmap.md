@@ -1458,6 +1458,17 @@ Keep measurement pins temporary and tab-local by default.
     cylinder assembly. All 125 background loader outcomes held.
     Package: 258 Rust and 286 Python tests. Button layout and live
     interaction still need verification after desktop recovery.
+- **CAD-11 — [Isolate same name](https://github.com/MarioL-Tech/formatlas/pull/216):**
+  show all leaves with the selected component’s exact name, even
+  when hidden or outside the search. Exit isolation restores the
+  original visibility, not the last isolated set. Headless checks
+  covered 24,022 selections, including nested STEP, 4,500 cylinders,
+  generated trees and 20 IAM controls with no eligible sets. All
+  6,832 isolations restored the original visibility and CSV; 3,476
+  started from a hidden leaf. All 125 loader outcomes held with
+  the preview helper’s requested limits. A tighter inherited memory
+  limit caused unrelated preview refusals. Package: 267 Rust and
+  289 Python tests. No window or button-layout test during recovery.
 - **CAD-11 — STEP selection sums (#170):** Measure selection adds
   surface area and volume for visible occurrences when each leaf
   contains one valid closed solid. It counts overlaps and contact
