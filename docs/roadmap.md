@@ -2034,9 +2034,9 @@ STEP reader and matches local placements against the original transfer.
 - **Components name search (offline, not adopted):** reusing one
   lowercasing buffer for ASCII labels matched 1,680 searches including
   Unicode, numbered and Hidden only queries. In three optimized CPU
-  runs on 5,119 cylinders, median unfiltered name search fell from
+  runs on 5,119 cylinders, median search across all rows fell from
   122–136 to 111–121 µs, but long ASCII labels took 339–343 instead
-  of 323–324 µs, and mixed-script labels also slowed down. Kept the
+  of 323–324 µs, and labels containing № also slowed down. Kept the
   current search. This measured filter updates, not redraws.
 - **CAD-13 — indexed saved searches (#193):** exact SOLIDWORKS
   Structure row and part numbers use existing occurrence indices.
