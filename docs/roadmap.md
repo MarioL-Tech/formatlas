@@ -127,6 +127,17 @@ picture each. The other 123 outcomes held, including all eight supplied
 3D controls. The 125 jobs now include four galleries and 36 refusals.
 The paired NIST check below also held, including all 104 pictures.
 
+**Preview process limits (#217).** A 4,100,000 KiB address-space
+ceiling caused 49 extra refusals before the sandbox could start.
+The helper now caps inherited soft and hard limits separately instead
+of trying to raise either one. With that ceiling, the 47 meshes and
+two structure results returned. All 125 background jobs matched the
+normal baseline under separate address-space, file-size and CPU
+ceilings. An Inventor sensor also produced byte-identical output
+with all three reduced together. The maxima remain 4 GiB of address
+space, 160 MiB per file and 60 CPU seconds; a large job may still
+exceed a tighter budget. Package: 267 Rust and 290 Python tests.
+
 **Inventor clutch bell (#208, non-graphical).** The [three-flat
 part](inventor.md#clutch-bell-with-three-flats) now opens separately
 from the previously supported assembly. Across 68 public IPTs and
