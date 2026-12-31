@@ -293,6 +293,113 @@ class NxDisplay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify()
 
+    def test_intersection_guide_must_belong_to_both_faces_and_both_corners(self):
+        shape, corners = tetrahedron(split=True)
+        geometry = partition()
+        groups = [0, 1, 1, 2, 3]
+
+        def verify():
+            euler, boundary = nx.verify_body(geometry, dict(bodies=[1]), corners, groups)
+            return nx.mesh(shape, corners, groups, euler, boundary=boundary)
+
+        original = verify()
+        edge = next(e for e in geometry["edges"] if e["id"] == 3)
+        edge["carrier"]["param_range"] = [0, .01]
+        ends = [geometry["points"][k]["position"].copy() for k in (0, 3)]
+
+        def guide(points):
+            return dict(kind="nurbs", degree=1, periodic=False, knots=[0, 0, .01, .01],
+                        poles=dict(kind="polynomial", points=points))
+
+        curve = next(c["geometry"] for c in geometry["curves"] if c["id"] == 3)
+        curve["value"] = guide(ends)
+        sides = []
+        geometry["pcurves"] = []
+        geometry["surfaces"] = []
+        for face in geometry["faces"]:
+            face["surface"] = face["id"]
+            plane = dict(kind="solved", value=dict(kind="plane"))
+            geometry["surfaces"].append(dict(id=face["id"], geometry=plane))
+        for use in geometry["coedges"]:
+            if use["edge"] == 3:
+                i = use["owner_loop"]
+                uv = [dict(u=x, v=i) for x in (0, 10)]
+                use["pcurves"] = [dict(pcurve=i)]
+                geometry["pcurves"].append(dict(id=i, geometry=guide(uv)))
+                sides.append(dict(surface=i, pcurve=dict(geometry=guide(uv))))
+        context = dict(sides=sides, parameter_range=[0, .01])
+        definition = dict(kind="intersection", context=context)
+        geometry["procedural_curves"].append(dict(curve=3, definition=definition))
+        sides.reverse()
+        self.assertEqual(verify(), original)
+        for row, key, wrong in ((sides[0], "surface", 2), (ends[1], "x", 12),
+                                (geometry["pcurves"][0], "id", 1),
+                                (edge["carrier"], "param_range", [0, .009])):
+            before = row[key]
+            row[key] = wrong
+            with self.assertRaises(ValueError):
+                verify()
+            row[key] = before
+        geometry["pcurves"].reverse()
+        self.assertEqual(verify(), original)
+        geometry["pcurves"][0]["geometry"] = geometry["pcurves"][1]["geometry"]
+        with self.assertRaises(ValueError):
+            verify()
+
+    def test_clipped_intersection_uses_projected_limits_not_distance_along_the_trim(self):
+        # Two perpendicular cylinders through the guide ends. A third
+        # common point projects halfway along the chord but is not on it.
+        a, b, mid = (0, 0, 0), (6, 0, 0), (3, 3, 3)
+        knots = [0, 0, .006, .006]
+        curve = dict(kind="nurbs", degree=1, periodic=False, knots=knots,
+                     poles=dict(kind="polynomial", points=[dict(zip("xyz", p)) for p in (a, b)]))
+        sides, owners = [], {}
+        for i, axis in enumerate(((0, 1, 0), (0, 0, 1))):
+            cylinder = dict(kind="cylinder", origin=dict(x=3, y=0, z=0), radius=3,
+                            axis=dict(zip("xyz", axis)), ref_direction=dict(x=-1, y=0, z=0))
+            owners[i] = dict(kind="solved", value=cylinder), []
+            uv = curve | dict(poles=dict(kind="polynomial", points=[dict(u=u, v=0) for u in (0, math.pi)]))
+            sides.append(dict(surface=i, pcurve=dict(geometry=uv)))
+        definition = dict(kind="intersection", context=dict(sides=sides, parameter_range=[0, .006]))
+
+        def verify(start=a, end=mid, limits=(0, .003)):
+            return nx.intersection_projection(curve, dict(param_range=limits), definition,
+                                              start, end, owners, {})
+
+        self.assertEqual(verify(mid, b, (.003, .006))((4.5, 1.5, 1.5), 0), .5)
+        project = verify()
+        self.assertEqual(project((1.5, 1.5, 1.5), 0), .5)
+        with self.assertRaises(ValueError):
+            project((3, 3, 3.0001), 1)
+        # A path with the right endpoints can still double back.
+        path = [(0, "a", 1, "b", project, 1)]
+        for x, y in ((1, 2), (2, 1)):
+            points = [a, (x, x, x), (y, y, y), mid]
+            edges = dict.fromkeys(zip(points, points[1:]), 0)
+            edges.update(dict.fromkeys(zip(points[1:], points), 1))
+            both = path + [(1, "b", 0, "a", project, -1)]
+            if x < y:
+                nx.check_boundary_paths(edges, [0, 1], {"a": a, "b": mid}, both)
+            else:
+                with self.assertRaises(ValueError):
+                    nx.check_boundary_paths(edges, [0, 1], {"a": a, "b": mid}, both)
+        for bad in ((0, .002), (.003, .006), (0, .006), (-.001, .003)):
+            with self.assertRaises(ValueError):
+                verify(limits=bad)
+        for point in ((3, 0, 0), (3, 3, 2), (3, 2, 3)):
+            with self.assertRaises(ValueError):
+                verify(end=point)
+        # The cylinders both pass through all the same points. A repeated
+        # support or a different parameter origin must not pass on that basis.
+        original = owners[1]
+        owners[1] = owners[0]
+        with self.assertRaises(ValueError):
+            verify()
+        owners[1] = original
+        owners[1][0]["value"]["ref_direction"]["x"] = 1
+        with self.assertRaises(ValueError):
+            verify()
+
     def test_single_chord_cannot_confirm_the_complementary_long_arc(self):
         shape, corners = tetrahedron()
         groups = list(range(4))

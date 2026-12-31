@@ -384,6 +384,91 @@ def seam_key(point):
     return tuple(round(x, 9) for x in point)
 
 
+def intersection_cylinder(cylinder, uv, poles, start, end, tol):
+    """Lift parameter-space guide points, not straight segments between them."""
+    origin = vector(cylinder["origin"])
+    axis, x = vector(cylinder["axis"]), vector(cylinder["ref_direction"])
+    radius = cylinder["radius"]
+    require(radius > 0 and abs(dot(axis, x)) < 1e-12
+            and all(abs(math.hypot(*v)-1) < 1e-12 for v in (axis, x)))
+    y = cross(axis, x)
+    for pair, pole in zip(uv["poles"]["points"], poles, strict=True):
+        u, v = pair["u"], pair["v"]
+        a, b = radius*math.cos(u), radius*math.sin(u)
+        lifted = [o+a*i+b*j+v*k for o, i, j, k in zip(origin, x, y, axis)]
+        require(math.dist(lifted, pole) <= tol)
+    for point in (start, end):
+        require(abs(math.hypot(*cross(sub(point, origin), axis))-radius) <= tol)
+    return axis
+
+
+def intersection_projection(curve, carrier, definition, start, end, owners, pcurves):
+    """Corroborate an intersection guide, not a reconstruction of its trim."""
+    tol = 5e-5
+    require(curve["kind"] == "nurbs" and curve["degree"] == 1
+            and curve["poles"]["kind"] == "polynomial" and not curve["periodic"]
+            and definition["kind"] == "intersection")
+    context = definition["context"]
+    sides = context["sides"]
+    require(len(sides) == len(owners) == 2 and {s["surface"] for s in sides} == owners.keys())
+    knots = curve["knots"]
+    poles = list(map(vector, curve["poles"]["points"]))
+    lo, hi = context["parameter_range"]
+    a, b = carrier["param_range"]
+    require(len(knots) == len(poles)+2 and len(poles) >= 2
+            and all(abs(x) < 1e6 for p in poles for x in p)
+            and all(p != q for p, q in zip(poles, poles[1:]))
+            and math.isfinite(hi-lo)
+            and knots[0] == knots[1] == lo <= a < b <= hi == knots[-1] == knots[-2]
+            and all(x < y for x, y in zip(knots[1:-2], knots[2:-1])))
+    full = (a, b) == (lo, hi)
+    axes = []
+    for side in sides:
+        surface, refs = owners[side["surface"]]
+        uv = side["pcurve"]["geometry"]
+        require(uv["kind"] == "nurbs" and uv["degree"] == 1 and not uv["periodic"]
+                and uv["knots"] == knots and uv["poles"]["kind"] == "polynomial"
+                and len(uv["poles"]["points"]) == len(poles)
+                and all(math.isfinite(p[k]) for p in uv["poles"]["points"] for k in ("u", "v")))
+        if full:
+            require(len(refs) == 1 and pcurves.pop(refs[0]["pcurve"], None) == uv)
+        else:
+            # A clipped two-point guide has no attached face curves. Its
+            # corners lie on both cylinders, not necessarily on the chord.
+            require(refs == [] and len(poles) == 2)
+        if surface["kind"] == "solved" and surface["value"]["kind"] == "cylinder":
+            axes.append(intersection_cylinder(surface["value"], uv, poles, start, end, tol))
+
+    anchored = (math.dist(start, poles[0]) <= tol, math.dist(end, poles[-1]) <= tol)
+    if full:
+        require(all(anchored))
+    else:
+        require(sum(anchored) == 1 and len(axes) == 2 and abs(dot(*axes)) < 1e-12)
+        chord = sub(poles[-1], poles[0])
+        length = math.hypot(*chord)
+        require(length > tol)
+        for point, limit in ((start, a), (end, b)):
+            fraction = dot(sub(point, poles[0]), chord)/(length*length)
+            require(abs(fraction-(limit-lo)/(hi-lo))*length <= tol)
+
+    if start == end:
+        require(len(set(poles[:-1])) >= 3)
+        return None  # No chord direction on a closed loop.
+    span = sub(end, start)
+    length2 = dot(span, span)
+    require(length2 > 0 and all(dot(sub(q, p), span) > 0 for p, q in zip(poles, poles[1:])))
+
+    def project(point, corner):
+        fraction = dot(sub(point, start), span)/length2
+        if corner:
+            require(math.dist(point, start if corner < 0 else end) <= tol)
+            return min(1., max(0., fraction))
+        require(0 < fraction < 1)
+        return fraction
+
+    return project
+
+
 def face_boundaries(geometry, vertices, groups):
     """Match faces by their sets of partition vertices, not by record order."""
     points = {p["id"]: vector(p["position"]) for p in geometry["points"]}
@@ -398,21 +483,32 @@ def face_boundaries(geometry, vertices, groups):
     require(len(uses) == len(geometry["coedges"]))
     curves = {c["id"]: c["geometry"] for c in geometry["curves"]}
     require(len(curves) == len(geometry["curves"]))
-    procedures = {p["curve"] for p in geometry["procedural_curves"]}
+    procedures = {p["curve"]: p for p in geometry["procedural_curves"]}
+    require(len(procedures) == len(geometry["procedural_curves"]))
+    owners = {e["id"]: {} for e in geometry["edges"] if e["carrier"]["curve"] in procedures}
+    if owners:
+        surfaces = {s["id"]: s["geometry"] for s in geometry["surfaces"]}
+        pcurves = {p["id"]: p["geometry"] for p in geometry["pcurves"]}
+        require(len(surfaces) == len(geometry["surfaces"])
+                and len(pcurves) == len(geometry["pcurves"]))
+        supports = {f["id"]: f["surface"] for f in geometry["faces"]}
+        for use in uses.values():
+            if use["edge"] in owners:
+                surface = supports[loops[use["owner_loop"]]]
+                owners[use["edge"]][surface] = surfaces[surface], use["pcurves"]
     checks = {}
     for edge in geometry["edges"]:
         carrier = edge["carrier"]
         key = carrier["curve"]
         require(curves[key]["kind"] == "solved")
         curve = curves[key]["value"]
-        if key in procedures:
-            # The intersection polyline isn't an analytic trim. Only
-            # check its directed incidence, never fit a replacement.
-            require(curve["kind"] == "nurbs" and curve["degree"] == 1
-                    and curve["poles"]["kind"] == "polynomial")
-            checks[edge["id"]] = None
+        a, b = ends[edge["id"]]
+        if edge["id"] in owners:
+            require(curve["kind"] == "nurbs" and key in procedures)
+            checks[edge["id"]] = intersection_projection(
+                curve, carrier, procedures.pop(key)["definition"], nodes[a], nodes[b],
+                owners[edge["id"]], pcurves)
         else:
-            a, b = ends[edge["id"]]
             checks[edge["id"]] = edge_envelope(curve, carrier, nodes[a], nodes[b])
     remaining = set(uses)
     paths = []

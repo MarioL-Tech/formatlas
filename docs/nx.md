@@ -63,8 +63,20 @@ and measurements.
   confirm the long way around a circle. A semicircle's diameter chord
   may have a split at its center, counted once at the middle angle.
   These checks do not prove exact trim accuracy: a path can still bow
-  inward while advancing. For degree-one intersection polylines, check
-  connectivity only; the control points need not bound the display.
+  inward while advancing.
+- For degree-one intersection guides, match the two surfaces to the
+  adjacent faces. A full guide must reach both partition corners and
+  agree with the attached parameter-space curve on each side. On a
+  cylinder, the stored angles and heights must reproduce the 3D guide
+  points. For a clipped two-point guide between perpendicular cylinders,
+  require one anchored end and check both corners against both cylinders.
+  Project the corners onto the guide to check the stored limits. A
+  corner need not lie on the straight guide itself.
+- On open intersections, require both the guide and the display path
+  to advance along the chord between the partition corners. This does
+  not bound sideways deviations. A closed intersection has no chord
+  direction: still check the guide and its attachments, but only
+  check connectivity along the displayed loop.
 
 ## Parts with cached bodies before the partition
 
