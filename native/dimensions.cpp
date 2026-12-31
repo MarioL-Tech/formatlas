@@ -118,9 +118,9 @@ public:
         } else if (command == "properties" && !hover) {
             end_args(in);
             properties(out);
-        } else if (command == "component-sums" && masked_ && !hover) {
+        } else if ((command == "component-sums" || command == "component-properties") && masked_ && !hover) {
             end_args(in);
-            component_sums(out);
+            component_sums(out, command == "component-properties");
         } else if (command == "area" && !hover) {
             const auto ray = read_ray(in);
             end_args(in);
@@ -266,37 +266,51 @@ private:
         write_xyz(out, normalize(volume.CentreOfMass()));
     }
 
-    void component_sums(std::ostream& out) const {
+    void component_sums(std::ostream& out, bool with_center) const {
         // Only visible_shape creates this compound: one direct child per
         // selected leaf, even when two placements use the same solid.
-        long double area = 0, volume = 0;
+        long double area = 0, volume = 0, mx = 0, my = 0, mz = 0;
         // A rigid placement leaves both integrals unchanged. Share only
         // forward occurrences of the very same transferred topology.
-        std::unordered_map<const TopoDS_TShape*, std::pair<double, double>> checked;
+        struct Solid {
+            double area, volume;
+            gp_Pnt center;
+        };
+        std::unordered_map<const TopoDS_TShape*, Solid> checked;
         for (TopoDS_Iterator it(shape_); it.More(); it.Next()) {
             const auto& leaf = it.Value();
             const auto& placement = leaf.Location().Transformation();
             const bool rigid = leaf.Orientation() == TopAbs_FORWARD &&
                                placement.ScaleFactor() == 1.0 && !placement.IsNegative();
             const auto key = leaf.TShape().get();
-            if (rigid) {
-                const auto hit = checked.find(key);
-                if (hit != checked.end()) {
-                    area += hit->second.first;
-                    volume += hit->second.second;
-                    continue;
-                }
+            const auto hit = rigid ? checked.find(key) : checked.end();
+            Solid value;
+            if (hit != checked.end()) {
+                value = hit->second;
+            } else {
+                // Cache the center in the prototype's coordinates, not
+                // the first occurrence's. Keep the legacy sums unchanged.
+                const auto solid = rigid && with_center ? leaf.Located(TopLoc_Location()) : leaf;
+                GProp_GProps props;
+                const auto [surface, size] = Dimensions(solid, frame_).integrals(props);
+                value = {surface, size, props.CentreOfMass()};
+                if (rigid) checked.emplace(key, value);
             }
-            GProp_GProps props;
-            const auto value = Dimensions(leaf, frame_).integrals(props);
-            if (rigid) checked.emplace(key, value);
-            area += value.first;
-            volume += value.second;
+            area += value.area;
+            volume += value.volume;
+            if (with_center) {
+                if (rigid) value.center.Transform(placement);
+                const long double weight = value.volume;
+                mx += weight * value.center.X();
+                my += weight * value.center.Y();
+                mz += weight * value.center.Z();
+            }
         }
         const auto limit = std::numeric_limits<double>::max();
         if (area > limit || volume > limit)
             throw std::runtime_error("Component sums exceed the measurement range.");
-        out << " sums " << shape_.NbChildren() << ' ' << area << ' ' << volume;
+        out << (with_center ? " solids " : " sums ") << shape_.NbChildren() << ' ' << area << ' ' << volume;
+        if (with_center) write_xyz(out, gp_XYZ(mx / volume, my / volume, mz / volume));
     }
 
     void thickness(std::ostream& out, const Ray& ray) {

@@ -186,10 +186,13 @@ the STEP assembly axes for visible members only. These are opposite
 corners of the bounding box, not necessarily points on a part. They use
 the assembly origin, not the center of the view.
 
-You also get area and volume when each visible component contains one
-valid closed solid. For multiple components these are **sums, not a union**:
-each placement counts, including overlaps and contact surfaces. If any
-member fails validation, no partial sum is shown. Measurements pause
+If each visible component contains one valid closed solid, you also get
+area, volume and **Volume center** in assembly coordinates. For multiple
+components, area and volume are **sums, not a union**: each placement
+counts, including overlaps and contact surfaces. The center weights
+each solid by its volume, not by material density. It can lie in empty
+space and need not be halfway between Min and Max. If any member fails
+validation, no partial sum or center is shown. Measurements pause
 during sectioning and explosion. Saved mesh previews show the tree
 details only.
 
