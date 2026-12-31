@@ -2607,6 +2607,25 @@ passed 103 Rust, 20 Python and 23 native tests.
     the separate disk's face 1460911 and FastLoad key 1460913.
     Membership cannot justify dropping the disk. This checks stored
     relationships, not scene precedence, polygon counts or area.
+- **CAD-12 — NX directed boundaries (#228):** in each of the saved
+  and packed seam graphs, matched 4,066 directed partition edge uses
+  to 35,032 directed segments. Each path followed one neighboring group
+  to the next partition corner. Included 638 rings that return to
+  their starting corner in one use. The earlier reader accepted four
+  disconnected ring orders, four broken reciprocal links, four repeated
+  loop references and four consistently reversed partitions. All 16
+  now fail. Reordering records and rotating ring starts preserved 16
+  complete packets. All four NIST previews stayed byte-identical,
+  seven refusals and all 125 loader outcomes held. Offline package:
+  274 Rust and 299 Python tests. No new layout or desktop check.
+  - Replayed the 24 connected triangle reassignments from #207.
+    Nine of the 12 previously undetected edits now fail: they branch
+    at a boundary vertex. The other three add a station without changing
+    the path endpoints or neighbor. In a separate offline check, the
+    extra station on CTC-01 edge 1221 lies about 34.17 mm beyond the
+    circle radius. Those on CTC-02 edges 15067 and 15073 are over
+    1.43 mm off their respective planes. Both comparisons hold after
+    packing. Ordered incidence alone cannot detect those detours.
 - **CAD-12 — NX partition incidence (#207):** for each saved display
   group require the complete vertex set of a unique partition face,
   including vertex-only loops. Compare adjacent face pairs in the
