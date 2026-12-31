@@ -5087,6 +5087,30 @@ passed 103 Rust, 20 Python and 23 native tests.
     cases, including ±9.99 and ±10.01 ppm. All 28 supported public IPT
     packets, the cover refusal and 125 broader loader outcomes held.
     Installed STEP and 3MF binaries were byte-identical. No GUI test.
+- **Inventor high-speed carburetor needle (IPT 29, offline).**
+  Remains refused. Fresh strict conversion reproduced the prior STEP,
+  report and measurements. In isolation, one solid, 22 faces, volume
+  and body bounds passed. The transfer lost 7.19 ppm of volume and
+  1.49 ppm of total area, but six spline faces each lost 11.38 ppm.
+  At four integration settings none matched any original face area
+  within 10 ppm. Neither reordering nor tighter integration fixed it.
+  - Matched all six bicubic control nets and followed 36 parameter
+    curves through the STEP face and edge references. On each face
+    two curved sides had 16 control points apiece in the STEP file
+    versus 25 after OCCT 7.9.3 transfer. Integrating across the two
+    traces at common surface V gave a net loss of about 0.00006204 mm²
+    per side. Either contribution alone is below the face threshold;
+    together they exceed it. Across all 12 sides, these integrals and
+    the separate boundary calculation agreed within 5e−14 mm².
+  - Face 329 also has two circular edges straddling a full turn.
+    Evaluating the written parameter curves over those edge ranges
+    missed four vertex positions by about 1.64 mm. After transfer all
+    72 endpoint checks across the six faces agreed within 0.000003 mm.
+    Those two curves have constant V: the boundary calculation above
+    cannot detect their ordering or prove that the input loop closes.
+  - Packaged original and mixed-case jobs refused with no mesh bytes;
+    the clutch bell control returned identical previews. No transfer
+    repair, tolerance change or new part support.
 - **Inventor fishing-reel cover (case 3, offline).** Not just a
   conservative box. A fresh strict conversion reproduced the saved
   report, STEP and measurements. The ordinary OCCT 7.9.3 validity
